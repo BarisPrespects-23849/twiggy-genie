@@ -22,12 +22,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Prompt-injection neutralisation of restaurant descriptions and names | ✅ Done at seed time and again at read time |
 | Discovery: search with composable filters, ETA, explainable ranking, no-match diagnosis; safety-filtered menus | ✅ Done (Phase 2A) |
 | Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
-| Checkout: preview → confirmation id → place | ⏳ Next |
-| Orders: preview → confirmation id → place, lifecycle simulator, cancel | ⏳ Planned |
+| Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C, under review) |
+| Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C, under review) |
 | MCP server (8 tools, typed schemas) | ⏳ Planned |
 | Genie agent and web app | ⏳ Planned |
 | Evals (M6) | ⏳ Planned; no results yet |
-| Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ Done (see below) |
+| Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ⏳ Planned; no live link yet |
 
 ## Get a test token (for graders and MCP clients)
@@ -98,7 +98,44 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-322 tests pass (2026-12-21): 235 from earlier phases and 87 for the cart.
+428 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart and 106 for checkout and orders.
+
+The checkout tests drive time with an injected clock. They cover:
+
+- **Confirmation validity:** missing, invented, cross-user, expired (at exactly 10:00, while 9:59 still works), reused, superseded and stale ids. Staleness covers cart edits, an edit that was undone, price changes, profile changes and address changes.
+- **Spending:** the three spending gates at their exact boundaries.
+- **Bypass attempts:** gate codes, `"true"` or invented tokens as approvals; extra fields such as `approved`, `total` or `address`; reusing a token; carrying an approval over to a changed cart; an agent token on the in-app approval.
+- **Concurrency:** ten simultaneous submissions of one id (one order); placing while the cart changes; concurrent previews; concurrent cancellations.
+- **Failure handling:** a crash after the order rows were written (everything rolls back, and the id still works).
+- **Lifecycle:** transitions at their exact second; survival across a restart and a speed change.
+- **Cancellation:** the window, including its boundary.
+- **Database rules:** immutability triggers tested with raw SQL.
+- **History:** pagination and isolation.
+- **Query budgets:** pinned query counts.
+
+**Mutation check, Phase 2C** (re-run after the review fixes): 22 bugs were injected by hand into the checkout protections, one at a time. 21 were caught:
+
+- expiry;
+- the owner filter;
+- single use;
+- each half of the staleness check, and the whole check;
+- the address in the fingerprint;
+- killing stale ids;
+- the final blocking re-check;
+- approval required;
+- codes accepted as approvals;
+- reusable tokens;
+- both row locks;
+- the cart not cleared;
+- committing before the cart is cleared;
+- older previews not superseded;
+- `PREPARING` cancellable;
+- the order owner filter;
+- the cancel row lock;
+- history pagination comparing time only;
+- open request schemas.
+
+**One mutant survives, and we keep it visible:** removing only the confirmation's row lock. Every path that touches a confirmation (preview, approve, place) first takes the user's cart lock, so removing the second lock changes no observable behaviour today: it is an *equivalent mutant*. We kept the lock as defence in depth, in case a future path touches a confirmation without the cart lock. We did not add an artificial test to turn it green. The cancel-lock mutant survived the first run because the test was too weak; see the Phase 2C mistakes below.
 
 The cart tests include concurrency tests (parallel adds, version races, duplicate keys, a spending-limit race), a randomised sequence of operations checked against five invariants, a forced mid-operation failure that must roll back completely, and cross-user isolation. A mutation check also passed: eight bugs injected by hand were each caught. They were: no safety check on add, no re-check on increase, no row lock, no version check, no idempotency replay, commit instead of rollback on error, `≥` instead of `>` for ₹2,000, and no spending-limit check.
 
@@ -143,6 +180,12 @@ python3 -I scripts/audit_dataset.py twiggy_genie_v1
 | `GET /api/cart/items/{ref}/alternatives?strategy=` | any token | Safe options a replacement would choose from, best first |
 | `DELETE /api/cart[?reset_constraints=true]` | any token | Empty the cart |
 | `PATCH /api/cart/constraints`, `DELETE /api/cart/constraints` | any token | Tighten request limits; explicit reset |
+| `POST /api/checkout/preview` | any token | Re-check the cart, return the itemised summary and a 10-minute `confirmation_id`; see [Checkout](#checkout) |
+| `POST /api/checkout/place` | any token | `{confirmation_id, acknowledge?}`: the only way to create an order |
+| `POST /api/checkout/approve` | session | The signed-in user approves a budget or high-value gate in the app |
+| `GET /api/orders[?limit=&cursor=]` | any token | Your orders, newest first, each with its current status; pass `next_cursor` for the next page |
+| `GET /api/orders/{order_id}` | any token | Track: status, timeline, ETA, `next_update_at` |
+| `POST /api/orders/{order_id}/cancel` | any token | Allowed while `PLACED` or `ACCEPTED`; idempotent |
 
 Errors always look like `{"error": {"code": "...", "message": "..."}}`.
 
@@ -165,6 +208,30 @@ curl -s -X POST localhost:8000/api/cart/items -H "Authorization: Bearer $TOKEN" 
 - **If your profile or the catalogue changes**, the affected items are flagged and block checkout; they are never removed silently.
 - **Allergen statuses never claim more than the data says:** `not_listed` is not a guarantee, and allergens our data doesn't track are `not_tracked`.
 - **Safe to retry:** send `Idempotency-Key` to replay instead of reapplying. A replay returns the original `last_action` with the cart as it is now (`replayed: true`, `replay_of_version`), never a stored copy that may be out of date. Send `expected_version` to refuse a stale edit (`409 CART_VERSION_CONFLICT`).
+
+### Checkout
+
+```bash
+curl -s -X POST localhost:8000/api/checkout/preview -H "Authorization: Bearer $TOKEN"
+# {"confirmation_id": "cnf_…", "expires_in_seconds": 600, "items": [...], "total": 629, "eta_minutes": …,
+#  "delivery_address": {...}, "constraint_checks": [...], "approvals_required": [...], "next_step": "..."}
+curl -s -X POST localhost:8000/api/checkout/place -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"confirmation_id": "cnf_…"}'
+```
+
+- **No order without a fresh preview.** `place` needs the `confirmation_id` from this user's latest preview. The id is valid for 10 minutes, and for one order. If anything changed since the preview (items, prices, profile, address, limits), placement is refused with `409 CONFIRMATION_STALE`, which lists what changed, and nothing is ordered.
+- **Approvals are a second round trip, never a flag:**
+  - Above your default budget, or above ₹2,000, the first `place` returns `409 OVER_BUDGET_CONFIRMATION_REQUIRED` / `HIGH_VALUE_CONFIRMATION_REQUIRED`. The reply holds the question to ask and a one-time `acknowledge_token` per gate.
+  - Ask the user; only on a yes, call `place` again with `acknowledge: [tokens]`.
+  - Tokens can't be invented, reused, moved to another cart, or replaced by codes or booleans.
+  - An approval binds to the latest, unexpired, unchanged preview. Any change, or even a re-preview, means a new approval.
+  - **A returned token proves the stage was completed, not that a person agreed.** The order records it as `via: agent_acknowledgement`. Consent has to come from the client (Genie asks and waits for the user's next turn). See [ARCHITECTURE.md](ARCHITECTURE.md#approval-stages-are-not-human-consent).
+- **Your stated limit is never exceeded:** a cart over it gets no confirmation id at all.
+- **Safe to retry:** the same `confirmation_id` returns the same order (`replayed: true`) to its owner only; for anyone else it is `404`. Simultaneous submissions create one order, and a retry never orders the user's newer cart.
+- **Orders are snapshots:** prices, items, address and diet as placed. Later catalogue or profile changes never alter them, and the database refuses edits.
+- **Status advances with time:** `PLACED → ACCEPTED (1 min) → PREPARING (2 min) → OUT_FOR_DELIVERY (when cooked) → DELIVERED (at the ETA)`. `SIM_SPEED=60` makes one real second one simulated minute. Cancel while `PLACED` or `ACCEPTED`.
+
+How and why it works: [ARCHITECTURE.md → Checkout and orders](ARCHITECTURE.md#checkout-and-orders).
 
 ### Discovery
 
@@ -205,6 +272,45 @@ Run from a laptop in India against Neon ap-southeast-1, Postgres 18.7:
 - **HTTP smoke test:** 19 of 19 checks passed (health, eval-token contract, sign-up/log-in/log-out, the tighten-only rule, cross-user 404). The script deleted the users it created, and the user tables returned to 0 rows.
 - **Latency:** dominated by the ~130–150 ms round trip from India to Singapore. This is why the backend will be deployed in Singapore.
 
+#### Phase 2 on Neon (2026-12-21)
+
+- **Migrations.** The two pending migrations (`d556ef795f4b` carts, `970279bf7c42` checkout and orders) were reviewed first.
+  - The rendered SQL contains only `CREATE TABLE/INDEX/FUNCTION/TRIGGER` on new tables, plus the `alembic_version` update. There are no drops, alters, updates or deletes of existing data.
+  - They were applied in one transaction over the direct connection, in about 3 s.
+  - Afterwards there is no drift between the models and the Neon schema, and all three immutability triggers are present.
+- **Catalogue preserved:** before and after (including after the smoke test):
+  - the catalogue fingerprint matches the local seed;
+  - a hash of every column of `cities`, `restaurants` and `dishes` is unchanged;
+  - there are 6 cities, 120 restaurants and 3,000 dishes.
+- **HTTP smoke test:** `uv run python -m scripts.smoke_http` runs the real app in-process against Neon's pooled endpoint. **35 of 35 checks passed:**
+  - eval and password users;
+  - search and a safe menu;
+  - cart add, change and replace;
+  - diet, allergen, spending-limit and out-of-area refusals;
+  - preview and the budget gate;
+  - missing, invented, flag-based and stale confirmations;
+  - placement, with six parallel duplicates producing one order;
+  - tracking;
+  - cancellation, including its refusal once preparing;
+  - live status in history;
+  - the approval stage;
+  - cross-user isolation.
+
+  The script used 4 temporary users and deleted exactly those (cascading to their carts, confirmations and orders), then checked that no rows remained. Neon's user tables are back to 0 rows. No pre-existing user data existed or was touched. **No test data was left behind.**
+- **Latency from India** (75 ms p50 per database round trip):
+
+  | Request | p50 |
+  |---|---|
+  | Menu | 466 ms |
+  | Track | 535 ms |
+  | Search | 720 ms |
+  | Preview | 842 ms |
+  | Cart add | 932 ms |
+  | Place | 1,315 ms |
+  | Replay under 6-way contention | 1,717 ms |
+
+  Each request makes several sequential round trips: auth, the lock, the reads, the commit. These numbers are the reason the backend must run in Singapore, next to Neon; locally the same calls take 6–22 ms.
+
 ## Test logins
 
 None yet: they will be listed here once the app is deployed.
@@ -224,6 +330,8 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 1B: Neon verification | Checked connectivity, TLS and compatibility read-only. Migrated and seeded Neon, verified idempotency and data parity, and ran an HTTP smoke test that cleaned up after itself. It found database credentials exposed in `repr(settings)` and fixed this with `SecretStr`, plus regression tests. | The team created the Neon project and entered the credentials; the AI never printed them. An attempt to aim the test suite at Neon to prove the guard refuses was blocked by the permission classifier, so it was replaced by a unit test using fake URLs. |
 | 2026-12-21 | Day 1 commits | Audited every file before the first commit and ran gitleaks over the working tree and history. Excluded the dataset from git, and wrote and tested `scripts/fetch_dataset.sh` with checksum verification (verified against the official zip). | The team decided to exclude the dataset until redistribution is confirmed; the committed file list and scan results were reported back to the team. |
 | 2026-12-21 | 2A: discovery | Wrote the pure discovery engine (policy, ETA, ranking, diagnosis), the service with a fixed query budget, two endpoints and 140 tests. It ran a read-only latency benchmark on local Postgres and Neon, and a mutation check of the tests. | Reviewed and approved by the team before commit. |
+| 2026-12-21 | 2C: checkout | Wrote checkout preview and placement (confirmation ids, staged approval, final revalidation, one transaction), order tracking, history and cancellation, the lifecycle simulator with an injectable clock, a migration with immutability triggers, 6 endpoints and 100 tests. Ran a mutation check and measured query counts and latency. | Conditionally approved by the team. Five review points were fixed before commit: budget approval bound to a fresh preview; history status; replay ownership; stage vs consent wording; the surviving mutant kept documented. Six regression tests were added, and history pagination was fixed. |
+| 2026-12-21 | Phase 2 integration on Neon | Reviewed both pending migrations (rendered SQL: additive only) and applied them over the direct connection. Checked drift and catalogue preservation, and wrote and ran `scripts/smoke_http.py` (35/35 on Neon) with temporary users that it deleted and verified gone. Measured Neon latency. | The team authorised the migration, the smoke test and the push. The AI printed no credentials; only facts such as TLS status, versions, counts and hashes were shown. |
 | 2026-12-21 | 2B: cart | Wrote the cart domain rules (reusing the discovery policy), the cart service (row lock, versions, idempotency, rollback), the migration, 9 endpoints and 84 tests, including concurrency and mutation checks. Measured local latency and query counts. | Conditionally approved by the team. Four review points (exclusive limits, the mutation count, stale replays, documenting deliberate intent) were fixed before commit. The migration was applied to the local databases only, not to Neon. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
@@ -252,3 +360,14 @@ Mistakes the AI made and corrected during Phase 2B:
 - Review findings, fixed before the Phase 2B commit:
   - "Under ₹700" and "up to ₹700" were treated the same; `max_total_exclusive` now separates them.
   - An idempotent replay returned the stored reply, including an outdated fingerprint and checkout status. It now returns the current cart.
+
+Mistakes the AI made and corrected during Phase 2C:
+
+- Refusing a late cancellation passed `status=` as an error detail. That collided with the HTTP status argument, so the user would have got a 500 instead of `409 CANCEL_NOT_ALLOWED`. A boundary test caught it; the detail is now `order_status`.
+- Timestamps that had just been written came back in UTC, but values read back from Postgres came in the session's time zone (+05:30). The same cancellation was therefore reported two ways. All checkout and order replies are now normalised to UTC.
+- The first concurrent-cancellation test gave every thread the same instant. Removing the cancel row lock therefore went unnoticed: the mutation check exposed this. Each thread now has its own instant and reason, and the lock's removal is caught.
+- A docstring promised the status `not_listed` where the code returns `not_guaranteed`; corrected.
+- One test case assumed `/api/orders/../orders` would reach the order route; the path normalises to the history route. The case was replaced.
+- Found during the Phase 2C review:
+  - History pagination used a bare timestamp (`before`) with a strict `<`, so orders placed at the same instant could be skipped at a page boundary. It is now an opaque `(placed_at, id)` cursor, with a test that fails on the old comparison.
+  - The docs and a docstring called the signed-in app approval "genuine human input", and the order recorded agent approvals only as `acknowledgement`. Both overclaimed. The record now says `agent_acknowledgement`, and the docs state that an approval stage is not proof of consent.

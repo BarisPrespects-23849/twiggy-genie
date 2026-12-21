@@ -5,6 +5,7 @@ Every bearer token kind (session, mcp, eval) identifies a user. Changes that cou
 password login. So an agent holding an MCP or eval token can never weaken the profile it acts for.
 """
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -50,8 +51,14 @@ def get_passwords(request: Request) -> Passwords:
     return request.app.state.passwords
 
 
+def get_now(request: Request) -> datetime:
+    """The current time from the app's clock (injectable in tests)."""
+    return request.app.state.clock.now()
+
+
 DB = Annotated[Session, Depends(get_db)]
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 SessionPrincipal = Annotated[Principal, Depends(require_session)]
 AppSettings = Annotated[Settings, Depends(get_settings_dep)]
 PasswordHasher = Annotated[Passwords, Depends(get_passwords)]
+Now = Annotated[datetime, Depends(get_now)]

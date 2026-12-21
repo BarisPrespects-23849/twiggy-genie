@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, cart, catalogue, eval, me, meta
+from app.api.routes import auth, cart, catalogue, checkout, eval, me, meta
+from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, create_session_factory
 from app.core.errors import install_error_handlers
@@ -14,7 +15,7 @@ from app.core.ratelimit import RateLimiter
 from app.core.security import Passwords
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     settings = settings or get_settings()
     engine = create_db_engine(settings.sqlalchemy_url)
 
@@ -29,6 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = create_session_factory(engine)
     app.state.passwords = Passwords(settings.password_hash_profile)
     app.state.rate_limiter = RateLimiter()
+    app.state.clock = clock or SystemClock()
 
     app.add_middleware(
         CORSMiddleware,
@@ -37,6 +39,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
     install_error_handlers(app)
-    for router in (meta.router, auth.router, me.router, eval.router, catalogue.router, cart.router):
+    for router in (
+        meta.router,
+        auth.router,
+        me.router,
+        eval.router,
+        catalogue.router,
+        cart.router,
+        checkout.router,
+    ):
         app.include_router(router)
     return app

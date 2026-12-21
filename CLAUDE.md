@@ -135,8 +135,20 @@ Run it with `python3 -I scripts/audit_dataset.py twiggy_genie_v1`.
   - Never run pytest against Neon: the guard refuses it.
 - **Eval-token defaults are final**: status 200 with exactly `{"token"}`; a missing diet becomes `veg`; an unknown city returns 422; a missing budget becomes 500.
 - **Status:**
-  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery: search, menus, policy, ETA, ranking, diagnosis) and 2B (cart; migration not yet applied to Neon).
-  - Next: Phase 2C, checkout. `preview_order` stores the cart `fingerprint` and total with the confirmation id; `place_order` recomputes `summarize()` and compares. `checkout.blocking` and `checkout.confirmations_required` are the preview's errors and warnings; approval codes bind to one preview.
+  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery), 2B (cart) and 2C (checkout and orders).
+  - **Neon is at head** (`970279bf7c42`, applied 2026-12-21 after reviewing the rendered SQL). The catalogue was verified unchanged, and the Phase 2 smoke test passed 35/35 with its temporary users deleted.
+  - Smoke test (any database, including Neon; creates and deletes only its own users): `uv run python -m scripts.smoke_http`.
+  - Next: Phase 3, the MCP server. Its tools call `services.checkout` / `services.orders` / `services.cart` / `services.catalogue` directly, with `now=` from `app.state.clock`.
+- Checkout lives in `domain/checkout.py` (pure: fingerprint, constraint checks, schedule, progress) and `services/checkout.py` + `services/orders.py`. Decided in 2C:
+  - Confirmation ids are `cnf_` + 192 random bits, with only the hash stored. Each is bound to the user, cart version and checkout fingerprint (the cart fingerprint plus the address id, label and line1). They last 10 minutes and are single use; a new preview supersedes the old one (a partial unique index allows one live preview per user).
+  - `place_order` takes the cart lock first, then the preview lock (the same order on every path). A used id returns the same order (`replayed`); a stale one is killed and returns `409 CONFIRMATION_STALE` with the changes.
+  - Approvals: the first `place_order` returns a 409 with `approvals_needed` [{code, question, acknowledge_token}]. Tokens (`ack_…`) are issued only there, per gate, bound to one preview and single use. Codes and booleans are refused (`INVALID_ACKNOWLEDGEMENT`). A session-only `POST /api/checkout/approve` records via=`signed_in_app`. Genie sends tokens only after an explicit yes in the next user turn.
+  - Lifecycle: derived from `placed_at` + the stored `schedule_seconds` (1 min, 2 min, prep, ETA, divided by `SIM_SPEED`, which the order stores); events are written on read. Cancelling is allowed in PLACED or ACCEPTED, under a row lock, and is idempotent. Database triggers make order rows immutable, apart from a single cancellation.
+  - API timestamps are UTC (`UtcDatetime` in `schemas/checkout.py`), because Postgres returns them in the session time zone.
+  - Status is calculated on every read, including history; `order_events` is an audit trail written by track and cancel, which may lag. History uses an opaque `(placed_at, id)` cursor.
+  - An approval record proves the **stage**, not consent: `via` is `agent_acknowledgement` (the token came back) or `signed_in_app` (a password session). Never describe either as proof that a human agreed.
+  - Mutation check: 22 injected bugs, 21 caught. The survivor is the confirmation row lock, which is equivalent while every path takes the cart lock first. Keep it documented; don't add artificial tests for it.
+  - Checkout and order services take `now=` (from `app.state.clock`; tests inject `ManualClock`); never call `datetime.now()` in them. Older code still reads the wall clock: token expiry in `services/auth.py`, the idempotency TTL in `services/cart.py`, and opening hours in `services/catalogue.py` (off by default). Move these onto the clock if they ever matter in tests.
 
 ## Design direction
 

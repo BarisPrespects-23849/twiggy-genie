@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     # Restaurants' is_open flag is authoritative. When this is on, open_hours (India time) are enforced
     # too. Off by default: enforcing them would make results depend on the time a test runs.
     enforce_opening_hours: bool = False
+
+    # Order lifecycle speed. 1.0 = real time (delivery at the quoted ETA); 60 = a 30-minute delivery takes
+    # 30 seconds, for demos. Each order stores the speed it was placed with, so changing this never moves
+    # existing orders.
+    sim_speed: float = Field(default=1.0, gt=0, le=3600)
 
     # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
     password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
