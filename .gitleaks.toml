@@ -1,0 +1,35 @@
+# Gitleaks configuration: all default rules, plus database credentials.
+# The default rules do not detect Postgres/Neon connection strings (verified 2026-12-21: a real
+# Neon URL in backend/.env produced "no leaks found"), so we add explicit rules for them.
+#
+#   gitleaks git --redact -v                          # full history
+#   gitleaks git --pre-commit --staged --redact -v    # before committing
+
+title = "twiggy-genie"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "postgres-url-with-password"
+description = "PostgreSQL connection string with an embedded password"
+regex = '''postgres(?:ql)?(?:\+[a-z0-9]+)?://[^:/\s@'"]+:([^@\s/'"]{4,})@[^\s/'"]+'''
+secretGroup = 1
+keywords = ["postgres"]
+
+[[rules.allowlists]]
+description = "Documented placeholders and the deliberately fake secrets used by leak-guard tests"
+regexTarget = "secret"
+regexes = ['''^(PASSWORD|\{SECRET\}|npg_fake)$''']
+
+[[rules]]
+id = "neon-password"
+description = "Neon database password (npg_ prefix)"
+regex = '''\b(npg_[A-Za-z0-9]{10,})\b'''
+secretGroup = 1
+keywords = ["npg_"]
+
+[[rules.allowlists]]
+description = "Deliberately fake secret in tests/test_config.py"
+regexTarget = "secret"
+regexes = ['''^npg_s3cr3tValue$''']

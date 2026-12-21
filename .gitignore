@@ -1,0 +1,35 @@
+# Secrets: never commit real environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Official competition dataset: not redistributed (no permission yet).
+# Fetch and verify it with scripts/fetch_dataset.sh; checksums live in scripts/dataset.sha256.
+/twiggy_genie_v1/
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / Next.js (frontend, later)
+node_modules/
+.next/
+out/
+.vercel/
+
+# OS / editors
+.DS_Store
+.idea/
+*.swp
+
+# Logs and local scratch
+*.log
