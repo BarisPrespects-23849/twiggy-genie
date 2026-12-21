@@ -135,20 +135,22 @@ Run it with `python3 -I scripts/audit_dataset.py twiggy_genie_v1`.
   - Never run pytest against Neon: the guard refuses it.
 - **Eval-token defaults are final**: status 200 with exactly `{"token"}`; a missing diet becomes `veg`; an unknown city returns 422; a missing budget becomes 500.
 - **Status:**
-  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery), 2B (cart) and 2C (checkout and orders). 453 tests pass.
+  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery), 2B (cart) and 2C (checkout and orders), 3A (MCP server) and 3B (MCP interoperability). 467 tests pass.
   - **Neon is at head** (`970279bf7c42`, applied 2026-12-21 after reviewing the rendered SQL). The catalogue was verified unchanged, and the Phase 2 smoke test passed 35/35 with its temporary users deleted.
-  - Smoke test (any database, including Neon; creates and deletes only its own users): `uv run python -m scripts.smoke_http`.
-  - Phase 3A (MCP server) is built and tested locally, **uncommitted and pending review**. Next: review, then 3B (the Genie agent), then deployment.
+  - Smoke test (any database; creates and deletes only its own users): `uv run python -m scripts.smoke_http`. On Neon it needs `ALLOW_REMOTE_DATABASE=true`.
+  - **DB guard (3B):** outside `APP_ENV=production`, `create_app` refuses a non-local `DATABASE_URL` unless `ALLOW_REMOTE_DATABASE=true` (`app/core/dbguard.py`). `backend/.env` points at Neon, so a bare local `uvicorn` now fails closed. Never set the override in `.env`.
+  - Phase 3A/3B are committed locally, not pushed. Next: review, then the Genie agent, then deployment.
 - MCP lives in `app/mcp/` (decided in 3A):
   - `server.py` holds the tools; `views.py` holds the compact output models. Tools are thin: user from the verified token, then the service call REST makes, then a view. No rules live here.
   - SDK `mcp==2.4.0` is pinned. `MCPServer` is built per app in `create_app`; the lifespan builds a new `streamable_http_app(stateless_http=True, json_response=True)` each time, because `session_manager.run()` runs once per instance. It is mounted as a `Route("/mcp")`: no redirect.
-  - Auth is `TwiggyTokenVerifier`, which calls `resolve_token`. Eval, personal MCP and session tokens all work; there is no OAuth metadata.
+  - Auth is `TwiggyTokenVerifier`, which calls `resolve_token`. It accepts **only `eval` and `mcp` kinds** (`MCP_TOKEN_KINDS`, decided in 3B); session tokens get 401 at `/mcp`. Genie must mint an `mcp`-kind token for the signed-in user. There is no OAuth: Claude custom connectors support static bearer credentials (API key, Send as `Authorization: Bearer`; checked against Anthropic's docs on 2026-12-21). The connector needs public HTTPS on port 443.
   - **`MCP_ALLOWED_HOSTS` must include the deployed hostname**, or `/mcp` answers 421 (SDK DNS-rebinding check).
   - Errors are `isError` plus `{"error": {code, message, …}}`, with a single reason merged into the error and alternatives trimmed. SDK schema errors stay plain text.
   - There are 12 tools: the 8 required ones plus `update_cart_item`, `replace_cart_item`, `clear_cart` and `get_profile`. Tool descriptions must not contain dataset ids (the guard test).
   - No elicitation: the `ack_` token challenge works with every client (ARCHITECTURE.md, "MCP server").
   - Optional integers with bounds use `schemas.cart.bounded(ge, le)`. `Field(ge=…)` on `X | None` publishes non-standard `ge`/`le` keys.
-  - `tests/test_mcp.py` runs the official client against a real uvicorn on the local test database. **Manual probe servers must set `DATABASE_URL` to a local database**: `backend/.env` points at Neon.
+  - `tests/test_mcp.py` runs the official client against a real uvicorn on the local test database. Tool descriptions are folded to one line by the `tool()` helper in `server.py`; use it, not `@mcp.tool`.
+  - Interop (3B): `backend/scripts/interop.py --client inspector|python-sdk` runs 3 workflow checks plus 15 trap scenarios against a running local server. Its expected outcomes come from the raw dataset, never from `app/`. Reports go in `evals/results/`. Node for the Inspector comes from `scripts/local_node.sh` (pinned in `.node-version`, installed into gitignored `.tools/`); the Inspector is pinned in `tools/mcp-inspector`. The global `~/.npmrc` uses a plain-http registry, so always install with the project `.npmrc` (HTTPS); never use bare `npx`. **Manual probe servers must set `DATABASE_URL` to a local database**: `backend/.env` points at Neon.
 - Checkout lives in `domain/checkout.py` (pure: fingerprint, constraint checks, schedule, progress) and `services/checkout.py` + `services/orders.py`. Decided in 2C:
   - Confirmation ids are `cnf_` + 192 random bits, with only the hash stored. Each is bound to the user, cart version and checkout fingerprint (the cart fingerprint plus the address id, label and line1). They last 10 minutes and are single use; a new preview supersedes the old one (a partial unique index allows one live preview per user).
   - `place_order` takes the cart lock first, then the preview lock (the same order on every path). A used id returns the same order (`replayed`); a stale one is killed and returns `409 CONFIRMATION_STALE` with the changes.

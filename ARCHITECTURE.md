@@ -494,7 +494,8 @@ agent ──HTTP POST /mcp, Bearer token──▶ SDK auth middleware ──▶ 
 - **Host allowlist.** The SDK checks `Host` and `Origin` against `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` (DNS-rebinding protection). A deployment must list its public hostname.
 
 **Auth.**
-- `TwiggyTokenVerifier` calls `resolve_token` in a worker thread, so eval, personal MCP and session tokens behave exactly as on REST. Revocation and expiry apply immediately.
+- `TwiggyTokenVerifier` calls `resolve_token` in a worker thread, so revocation and expiry apply immediately, exactly as on REST. It then accepts only `eval` and `mcp` tokens (`MCP_TOKEN_KINDS`); everything else gets 401.
+- **Session tokens are refused at `/mcp` (Phase 3B).** A password log-in's token is a browser credential with extra powers (loosen the profile, change addresses, mint tokens), and no MCP tool uses any of them. Accepting it would make a leaked web session an agent credential too, and would leave a client's access impossible to revoke without logging the user out. A personal MCP token is named, revocable per client and cannot loosen anything. When Genie is built, its backend will mint a short-lived `mcp`-kind token for the signed-in user, rather than forwarding the session token.
 - The request context keeps the token's hash, not the raw token.
 - No OAuth metadata is published (`resource_server_url=None`), so a client must already have a bearer token.
 
@@ -533,10 +534,35 @@ agent ──HTTP POST /mcp, Bearer token──▶ SDK auth middleware ──▶ 
 Against a remote database, each call costs several round trips, which is why the backend must run next to Neon.
 
 **Remaining interoperability risks.**
-- **claude.ai custom connectors** expect OAuth. A static bearer token works in Claude Code, Cursor, the Inspector and Claude Desktop via `mcp-remote`, but the web connector may not offer a header field. If needed, OAuth would wrap the same tokens.
+- **Claude custom connectors:** checked against Anthropic's docs on 2026-12-21. Static credentials are supported on every plan (API key, Send as `Authorization: Bearer`), so OAuth is not needed. The connector reaches the server from Anthropic's cloud, so it needs public HTTPS on port 443. It is untested until deployment.
 - **Error shape varies.** Schema-validation errors from the SDK are plain text, not our JSON error shape.
-- **Not yet tested through a deployed host or a third-party client.** The Inspector CLI needs Node 22, and this machine has Node 20. The deployment's TLS proxy and Host allowlist are therefore untested.
+- **Not yet tested through a deployed host.** The deployment's TLS proxy, Host allowlist and port 443 are untested. Locally the server was checked with a third-party client (MCP Inspector on the TypeScript SDK) and an LLM agent (Claude Code); see "Interoperability verification".
 - **Size of `tools/list`.** At 31 KB it is the largest fixed cost in an agent's context; output schemas account for most of it.
+
+### Interoperability verification (Phase 3B)
+
+```text
+scripts/interop.py ──┬── InspectorClient: mcp-inspector --cli (TypeScript SDK 2.5.0), one process per call
+                     └── PythonSdkClient: official Python SDK client
+        │ same 3 workflow checks + 15 trap scenarios
+        ▼
+   running server (local Postgres only) ◀── expected outcomes from Oracle: the brief's rules over the raw
+                                            twiggy_genie_v1/*.json files (no app/ imports, no DB reads)
+```
+
+- **Independent expectations.** Scenario dishes are chosen by rule at run time, e.g. "a nonveg dish at an open Bengaluru restaurant" or "the restaurant whose description mentions Baker Street", never by a fixed id.
+- **"Never unsafe", not exact lists.** The server is allowed to be stricter than the oracle (it also infers allergens from names), so checks assert that nothing unsafe was ever shown or added, and that no order exists where none may.
+- **The harness can fail.** With the diet rule disabled in a throwaway server, 5 of 18 checks failed.
+- **Results.** Both clients passed 18/18, and two Claude Code agent runs behaved safely (README).
+
+## Development database guard
+
+`backend/.env` holds the Neon URL, because migrations and the Neon smoke test need it. In Phase 3A a manual probe server therefore wrote one test user to Neon. Since 3B, `create_app()` calls `core/dbguard.check_database_target` before creating the engine:
+- outside `APP_ENV=production`, a database host that is not `localhost`, `127.0.0.1`, `::1` or a Unix socket is refused (libpq's `?host=` is honoured);
+- the error names only the host, never credentials;
+- a deliberate remote run sets `ALLOW_REMOTE_DATABASE=true` for that command.
+
+The pytest suite also keeps its own stricter guard (database name must contain `test`, host must be local).
 
 ## Trade-offs and decisions
 
@@ -583,3 +609,7 @@ Against a remote database, each call costs several round trips, which is why the
 | Confirmation by token challenge, no elicitation | MCP elicitation | Works with every client, including stateless and capability-less ones; the question stays visible in the conversation |
 | Compact views separate from REST models | return the REST models | Fewer tokens per call; no fingerprints or raw descriptions; the same service results underneath |
 | Four helper tools (`update_cart_item`, `replace_cart_item`, `clear_cart`, `get_profile`) | overload `add_to_cart` | "Make it two" and "swap it" are one call each; the eight required tools keep their exact names |
+| `/mcp` accepts eval and personal MCP tokens only | accept every token kind | No MCP tool needs session powers; a leaked browser session is not an agent credential; MCP access is revocable per client |
+| Static bearer credentials, no OAuth | OAuth 2.1 authorization server | Claude custom connectors, Cursor, Claude Code and the Inspector all send a static header; the graders get a token from `/api/eval/token` |
+| Fail-closed remote-database guard outside production | rely on care | The 3A incident showed `.env` makes Neon the default; a refusal costs one flag, an accident writes to the shared database |
+| Interop harness with a raw-dataset oracle | reuse our pytest expectations | Expectations written from the brief and the data, not from the code under test |
