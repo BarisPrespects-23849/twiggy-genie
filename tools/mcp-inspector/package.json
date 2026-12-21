@@ -1,0 +1,8 @@
+{
+  "name": "twiggy-mcp-inspector",
+  "private": true,
+  "description": "Pinned MCP Inspector for interoperability checks. Run with the Node from scripts/local_node.sh.",
+  "dependencies": {
+    "@modelcontextprotocol/inspector": "2.20.0"
+  }
+}

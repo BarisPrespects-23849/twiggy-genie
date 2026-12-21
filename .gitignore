@@ -33,3 +33,6 @@ out/
 
 # Logs and local scratch
 *.log
+
+# Project-local tool runtimes (scripts/local_node.sh): never committed
+/.tools/

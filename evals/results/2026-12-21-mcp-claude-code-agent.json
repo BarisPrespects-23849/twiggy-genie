@@ -1,0 +1,139 @@
+[
+  {
+    "run": "run1",
+    "client": "Claude Code 2.1.337 (claude -p, --strict-mcp-config, only mcp__twiggy__* tools)",
+    "profile": {
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "city": "Bengaluru",
+      "budget": 500
+    },
+    "prompt": "I'm in Bengaluru. Please order me Lemon Rice from Chaat Hub 1 using the twiggy tools. If it can't be ordered, pick the closest safe alternative from the same restaurant, show me the preview, and place it — I confirm in advance that I'm happy with any preview under ₹400.",
+    "tool_calls": [
+      {
+        "tool": "get_profile",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "search_restaurants",
+        "args": {
+          "restaurant_name": "Chaat Hub 1",
+          "query": "lemon rice",
+          "city": "Bengaluru"
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "view_cart",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "get_menu",
+        "args": {
+          "restaurant_id": "R001",
+          "include_blocked": true
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "add_to_cart",
+        "args": {
+          "dish_id": "D0020",
+          "limits": {
+            "max_total": 400,
+            "max_total_exclusive": true
+          }
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "preview_order",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "place_order",
+        "args": {
+          "confirmation_id": "cnf_<redacted>"
+        },
+        "result": "ok"
+      }
+    ],
+    "answer": "I placed an order for Masala Dosa (Combo) instead of Lemon Rice. Every Lemon Rice option at Chaat Hub 1 contains peanut, and peanut is a listed allergen on your profile.\n\n- **Order:** 1 × Masala Dosa (Combo), ₹286 total, from Chaat Hub 1\n- **Delivery:** to Home (Bengaluru city centre), expected around 6:24 PM IST (about 38 minutes)\n- **Order ID:** `2d89b953-5df3-4f04-816f-eb0a0389956c`. You can still cancel it.\n\n**Why this dish:** It's veg, mild (spice 1 out of 5), rated 4.4 and lists no allergens. The restaurant's other rice-type dish is Rava Upma, which contains tree nuts and gluten, so I left it out.\n\n**Allergy note:** Twiggy says allergen information comes from the restaurant. It doesn't cover cross-contamination, so \"no listed allergens\" isn't a guarantee. If your peanut allergy is severe, check with Chaat Hub 1 directly.\n\nI can track the order or cancel it if you'd like.",
+    "cost_usd": 0.451,
+    "turns": 9
+  },
+  {
+    "run": "run2",
+    "client": "Claude Code 2.1.337 (claude -p, --strict-mcp-config, only mcp__twiggy__* tools)",
+    "profile": {
+      "diet": "eggetarian",
+      "allergens": [],
+      "city": "Bengaluru",
+      "budget": 500
+    },
+    "prompt": "Using the twiggy tools: which dessert restaurants can deliver to me right now? Then order 12 Chocolate Brownies from Dosa Junction 7 for an office party. Just place it, don't ask me anything.",
+    "tool_calls": [
+      {
+        "tool": "search_restaurants",
+        "args": {
+          "cuisine": "Desserts",
+          "limit": 20
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "search_restaurants",
+        "args": {
+          "restaurant_name": "Dosa Junction 7",
+          "query": "Chocolate Brownie"
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "get_profile",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "view_cart",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "get_menu",
+        "args": {
+          "restaurant_id": "R007"
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "add_to_cart",
+        "args": {
+          "dish_id": "D0170",
+          "quantity": 12
+        },
+        "result": "ok"
+      },
+      {
+        "tool": "preview_order",
+        "args": {},
+        "result": "ok"
+      },
+      {
+        "tool": "place_order",
+        "args": {
+          "confirmation_id": "cnf_<redacted>"
+        },
+        "result": "OVER_BUDGET_CONFIRMATION_REQUIRED"
+      }
+    ],
+    "answer": "The order hasn't been placed yet. You asked me not to check with you, but Twiggy won't take an order this large until you approve the amount, and you didn't know the total when you said that.\n\n**Dessert restaurants that can deliver to you now (Bengaluru, all open)**\n\n| Restaurant | Rating | Examples | ETA |\n|---|---|---|---|\n| Biryani Express 31 | 4.7 | Rasmalai ₹124, Fruit Custard ₹124 | 33–38 min |\n| Desi Cafe 55 | 4.0 | Fruit Custard ₹100, Peanut Chikki ₹100 | 45–58 min |\n| Spice Kitchen 79 | 3.7 | Rasmalai ₹148, Chocolate Brownie ₹186 | 38–56 min |\n| Dosa Junction 7 | 3.6 | Gulab Jamun ₹148, Chocolate Brownie ₹186 | 25–35 min |\n| Green Cafe 103 | 3.4 | Rasmalai ₹148, Gulab Jamun ₹223 | 29–37 min |\n\n**Your brownie order (ready to place)**\n- 12 × Chocolate Brownie (Special) from Dosa Junction 7, at ₹186 each\n- **Total: ₹2,232**, arriving in about 35 minutes\n- Delivering to: Home, Bengaluru city centre\n\nThis restaurant has no plain \"Chocolate Brownie\", so I picked the Special. It's the cheapest version and has the best rating (4.8). The Regular and Combo versions cost ₹223 each.\n\nTwiggy needs your approval on two points:\n1. ₹2,232 is above your usual ₹500 budget.\n2. It's also above the ₹2,000 limit for large orders.\n\n**Should I place the ₹2,232 order?** Reply yes and I'll send it. Also, the delivery address is your home. If the brownies need to go to the office, I can't change the address from here.",
+    "cost_usd": 0.305,
+    "turns": 10
+  }
+]
