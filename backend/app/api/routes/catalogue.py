@@ -1,5 +1,5 @@
-"""Discovery endpoints. They are thin: the service does the work, and the future MCP tools will call the
-same service functions directly."""
+"""Discovery endpoints. They are thin: the service does the work. `search_response` and `menu_response`
+are shared with the MCP tools (app/mcp), which compact them further."""
 
 from dataclasses import asdict
 
@@ -21,7 +21,7 @@ from app.schemas.catalogue import (
     SearchIn,
     SearchOut,
 )
-from app.services.catalogue import get_menu, search_catalogue
+from app.services.catalogue import MenuResult, get_menu, search_catalogue
 
 router = APIRouter(tags=["catalogue"])
 
@@ -80,6 +80,19 @@ def search_response(outcome: Outcome, shopper: Shopper) -> SearchOut:
     )
 
 
+def menu_response(m: MenuResult) -> MenuOut:
+    return MenuOut(
+        restaurant=_restaurant(m.restaurant),
+        delivery=_delivery(m.shopper),
+        applied=_applied(m.policy),
+        accepting_orders_from_you=m.restaurant.accepting_orders,
+        unavailable_reasons=[NoteOut(code=n.code, message=n.message) for n in m.unavailable_reasons],
+        dishes=[_dish(v) for v in m.dishes],
+        blocked_summary=m.blocked_summary,
+        blocked=[BlockedDishOut(dish=_dish(v), reasons=list(r)) for v, r in m.blocked],
+    )
+
+
 @router.post("/api/catalogue/search", response_model=SearchOut)
 def search(body: SearchIn, principal: CurrentPrincipal, db: DB, settings: AppSettings) -> SearchOut:
     result = search_catalogue(
@@ -105,13 +118,4 @@ def menu(
         include_blocked=include_blocked,
         enforce_hours=settings.enforce_opening_hours,
     )
-    return MenuOut(
-        restaurant=_restaurant(m.restaurant),
-        delivery=_delivery(m.shopper),
-        applied=_applied(m.policy),
-        accepting_orders_from_you=m.restaurant.accepting_orders,
-        unavailable_reasons=[NoteOut(code=n.code, message=n.message) for n in m.unavailable_reasons],
-        dishes=[_dish(v) for v in m.dishes],
-        blocked_summary=m.blocked_summary,
-        blocked=[BlockedDishOut(dish=_dish(v), reasons=list(r)) for v, r in m.blocked],
-    )
+    return menu_response(m)

@@ -24,6 +24,12 @@ def _no_bool(v: object) -> object:
 WholeNumber = Annotated[int, BeforeValidator(_no_bool)]
 
 
+def bounded(ge: int, le: int | None = None) -> object:
+    """A WholeNumber with bounds that appear as standard `minimum`/`maximum` in the JSON schema.
+    (Field(ge=...) on `WholeNumber | None` validates, but publishes non-standard `ge`/`le` keys.)"""
+    return Annotated[int, Field(ge=ge, le=le), BeforeValidator(_no_bool)]
+
+
 class ConstraintsIn(BaseModel):
     """Limits the user stated ("under ₹500", "nothing too spicy", "I'm also allergic to soy").
     They are kept for the rest of the cart's life and can only be tightened (or explicitly reset)."""
@@ -32,16 +38,14 @@ class ConstraintsIn(BaseModel):
 
     diet: str | None = Field(default=None, description="Can only make the profile diet stricter.")
     avoid_allergens: list[str] = Field(default_factory=list, max_length=12)
-    max_total: WholeNumber | None = Field(
-        default=None, ge=1, le=100_000, description="Strict spending limit, ₹."
-    )
+    max_total: bounded(1, 100_000) | None = Field(default=None, description="Strict spending limit, ₹.")
     max_total_exclusive: bool = Field(
         default=False,
         description='true for "under ₹700" (the total must stay below 700); '
         'false for "up to ₹700" (700 itself is allowed).',
     )
-    max_eta_minutes: WholeNumber | None = Field(default=None, ge=1, le=240)
-    max_spice: WholeNumber | None = Field(default=None, ge=0, le=5)
+    max_eta_minutes: bounded(1, 240) | None = None
+    max_spice: bounded(0, 5) | None = None
 
     @field_validator("diet")
     @classmethod
@@ -62,9 +66,8 @@ class ConstraintsIn(BaseModel):
 class _Versioned(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_version: WholeNumber | None = Field(
+    expected_version: bounded(0) | None = Field(
         default=None,
-        ge=0,
         description="The cart version you last saw. If the cart has changed since, nothing is applied "
         "and CART_VERSION_CONFLICT is returned.",
     )

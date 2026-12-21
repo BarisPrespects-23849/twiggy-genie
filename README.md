@@ -18,13 +18,13 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Postgres schema, migrations, idempotent seed (original ids and raw data kept) | ✅ Done |
 | Sign-up, log-in, log-out, profile (diet, allergens, budget), addresses | ✅ Done |
 | `POST /api/eval/token` (graders' contract) | ✅ Done |
-| Shared bearer-token auth for REST and MCP; per-user isolation | ✅ Done (MCP side wires in Phase 2) |
+| Shared bearer-token auth for REST and MCP; per-user isolation | ✅ Done (eval, personal MCP and session tokens all work on `/mcp`) |
 | Prompt-injection neutralisation of restaurant descriptions and names | ✅ Done at seed time and again at read time |
 | Discovery: search with composable filters, ETA, explainable ranking, no-match diagnosis; safety-filtered menus | ✅ Done (Phase 2A) |
 | Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
-| Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C, under review) |
-| Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C, under review) |
-| MCP server (8 tools, typed schemas) | ⏳ Planned |
+| Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C) |
+| Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C) |
+| MCP server at `/mcp`: the 8 required tools plus 4 helpers, typed input and output schemas, structured errors | ✅ Done locally (Phase 3A, under review); not deployed yet |
 | Genie agent and web app | ⏳ Planned |
 | Evals (M6) | ⏳ Planned; no results yet |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
@@ -55,6 +55,79 @@ How the endpoint treats its input:
 - The user's delivery address is the city centre.
 - Eval tokens expire after 7 days.
 - Eval users have no password, so they can never loosen their own profile.
+
+## Connect an MCP client
+
+The server speaks MCP over Streamable HTTP at exactly `$BASE_URL/mcp` (no trailing slash, no redirect). Every request needs `Authorization: Bearer <token>`. The token can be:
+
+- an eval token from `POST /api/eval/token` (above);
+- a personal MCP token: sign in, then `POST /api/me/tokens` with `{"name": "Cursor"}`. The token is shown once and can be revoked with `DELETE /api/me/tokens/{id}`.
+
+A missing, invalid, expired or revoked token gets `401` before any tool runs. The server publishes no OAuth discovery; clients send a token they already have.
+
+**Tools.** The eight required names are unchanged. Four helpers cover multi-turn edits and the profile.
+
+| Tool | Purpose |
+|---|---|
+| `search_restaurants` | Dishes the user can order in their city, grouped by restaurant (query, cuisine, price, rating, ETA, spice, sort). Unsafe dishes never appear. |
+| `get_menu(restaurant_id)` | A menu filtered to the user's diet and allergens; `include_blocked=true` lists hidden dishes with reasons. |
+| `add_to_cart(dish_id, quantity=1)` | Adds a dish. Optional `limits` (e.g. `{"max_total": 300}`) only tighten. Switching restaurant needs `replace_existing_restaurant=true`. |
+| `view_cart` | Items, total, ETA, limits and whether checkout is ready. |
+| `update_cart_item(dish_id \| "last", quantity \| delta)` | "Make it two", "one more"; quantity 0 removes. |
+| `replace_cart_item(dish_id, new_dish_id \| strategy)` | "Swap it for something less spicy" (`similar`, `less_spicy`, `cheaper`). |
+| `clear_cart` | Start over. |
+| `preview_order` | Re-checks everything and returns the summary and a `confirmation_id` (10 minutes, single use). |
+| `place_order(confirmation_id, acknowledge=[])` | Places the previewed order. Above the budget or ₹2,000 it first returns the question to ask and `ack_…` tokens. |
+| `track_order(order_id?)` | Status and timeline; without an id, the latest order. |
+| `cancel_order(order_id)` | Allowed while PLACED or ACCEPTED. |
+| `get_profile` | Diet, allergens, budget, city, delivery address. Read-only. |
+
+A refusal is a tool result with `isError: true` and a JSON body such as:
+
+```json
+{"error":{"code":"DIET_CONFLICT","message":"Chettinad Chicken is nonveg (not Jain); your diet is veg.",
+ "dish_id":"D0002","veg_type":"nonveg","diet":"veg",
+ "safe_alternatives":[{"dish_id":"…","name":"Medu Vada","price":286,"restaurant_id":"R001"}]}}
+```
+
+The one exception is a call whose arguments do not match the tool's input schema. The SDK rejects it before our code runs and returns a plain-text error that names the field.
+
+**curl (no SDK).** Use `Accept: application/json, text/event-stream`. Replies are plain JSON.
+
+```bash
+curl -s "$BASE_URL/mcp" -H "Authorization: Bearer $TOKEN" \
+  -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2025-11-25' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_menu","arguments":{"restaurant_id":"R001"}}}'
+```
+
+**MCP Inspector:** `npx @modelcontextprotocol/inspector`. Choose transport "Streamable HTTP", URL `$BASE_URL/mcp`, and add the header `Authorization: Bearer <token>`. The current Inspector needs Node 22 or later.
+
+**Cursor** (`~/.cursor/mcp.json`):
+
+```json
+{"mcpServers": {"twiggy": {"url": "https://<host>/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
+```
+
+**Claude Code:** `claude mcp add --transport http twiggy https://<host>/mcp --header "Authorization: Bearer <token>"`
+
+**Claude Desktop:** through the `mcp-remote` bridge, in `claude_desktop_config.json`:
+
+```json
+{"mcpServers": {"twiggy": {"command": "npx",
+  "args": ["mcp-remote", "https://<host>/mcp", "--header", "Authorization: Bearer <token>"]}}}
+```
+
+**Python (official SDK):**
+
+```python
+from mcp import Client
+from mcp.client.oauth import BearerAuth
+async with Client(f"{base}/mcp", auth=BearerAuth(token)) as c:
+    print((await c.call_tool("get_menu", {"restaurant_id": "R001"})).structured_content)
+```
+
+**Deployment note:** the SDK rejects requests whose `Host` header is not allow-listed (DNS-rebinding protection). Set `MCP_ALLOWED_HOSTS` (and `MCP_ALLOWED_ORIGINS` for browser clients) to the public hostname, or `/mcp` answers `421`.
 
 ## Local setup
 
@@ -98,7 +171,22 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-428 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart and 106 for checkout and orders.
+453 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, and 25 for the MCP server.
+
+The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
+
+- **Discovery:** the exact tool names, input and output schemas, annotations, and that no tool accepts an address, price, total or user id.
+- **Auth:** missing, invalid and revoked tokens (401, no redirect); eval and personal tokens.
+- **The grader flow:** `POST /api/eval/token`, then `get_menu R001` and `add_to_cart D0001`.
+- **Journeys and edits:** a complete journey from search to cancel; the lifecycle under a manual clock; multi-turn edits; switching restaurant.
+- **Isolation:** cross-user orders and confirmations.
+- **Adversarial cases:** allergens (synonyms and egg), diet (including attempts to loosen it), closed, out-of-area and unknown dishes, the three injected-description attacks, placement without a preview or with invented ids, stale, superseded and expired confirmations, strict stated limits, over-budget and high-value approvals with forged acknowledgements, and replay.
+
+Measured locally (one journey, 2026-12-21):
+
+- `tools/list` is 31 KB for 12 tools;
+- each tool response is 0.2–2.7 KB;
+- the median tool-call latency is 16 ms.
 
 The checkout tests drive time with an injected clock. They cover:
 
@@ -333,6 +421,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 2C: checkout | Wrote checkout preview and placement (confirmation ids, staged approval, final revalidation, one transaction), order tracking, history and cancellation, the lifecycle simulator with an injectable clock, a migration with immutability triggers, 6 endpoints and 100 tests. Ran a mutation check and measured query counts and latency. | Conditionally approved by the team. Five review points were fixed before commit: budget approval bound to a fresh preview; history status; replay ownership; stage vs consent wording; the surviving mutant kept documented. Six regression tests were added, and history pagination was fixed. |
 | 2026-12-21 | Phase 2 integration on Neon | Reviewed both pending migrations (rendered SQL: additive only) and applied them over the direct connection. Checked drift and catalogue preservation, and wrote and ran `scripts/smoke_http.py` (35/35 on Neon) with temporary users that it deleted and verified gone. Measured Neon latency. | The team authorised the migration, the smoke test and the push. The AI printed no credentials; only facts such as TLS status, versions, counts and hashes were shown. |
 | 2026-12-21 | 2B: cart | Wrote the cart domain rules (reusing the discovery policy), the cart service (row lock, versions, idempotency, rollback), the migration, 9 endpoints and 84 tests, including concurrency and mutation checks. Measured local latency and query counts. | Conditionally approved by the team. Four review points (exclusive limits, the mutation count, stale replays, documenting deliberate intent) were fixed before commit. The migration was applied to the local databases only, not to Neon. |
+| 2026-12-21 | 3A: MCP server | Read the official SDK docs and changelog, and pinned `mcp==2.4.0`. Mounted a stateless Streamable HTTP server at `/mcp` with a token verifier over the existing `resolve_token`. Wrote 12 thin tools over the existing services, with compact views and structured errors. Investigated elicitation and decided not to depend on it. Wrote 25 end-to-end tests with the official client against a real server, and measured schema and response sizes and latency. | Pending team review; uncommitted. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -371,3 +460,10 @@ Mistakes the AI made and corrected during Phase 2C:
 - Found during the Phase 2C review:
   - History pagination used a bare timestamp (`before`) with a strict `<`, so orders placed at the same instant could be skipped at a page boundary. It is now an opaque `(placed_at, id)` cursor, with a test that fails on the old comparison.
   - The docs and a docstring called the signed-in app approval "genuine human input", and the order recorded agent approvals only as `acknowledgement`. Both overclaimed. The record now says `agent_acknowledgement`, and the docs state that an approval stage is not proof of consent.
+
+Mistakes the AI made and corrected during Phase 3A:
+
+- **A manual probe server ran against Neon.** One manual probe started a server without the local `DATABASE_URL` override, so it used Neon from `backend/.env`. One eval user (with one cart item and one preview, and no order) was created there. It was found from the unexpected ~1 s latency. That user, the only one on Neon, was deleted at once, and Neon was re-checked: 0 users, and the catalogue unchanged at 120 restaurants and 3,000 dishes. The automated MCP tests always use the guarded local test database.
+- Request schemas used `Field(ge=…, le=…)` on optional whole-number fields, which pydantic published as non-standard `ge`/`le` keys. Validation still worked, but agents could not see the bounds. They are now standard `minimum`/`maximum`, and a test checks every MCP schema.
+- Two tool descriptions used real dataset ids as examples. The existing guard test caught them; they now describe the format.
+- One test expected the limits on a refused `add_to_cart` to persist. The code was right: a refused call applies nothing.

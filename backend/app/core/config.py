@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     # existing orders.
     sim_speed: float = Field(default=1.0, gt=0, le=3600)
 
+    # MCP endpoint (/mcp). The SDK rejects any request whose Host header is not listed (DNS-rebinding
+    # protection), so a deployment must add its public hostname,
+    # e.g. "api.example.com,api.example.com:*".
+    mcp_allowed_hosts: str = "127.0.0.1:*,localhost:*,[::1]:*"
+    mcp_allowed_origins: str = "http://127.0.0.1:*,http://localhost:*,http://[::1]:*"
+
     # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
     password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
 
@@ -71,6 +77,14 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
+
+    @property
+    def mcp_allowed_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.mcp_allowed_origins.split(",") if o.strip()]
 
 
 @lru_cache

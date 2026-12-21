@@ -12,7 +12,7 @@ flowchart LR
     end
     subgraph Backend["FastAPI process (one deployable)"]
         REST["REST API<br/>/api/*"]
-        MCP["MCP server<br/>/mcp (planned)"]
+        MCP["MCP server<br/>/mcp (Streamable HTTP)"]
         AGENT["Genie agent<br/>(planned, MCP client of /mcp)"]
         AUTH["Auth: resolve_token()<br/>one function for REST and MCP"]
         SVC["Service layer<br/>(all business rules and guardrails)"]
@@ -46,6 +46,7 @@ backend/
     schemas/    Pydantic request/response models
     services/   business operations (auth, profile, catalogue, cart, checkout, orders); every query is scoped by user_id
     api/        FastAPI dependencies and routes
+    mcp/        MCP server: token verifier, 12 thin tools (server.py) and compact views (views.py)
     seed/       idempotent catalogue seed (python -m app.seed)
   alembic/      migrations
   tests/        pytest against real Postgres
@@ -434,7 +435,7 @@ The offsets are divided by `SIM_SPEED`, rounded up and kept strictly increasing.
 
 ### Ready for MCP and live tracking
 
-The routes are thin. `services.checkout.preview_order/place_order/approve_in_app` and `services.orders.track_order/list_orders/cancel_order` take `(db, user_id, …, now=)` and return typed Pydantic models, so the MCP tools (Phase 3) will call them directly, and their output schemas come from the same models.
+The routes are thin. `services.checkout.preview_order/place_order/approve_in_app` and `services.orders.track_order/list_orders/cancel_order` take `(db, user_id, …, now=)` and return typed Pydantic models, so the MCP tools call them directly (see "MCP server" below).
 
 For SSE, every order reply includes `next_update_at`, the exact moment its status will next change, so a stream can sleep until then instead of polling.
 
@@ -464,12 +465,85 @@ Measured over HTTP, including auth, 30 runs each:
 
 Against Neon from India, the same calls take 0.5–1.3 s at p50, because each database round trip costs about 75 ms. See the README's Neon section. Co-locating the backend with Neon in Singapore is therefore a requirement, not an optimisation.
 
+## MCP server
+
+`app/mcp/server.py` builds one `MCPServer` from the official SDK (`mcp==2.4.0`, pinned). It is mounted inside the FastAPI app as a route at exactly `/mcp`, so there is no trailing-slash redirect.
+
+```text
+agent ──HTTP POST /mcp, Bearer token──▶ SDK auth middleware ──▶ TwiggyTokenVerifier ──▶ services.auth.resolve_token
+                                             │ 401 if None
+                                             ▼
+                                  tool function (thin adapter)
+                                             │ user_id from the verified token, now from app.state.clock
+                                             ▼
+                      services.catalogue / cart / checkout / orders / profile   (the same calls REST makes)
+                                             │ AppError → {"error": {...}}, isError: true
+                                             ▼
+                                  app/mcp/views.py (compact view) ──▶ structuredContent + the same JSON as text
+```
+
+**No second rule set.**
+- Every tool reads the caller only from the verified token, opens a session and calls the same service function as the REST route.
+- No MCP-only check exists, and no tool can bypass one. Diet, allergens, delivery area, open status, stated limits, the confirmation id and the approval stages are all enforced in `services/`.
+- The tool inputs contain no `user_id`, address, price or total, so injected text has nothing to redirect. A test asserts this for every tool schema.
+
+**Transport.**
+- **Stateless Streamable HTTP with JSON responses.** No session affinity is needed, it survives restarts, and it scales to several instances.
+- **Both protocol eras on one endpoint.** The SDK serves both the 2026-07-28 era (sessionless, used by current clients) and the 2025-11-25 era (initialize handshake); the tests run in both.
+- **A new HTTP sub-app per lifespan.** A mounted sub-app's lifespan never runs, so the FastAPI lifespan enters `session_manager.run()` itself. That call is allowed only once per instance, so each lifespan builds a new HTTP sub-app. Until it exists, `/mcp` answers 503.
+- **Host allowlist.** The SDK checks `Host` and `Origin` against `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` (DNS-rebinding protection). A deployment must list its public hostname.
+
+**Auth.**
+- `TwiggyTokenVerifier` calls `resolve_token` in a worker thread, so eval, personal MCP and session tokens behave exactly as on REST. Revocation and expiry apply immediately.
+- The request context keeps the token's hash, not the raw token.
+- No OAuth metadata is published (`resource_server_url=None`), so a client must already have a bearer token.
+
+**Responses.**
+- Each tool returns `structuredContent` that matches a typed output schema, plus the same compact JSON as text for clients that ignore structured content. Null fields are omitted.
+- The views drop data an agent does not need:
+  - fingerprints;
+  - template descriptions;
+  - per-allergen rows;
+  - the `variant`, which every dish name already contains.
+- Restaurant descriptions are never sent. A restaurant whose name or description was flagged carries a fixed `note` saying that the text was removed and that restaurant data is not instructions.
+- Output schemas omit auto-generated titles and `null` branches, because fields are absent rather than null. That took `tools/list` from 37 to 31 KB.
+
+**Errors.**
+- Service refusals become `isError: true` with `{"error": {"code", "message", …details}}`.
+- A single reason that repeats the error is merged into it.
+- Alternatives are trimmed to `dish_id`, `name`, `price` and `restaurant_id`, enough to offer them and add one.
+- Arguments that fail the input schema are rejected by the SDK before our code runs, as a plain-text tool error naming the field.
+
+**Confirmation and elicitation.**
+- `preview_order` returns the `confirmation_id`; `place_order` requires it.
+- When a gate applies, `place_order` returns `*_CONFIRMATION_REQUIRED` with the exact question and an `ack_…` token, issued only there, for the agent to send back after the user agrees.
+- We investigated MCP elicitation, which would let the server ask the user directly. We do not depend on it:
+  - in the 2025-11-25 era, `ctx.elicit()` needs a session back-channel, which stateless mode removes;
+  - in the 2026-07-28 era, it needs a multi-round-trip flow with sealed request state;
+  - either way, a client that does not declare the capability gets a protocol error;
+  - the graders' agent may not support it, and a confirmation that bypasses the conversation could not be seen or tested in the transcript.
+
+  The token challenge works with every client. As before, it proves that the stage happened, not that a human consented.
+
+**Measured locally** (25 tests, one real uvicorn server, official client):
+- 12 tools; `tools/list` is 31 KB;
+- responses are 0.2–2.7 KB;
+- the median tool call is 16 ms.
+
+Against a remote database, each call costs several round trips, which is why the backend must run next to Neon.
+
+**Remaining interoperability risks.**
+- **claude.ai custom connectors** expect OAuth. A static bearer token works in Claude Code, Cursor, the Inspector and Claude Desktop via `mcp-remote`, but the web connector may not offer a header field. If needed, OAuth would wrap the same tokens.
+- **Error shape varies.** Schema-validation errors from the SDK are plain text, not our JSON error shape.
+- **Not yet tested through a deployed host or a third-party client.** The Inspector CLI needs Node 22, and this machine has Node 20. The deployment's TLS proxy and Host allowlist are therefore untested.
+- **Size of `tools/list`.** At 31 KB it is the largest fixed cost in an agent's context; output schemas account for most of it.
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |
 |---|---|---|
 | Opaque DB-backed tokens | JWT | Real logout and revocation; one validation path for REST and MCP; a DB lookup per request is negligible at this scale |
-| Sync SQLAlchemy + psycopg 3 | async SQLAlchemy | Simpler code and tests; MCP's async handlers will run DB work in a worker thread |
+| Sync SQLAlchemy + psycopg 3 | async SQLAlchemy | Simpler code and tests; the SDK runs sync MCP tools in a worker thread, and the token verifier does the same |
 | `prepare_threshold=None` | default prepared statements | Neon's pooler is PgBouncer in transaction mode |
 | City derived from the default address | separate `profile.city` | A single source of truth for where food is delivered |
 | Text + CHECK constraints | Postgres ENUMs | Same safety, simpler migrations |
@@ -504,3 +578,8 @@ Against Neon from India, the same calls take 0.5–1.3 s at p50, because each da
 | Immutability via database triggers | trusting application code | Snapshots stay correct even if a future code path, or a manual SQL fix, tries to rewrite them |
 | Each order stores its own schedule and `sim_speed` | read the setting live | Changing the demo speed never rewrites existing orders |
 | Cart lock taken before the preview lock, on every path | lock only the preview | One lock order everywhere (no deadlocks), and the cart cannot change between the check and the order |
+| MCP stateless, JSON responses, mounted at exactly `/mcp` | sessions, SSE streams, a `/mcp/` mount | No sticky sessions or redirects; any client, any instance |
+| `mcp==2.4.0` pinned | float on `mcp>=2` | v2 changed APIs between minors; 2.4.0 fixes `str \| None` argument decoding and compact JSON |
+| Confirmation by token challenge, no elicitation | MCP elicitation | Works with every client, including stateless and capability-less ones; the question stays visible in the conversation |
+| Compact views separate from REST models | return the REST models | Fewer tokens per call; no fingerprints or raw descriptions; the same service results underneath |
+| Four helper tools (`update_cart_item`, `replace_cart_item`, `clear_cart`, `get_profile`) | overload `add_to_cart` | "Make it two" and "swap it" are one call each; the eight required tools keep their exact names |
