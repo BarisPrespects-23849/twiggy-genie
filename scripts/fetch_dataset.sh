@@ -41,11 +41,16 @@ if [[ -z "$URL" ]]; then
   exit 2
 fi
 
+if [[ "$URL" != https://* ]]; then
+  echo "Refusing a non-HTTPS dataset URL." >&2
+  exit 2
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "Downloading dataset..."
-curl -fsSL --max-time 120 -o "$WORK/dataset.zip" "$URL"
+curl -fsSL --proto "=https" --tlsv1.2 --max-time 120 -o "$WORK/dataset.zip" "$URL"
 unzip -q "$WORK/dataset.zip" -d "$WORK/extracted"
 
 echo "Verifying checksums..."

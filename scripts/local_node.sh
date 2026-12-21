@@ -2,7 +2,7 @@
 # Install the Node.js version pinned in .node-version into ./.tools (gitignored), verified against the
 # official SHASUMS256.txt, without touching any global Node. Prints the bin directory to put on PATH:
 #
-#   PATH="$(scripts/local_node.sh):$PATH" npx -y @modelcontextprotocol/inspector@2.20.0 --cli ...
+#   PATH="$(scripts/local_node.sh):$PATH" tools/mcp-inspector/node_modules/.bin/mcp-inspector --cli ...
 #
 # Idempotent: re-running reuses the verified install.
 set -euo pipefail
@@ -23,8 +23,8 @@ if [[ ! -x "$dest/bin/node" ]]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   base="https://nodejs.org/dist/$version"
-  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  curl -fsSL "$base/$name.tar.gz" -o "$tmp/$name.tar.gz"
+  curl -fsSL --proto "=https" --tlsv1.2 "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
+  curl -fsSL --proto "=https" --tlsv1.2 "$base/$name.tar.gz" -o "$tmp/$name.tar.gz"
   expected="$(awk -v f="$name.tar.gz" '$2 == f {print $1}' "$tmp/SHASUMS256.txt")"
   actual="$(shasum -a 256 "$tmp/$name.tar.gz" | awk '{print $1}')"
   if [[ -z "$expected" || "$expected" != "$actual" ]]; then
