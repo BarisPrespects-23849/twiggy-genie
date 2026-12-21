@@ -116,7 +116,7 @@ def test_out_of_vocabulary_allergen_is_kept_and_disclosed() -> None:
 def test_another_city_is_outside_the_delivery_area() -> None:
     p = build_policy(shopper(), Criteria(city="Mumbai"))
     assert p.outside_delivery_area
-    assert "OUTSIDE_DELIVERY_AREA" in codes(p.notes)
+    assert "OUT_OF_DELIVERY_AREA" in codes(p.notes)
     assert not build_policy(shopper(), Criteria(city="Bengaluru")).outside_delivery_area
 
 

@@ -137,7 +137,7 @@ def test_jain_menu_hides_d0001_and_explains_when_asked(client: TestClient) -> No
 def test_menu_in_another_city_is_not_orderable(client: TestClient) -> None:
     m = menu(client, eval_token(client, city="Mumbai"), "R001")
     assert m["accepting_orders_from_you"] is False
-    assert [n["code"] for n in m["unavailable_reasons"]] == ["OUTSIDE_DELIVERY_AREA"]
+    assert [n["code"] for n in m["unavailable_reasons"]] == ["OUT_OF_DELIVERY_AREA"]
 
 
 def test_closed_restaurant_menu_is_not_orderable(client: TestClient, engine: Engine) -> None:

@@ -38,7 +38,7 @@ from app.models import Address, Dish, Restaurant, UserProfile
 
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
 
-_RESTAURANT_COLS = (
+RESTAURANT_COLUMNS = (
     Restaurant.id,
     Restaurant.name,
     Restaurant.city,
@@ -51,7 +51,7 @@ _RESTAURANT_COLS = (
     Restaurant.lat,
     Restaurant.lng,
 )
-_DISH_COLS = (
+DISH_COLUMNS = (
     Dish.id,
     Dish.restaurant_id,
     Dish.name,
@@ -97,31 +97,63 @@ def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
     )
 
 
-def _rows(result) -> tuple[dict[str, RestaurantRow], list[DishRow]]:  # type: ignore[no-untyped-def]
+def split_row(row, offset: int = 0) -> tuple[RestaurantRow, DishRow | None]:  # type: ignore[no-untyped-def]
+    """Rows selected as (..., *RESTAURANT_COLUMNS, *DISH_COLUMNS), starting at `offset`."""
+    n = len(RESTAURANT_COLUMNS)
+    r = RestaurantRow(*row[offset : offset + n])
+    d = row[offset + n :]
+    return r, (DishRow(*d[:8], tuple(d[8]), *d[9:]) if d[0] is not None else None)
+
+
+def rows_to_catalogue(result) -> tuple[dict[str, RestaurantRow], list[DishRow]]:  # type: ignore[no-untyped-def]
     restaurants: dict[str, RestaurantRow] = {}
     dishes: list[DishRow] = []
-    n = len(_RESTAURANT_COLS)
     for row in result:
-        r = RestaurantRow(*row[:n])
+        r, d = split_row(row)
         restaurants.setdefault(r.id, r)
-        d = row[n:]
-        if d[0] is not None:
-            dishes.append(DishRow(*d[:8], tuple(d[8]), *d[9:]))
+        if d is not None:
+            dishes.append(d)
     return restaurants, dishes
+
+
+def load_dishes(db: Session, dish_ids: list[str]) -> dict[str, tuple[RestaurantRow, DishRow]]:
+    """Dishes with their restaurants, in one query. Unknown ids are simply absent."""
+    if not dish_ids:
+        return {}
+    restaurants, dishes = rows_to_catalogue(
+        db.execute(
+            select(*RESTAURANT_COLUMNS, *DISH_COLUMNS)
+            .join(Dish, Dish.restaurant_id == Restaurant.id)
+            .where(Dish.id.in_(dish_ids))
+        )
+    )
+    return {d.id: (restaurants[d.restaurant_id], d) for d in dishes}
+
+
+def load_restaurant_dishes(db: Session, restaurant_id: str) -> tuple[RestaurantRow | None, list[DishRow]]:
+    restaurants, dishes = rows_to_catalogue(
+        db.execute(
+            select(*RESTAURANT_COLUMNS, *DISH_COLUMNS)
+            .outerjoin(Dish, Dish.restaurant_id == Restaurant.id)
+            .where(Restaurant.id == restaurant_id)
+            .order_by(Dish.base_name, Dish.price, Dish.id)
+        )
+    )
+    return restaurants.get(restaurant_id), dishes
 
 
 def load_city_catalogue(db: Session, city: str) -> tuple[list[RestaurantRow], list[DishRow]]:
     result = db.execute(
-        select(*_RESTAURANT_COLS, *_DISH_COLS)
+        select(*RESTAURANT_COLUMNS, *DISH_COLUMNS)
         .join(Dish, Dish.restaurant_id == Restaurant.id)
         .where(Restaurant.city == city)
         .order_by(Restaurant.id, Dish.id)
     )
-    restaurants, dishes = _rows(result)
+    restaurants, dishes = rows_to_catalogue(result)
     return list(restaurants.values()), dishes
 
 
-def _now_local(enforce_hours: bool) -> datetime | None:
+def now_local(enforce_hours: bool) -> datetime | None:
     return datetime.now(INDIA_TZ) if enforce_hours else None
 
 
@@ -137,7 +169,7 @@ def search_catalogue(
     shopper = load_shopper(db, user_id)
     policy = build_policy(shopper, criteria)
     restaurants, dishes = ([], []) if policy.outside_delivery_area else load_city_catalogue(db, shopper.city)
-    now = _now_local(enforce_hours)
+    now = now_local(enforce_hours)
     outcome = search(
         restaurants, dishes, policy, enforce_hours=enforce_hours, now=now.time() if now else None
     )
@@ -152,7 +184,7 @@ def search_catalogue(
         note = f"Restaurant {criteria.restaurant_id} {where}; it cannot deliver to you in {shopper.city}."
         outcome = _with_restaurant_suggestions(outcome, [], note)
     if outcome.diagnosis is not None and name_missing:
-        everywhere = [RestaurantRow(*row) for row in db.execute(select(*_RESTAURANT_COLS))]
+        everywhere = [RestaurantRow(*row) for row in db.execute(select(*RESTAURANT_COLUMNS))]
         suggestions = similar_names(criteria.restaurant_name or "", everywhere, shopper.city)
         note = f"No restaurant called '{criteria.restaurant_name}' delivers to {shopper.city}." + (
             " Similar names are listed; check which one was meant before ordering." if suggestions else ""
@@ -196,25 +228,17 @@ def get_menu(
 ) -> MenuResult:
     shopper = load_shopper(db, user_id)
     policy = build_policy(shopper, criteria or Criteria())
-    restaurants, dishes = _rows(
-        db.execute(
-            select(*_RESTAURANT_COLS, *_DISH_COLS)
-            .outerjoin(Dish, Dish.restaurant_id == Restaurant.id)
-            .where(Restaurant.id == restaurant_id)
-            .order_by(Dish.base_name, Dish.price, Dish.id)
-        )
-    )
-    if restaurant_id not in restaurants:
+    r, dishes = load_restaurant_dishes(db, restaurant_id)
+    if r is None:
         raise AppError(404, "NOT_FOUND", f"No restaurant with id {restaurant_id}.")
-    r = restaurants[restaurant_id]
-    now = _now_local(enforce_hours)
+    now = now_local(enforce_hours)
     view = restaurant_view(policy, r, enforce_hours, now.time() if now else None)
 
     unavailable: list[Note] = []
     if r.city != shopper.city:
         unavailable.append(
             Note(
-                "OUTSIDE_DELIVERY_AREA",
+                "OUT_OF_DELIVERY_AREA",
                 f"{view.name} is in {r.city}; it cannot deliver to your address in {shopper.city}.",
             )
         )

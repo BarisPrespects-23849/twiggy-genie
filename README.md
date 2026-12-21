@@ -21,7 +21,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Shared bearer-token auth for REST and MCP; per-user isolation | ✅ Done (MCP side wires in Phase 2) |
 | Prompt-injection neutralisation of restaurant descriptions and names | ✅ Done at seed time and again at read time |
 | Discovery: search with composable filters, ETA, explainable ranking, no-match diagnosis; safety-filtered menus | ✅ Done (Phase 2A) |
-| Cart guardrails | ⏳ Next |
+| Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
+| Checkout: preview → confirmation id → place | ⏳ Next |
 | Orders: preview → confirmation id → place, lifecycle simulator, cancel | ⏳ Planned |
 | MCP server (8 tools, typed schemas) | ⏳ Planned |
 | Genie agent and web app | ⏳ Planned |
@@ -97,7 +98,11 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-235 tests pass (2026-12-21). The discovery tests include a seeded fuzz sweep over random profiles and requests on the real catalogue, checked by a separately written safety oracle, and synthetic injection cases the dataset does not contain. A mutation check also passed: six bugs injected by hand into the safety code (veg allowing egg, a lost egg inference, a leak through `include_closed`, unsafe closest options, no name sanitising, ETA truncation) were each caught by at least one test.
+322 tests pass (2026-12-21): 235 from earlier phases and 87 for the cart.
+
+The cart tests include concurrency tests (parallel adds, version races, duplicate keys, a spending-limit race), a randomised sequence of operations checked against five invariants, a forced mid-operation failure that must roll back completely, and cross-user isolation. A mutation check also passed: eight bugs injected by hand were each caught. They were: no safety check on add, no re-check on increase, no row lock, no version check, no idempotency replay, commit instead of rollback on error, `≥` instead of `>` for ₹2,000, and no spending-limit check.
+
+Phase 2A: The discovery tests include a seeded fuzz sweep over random profiles and requests on the real catalogue, checked by a separately written safety oracle, and synthetic injection cases the dataset does not contain. A mutation check also passed: six bugs injected by hand into the safety code (veg allowing egg, a lost egg inference, a leak through `include_closed`, unsafe closest options, no name sanitising, ETA truncation) were each caught by at least one test.
 
 ### Secret scanning
 
@@ -130,8 +135,36 @@ python3 -I scripts/audit_dataset.py twiggy_genie_v1
 | `GET/POST /api/me/tokens`, `DELETE /api/me/tokens/{id}` | session | Personal MCP tokens for Claude, Cursor or Inspector |
 | `POST /api/catalogue/search` | any token | Dish and restaurant search in your delivery city; see [Discovery](#discovery) |
 | `GET /api/restaurants/{id}/menu[?include_blocked=true]` | any token | Menu with only the dishes safe for you; blocked dishes are counted by reason, and listed with `include_blocked` |
+| `GET /api/cart` | any token | The authoritative cart; see [Cart](#cart) |
+| `POST /api/cart/items` | any token | Add `{dish_id, quantity, constraints?, replace_existing_restaurant?, expected_version?}` |
+| `PATCH /api/cart/items/{dish_id or last}` | any token | `{quantity}` or `{delta}`; 0 removes |
+| `DELETE /api/cart/items/{dish_id or last}` | any token | Remove an item |
+| `POST /api/cart/items/{ref}/replace` | any token | Atomic swap: `{dish_id}` or `{strategy: similar, less_spicy or cheaper}` |
+| `GET /api/cart/items/{ref}/alternatives?strategy=` | any token | Safe options a replacement would choose from, best first |
+| `DELETE /api/cart[?reset_constraints=true]` | any token | Empty the cart |
+| `PATCH /api/cart/constraints`, `DELETE /api/cart/constraints` | any token | Tighten request limits; explicit reset |
 
 Errors always look like `{"error": {"code": "...", "message": "..."}}`.
+
+### Cart
+
+```bash
+curl -s -X POST localhost:8000/api/cart/items -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: turn-7-add' \
+  -d '{"dish_id": "D0001", "quantity": 2, "constraints": {"max_total": 700}}'
+```
+
+- **Every change is re-checked** against your diet, allergens, delivery city, the restaurant's open status and any limits you set. A refusal is structured, e.g. `{"code": "ALLERGEN_CONFLICT", "dish_id", "reasons": [...], "safe_alternatives": [...], "cart_version"}`, and comes with up to three dishes that would be accepted.
+- **Prices come from the catalogue**, never from the request. Money is integer rupees.
+- **Limits you state are kept** (`max_total`, `max_spice`, `max_eta_minutes`, stricter diet, extra allergens). They only tighten; only an explicit reset loosens them. `max_total` is the number the user said. "Up to ₹700" is `{"max_total": 700}`, so 700 is allowed; "under ₹700" is `{"max_total": 700, "max_total_exclusive": true}`, so the total must stay below 700.
+- **Three independent spending gates:**
+  - Your stated limit is strict: you can't exceed it.
+  - Above your default budget, `checkout.confirmations_required` lists `OVER_BUDGET_CONFIRMATION_REQUIRED`.
+  - Above ₹2,000 it also lists `HIGH_VALUE_CONFIRMATION_REQUIRED`.
+- **One restaurant per cart.** Adding from another restaurant returns `409 CART_HAS_OTHER_RESTAURANT` and removes nothing, unless you send `replace_existing_restaurant: true`.
+- **If your profile or the catalogue changes**, the affected items are flagged and block checkout; they are never removed silently.
+- **Allergen statuses never claim more than the data says:** `not_listed` is not a guarantee, and allergens our data doesn't track are `not_tracked`.
+- **Safe to retry:** send `Idempotency-Key` to replay instead of reapplying. A replay returns the original `last_action` with the cart as it is now (`replayed: true`, `replay_of_version`), never a stored copy that may be out of date. Send `expected_version` to refuse a stale edit (`409 CART_VERSION_CONFLICT`).
 
 ### Discovery
 
@@ -191,6 +224,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 1B: Neon verification | Checked connectivity, TLS and compatibility read-only. Migrated and seeded Neon, verified idempotency and data parity, and ran an HTTP smoke test that cleaned up after itself. It found database credentials exposed in `repr(settings)` and fixed this with `SecretStr`, plus regression tests. | The team created the Neon project and entered the credentials; the AI never printed them. An attempt to aim the test suite at Neon to prove the guard refuses was blocked by the permission classifier, so it was replaced by a unit test using fake URLs. |
 | 2026-12-21 | Day 1 commits | Audited every file before the first commit and ran gitleaks over the working tree and history. Excluded the dataset from git, and wrote and tested `scripts/fetch_dataset.sh` with checksum verification (verified against the official zip). | The team decided to exclude the dataset until redistribution is confirmed; the committed file list and scan results were reported back to the team. |
 | 2026-12-21 | 2A: discovery | Wrote the pure discovery engine (policy, ETA, ranking, diagnosis), the service with a fixed query budget, two endpoints and 140 tests. It ran a read-only latency benchmark on local Postgres and Neon, and a mutation check of the tests. | Reviewed and approved by the team before commit. |
+| 2026-12-21 | 2B: cart | Wrote the cart domain rules (reusing the discovery policy), the cart service (row lock, versions, idempotency, rollback), the migration, 9 endpoints and 84 tests, including concurrency and mutation checks. Measured local latency and query counts. | Conditionally approved by the team. Four review points (exclusive limits, the mutation count, stale replays, documenting deliberate intent) were fixed before commit. The migration was applied to the local databases only, not to Neon. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -208,3 +242,13 @@ Mistakes the AI made and corrected during Phase 2A:
 - When nothing matched, the first "closest options" were ranked without regard to the query, so "egg fried rice" offered unrelated dishes. They are now ordered by how many query words they share and whether they come from the same cuisine.
 - Searching for a restaurant that does not exist ("Spice House 7") offered arbitrary dishes from other restaurants as "closest options". It now offers similar names (marked by delivery area) and no dishes.
 - A menu test meant for a shellfish allergy pointed at a Street Food restaurant in another city, so it proved nothing. Replaced with a test over every open Seafood restaurant.
+
+Mistakes the AI made and corrected during Phase 2B:
+
+- When an add went over the spending limit, the suggested alternatives and the "how many fit" number were computed from the item's merged quantity, not from the money left. Adding a third dosa to a cart at exactly its ₹686 limit suggested ₹228 dishes that would also have broken the limit. A test caught it, and the room left is now passed explicitly.
+- Help text in the new code contained example dish ids; the Phase 2A guard against hard-coded ids caught them.
+- Two test expectations were wrong (a closed restaurant with no allergen-free veg dish; the ranking order of two replacement candidates). The code was right, and the tests were corrected.
+- The Phase 2B report said "nine" mutation checks, but there were eight. The row-lock mutation was run twice, because the first attempt did not apply, and counted twice. Corrected after review.
+- Review findings, fixed before the Phase 2B commit:
+  - "Under ₹700" and "up to ₹700" were treated the same; `max_total_exclusive` now separates them.
+  - An idempotent replay returned the stored reply, including an outdated fingerprint and checkout status. It now returns the current cart.

@@ -28,3 +28,11 @@ MAX_ADDRESS_DISTANCE_KM: Final[float] = 25.0
 
 DEFAULT_BUDGET: Final[int] = 500
 MAX_BUDGET: Final[int] = 100_000
+
+# Cart and checkout rules (CLAUDE.md "Cart" and "Spending rules").
+MIN_QUANTITY: Final[int] = 1
+MAX_QUANTITY: Final[int] = 20  # per line
+MAX_CART_LINES: Final[int] = 25  # a restaurant has 25 dishes
+# A total ABOVE this needs an extra confirmation at checkout, even within the user's budget.
+HIGH_VALUE_THRESHOLD: Final[int] = 2000
+CURRENCY: Final[str] = "INR"

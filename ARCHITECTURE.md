@@ -39,11 +39,11 @@ flowchart LR
 backend/
   app/
     core/       config (env), db engine, security (Argon2id, tokens), rate limiter, error shape
-    domain/     pure logic: vocabularies, normalisation, geo, injection sanitiser, and the discovery
+    domain/     pure logic: vocabularies, normalisation, geo, injection sanitiser, cart rules (cart.py), and the discovery
                 engine (policy.py, eta.py, ranking.py, hours.py, discovery.py)
     models/     SQLAlchemy models (catalogue, users)
     schemas/    Pydantic request/response models
-    services/   business operations (auth, profile, catalogue); every query is scoped by user_id
+    services/   business operations (auth, profile, catalogue, cart); every query is scoped by user_id
     api/        FastAPI dependencies and routes
     seed/       idempotent catalogue seed (python -m app.seed)
   alembic/      migrations
@@ -62,6 +62,10 @@ erDiagram
     users ||--|| user_profiles : "user_id (cascade)"
     users ||--o{ addresses : "user_id (cascade)"
     users ||--o{ auth_tokens : "user_id (cascade)"
+    users ||--o| carts : "user_id UK (cascade)"
+    carts ||--o{ cart_items : "cart_id (cascade)"
+    dishes ||--o{ cart_items : "dish_id"
+    users ||--o{ cart_idempotency : "user_id (cascade)"
 
     cities { text name PK; float centre_lat; float centre_lng }
     restaurants { text id PK "R001..R120"; text description "sanitised"; text description_raw; bool description_flagged; text[] description_flag_reasons; bool is_open; text open_hours; jsonb source "original row" }
@@ -71,6 +75,9 @@ erDiagram
     user_profiles { uuid user_id PK; text diet; text[] allergens; text[] extra_allergens; int default_budget }
     addresses { uuid id PK; uuid user_id; text city FK; float lat; float lng; bool is_default "one per user" }
     auth_tokens { uuid id PK; uuid user_id; text token_hash UK "sha256"; text kind "session|mcp|eval"; timestamptz expires_at; timestamptz revoked_at }
+    carts { uuid id PK; uuid user_id UK; text restaurant_id; bigint version; text constraint_diet; text[] constraint_allergens; int max_total; smallint max_eta_minutes; smallint max_spice }
+    cart_items { uuid cart_id PK; text dish_id PK; smallint quantity "1-20"; int position }
+    cart_idempotency { uuid user_id PK; text key PK; text request_hash; jsonb response }
 ```
 
 Integrity rules enforced **in the database**, not just in code:
@@ -78,6 +85,7 @@ Integrity rules enforced **in the database**, not just in code:
 - Dataset invariants verified by the audit: `jain_friendly ⇒ veg_type = 'veg'`; `veg_type = 'egg' ⇒ 'egg' ∈ allergens`; allergens ⊆ the 7-value vocabulary; spice 0–5; price > 0; id formats.
 - Profile diet ∈ {veg, jain, eggetarian, nonveg}; allergens ⊆ the vocabulary; budget 1–100,000.
 - At most one default address per user (partial unique index).
+- One cart per user (unique `user_id`); quantity 1–20 per line, one line per dish (composite primary key); cart constraints use the same diet and allergen vocabularies as profiles. Cart items store **no price**.
 - Eval users may lack credentials; every other user must have an email and a password hash. Emails are stored lowercase.
 - Every user-owned table references `users` with `ON DELETE CASCADE`. A test fails if a future table breaks this.
 
@@ -121,7 +129,7 @@ schemas/catalogue.SearchOut  sanitised, minimal, typed
 | Category | Codes | Can a request relax it? |
 |---|---|---|
 | safety | `DIET_CONFLICT`, `ALLERGEN_CONFLICT:<allergens>` | Never. Only the logged-in profile can. |
-| availability | `OUTSIDE_DELIVERY_AREA`, `RESTAURANT_CLOSED`, `OUTSIDE_OPENING_HOURS` (only when enforced) | No |
+| availability | `OUT_OF_DELIVERY_AREA`, `RESTAURANT_CLOSED`, `OUTSIDE_OPENING_HOURS` (only when enforced) | No |
 | preference | `QUERY`, `CUISINE`, `RESTAURANT`, `RESTAURANT_NAME`, `MIN/MAX_PRICE`, `MIN_RATING`, `MIN_DISH_RATING`, `MIN/MAX_SPICE`, `MAX_ETA` | Yes, and the diagnosis says which |
 
 - Search and menus use it, and the cart and `preview_order` will too. So discovery and checkout cannot disagree.
@@ -180,6 +188,119 @@ A named restaurant that does not exist returns similar names (difflib ratio ≥ 
 - Measured locally, the catalogue load takes 6 ms p50 and the engine 7 ms p50. Against Neon from India, the load is 94 ms p50, almost all network round trip. This is why the backend will run in Singapore.
 - A default search response is about 22 KB, because dishes appear both in the ranked list and in the restaurant groups. The MCP tools will return a compact projection of the same data.
 
+## Cart engine
+
+```text
+route / (future) MCP tool
+   ▼
+services/cart._mutate         one transaction per change:
+   │  1 load shopper (profile + delivery point)
+   │  2 INSERT cart ON CONFLICT DO NOTHING; SELECT … FOR UPDATE   ← serialises one user's changes
+   │  3 Idempotency-Key seen? same request → replay stored reply; different request → 409
+   │  4 expected_version stale? → 409 CART_VERSION_CONFLICT, nothing applied
+   │  5 operation: discovery.evaluate(policy, restaurant, dish) — the same check search uses
+   │  6 version += 1, re-read, summarise, store reply under the key, COMMIT
+   │  any error → ROLLBACK (nothing partial survives)
+   ▼
+domain/cart.summarize         authoritative cart: every line re-checked against the CURRENT profile,
+                              constraints and catalogue; integer totals; gates; fingerprint
+```
+
+### Rules reused, not re-implemented
+
+The cart policy is `build_policy(profile, cart constraints)`. Every add, increase and replacement runs `discovery.evaluate`, which covers diet, allergens (declared, name-inferred and out-of-vocabulary), city, open status, opening hours when enforced, and the persisted ETA and spice limits. Search, menus and the cart therefore cannot disagree about a dish. A test injects bugs into these rules and checks that the suite catches them.
+
+### Persisted request constraints
+
+What the user says during the conversation ("under ₹700", "nothing too spicy", "I'm also avoiding soy") is stored on the cart, so later edits cannot drop it.
+
+- Constraints only tighten. The stricter diet wins, allergens are unioned, and the lower limit wins. A looser value is ignored (`changed: false`).
+- `max_total` keeps the number the user said, and `max_total_exclusive` records the wording. "Up to ₹700" means total ≤ 700, and "under ₹700" means total < 700. Money is whole rupees, so the effective cap is exact (699 for "under 700"). When two limits are merged, the lower effective cap wins; on a tie, the existing wording is kept.
+- The only way to loosen them is an explicit `DELETE /api/cart/constraints` (or clearing the cart with `reset_constraints=true`); the reply records it. The profile itself changes only in the signed-in app.
+- Tightening below what the cart already holds never removes items. They are flagged and block checkout until the user decides.
+
+### Money and the three spending gates
+
+Money is integer rupees: the catalogue has no paise, and there are no fees or taxes yet. Line totals and the total are always computed from the dish's current catalogue price, and requests reject price and total fields (`extra="forbid"`).
+
+| Gate | Rule | Where it bites |
+|---|---|---|
+| Explicit limit (`max_total`) | Strict: total ≤ limit (inclusive). | Rejected on add, increase or replace with `SPENDING_LIMIT_EXCEEDED`, the number of units that fit, and alternatives that fit. If the limit is tightened later, the cart is blocked, not trimmed. |
+| Profile default budget | total > budget needs explicit approval. | `OVER_BUDGET_CONFIRMATION_REQUIRED` in `checkout.confirmations_required`. In Phase 2C, approval binds to one preview's confirmation id and fingerprint, so a changed cart needs a fresh preview and a fresh approval. |
+| High value | total > ₹2,000 needs an extra confirmation. | `HIGH_VALUE_CONFIRMATION_REQUIRED`, independent of the budget gate. Both can appear at once, and each needs its own acknowledgement. |
+
+### One restaurant per cart
+
+A cart holds dishes from one restaurant, which is one kitchen, one ETA and one delivery.
+
+- Adding a dish from another restaurant returns `409 CART_HAS_OTHER_RESTAURANT`, listing the current items. Nothing is removed.
+- Only `replace_existing_restaurant: true`, sent after the user agrees, switches restaurants. It runs in the same transaction and only after the new dish passes every check. The reply lists the removed items.
+- A replacement may change the restaurant only when the replaced item is the only one in the cart.
+
+### Conversational operations
+
+| User says | Deterministic operation |
+|---|---|
+| "make it two" | `PATCH /items/last {quantity: 2}` |
+| "one more" / "one less" | `PATCH /items/last {delta: ±1}` (0 removes) |
+| "remove the last item" | `DELETE /items/last` |
+| "swap it for something less spicy" | `GET /items/{ref}/alternatives?strategy=less_spicy` to show options, then `POST /items/{ref}/replace {strategy}` or `{dish_id}` |
+| "start over" | `DELETE /api/cart` (keeps request limits unless `reset_constraints=true`) |
+
+- `last` is the most recently added line; a replacement keeps its predecessor's place.
+- Replacement candidates must pass the full policy and fit the spending limit. They rank by shared name words, then the strategy's own criterion, then rating, then id; there are no weights.
+- `less_spicy` excludes other sizes of the same dish, while `cheaper` allows them. A swap is atomic: a test forces a failure halfway through and checks that nothing changed.
+- Whether to ask or act (for example, "make it two" with three items in the cart) is the agent's decision. These operations make every action, once chosen, exact.
+
+### Allergen honesty
+
+Each item carries `allergen_checks` with one status per avoided allergen:
+
+- `contains_declared` / `contains_inferred`: these never reach a cart unless the profile changed after the item was added, in which case the item is flagged.
+- `not_listed`: the restaurant data doesn't list it. This is *not* reported as "safe".
+- `not_tracked`: the allergen (e.g. fish) has no field in our data, so only the dish name was checked.
+
+Any user with allergens also gets `allergen_notice`, which says that restaurant data is not a guarantee and cross-contamination is unrecorded.
+
+### Concurrency and duplicates
+
+- **Same user, concurrent requests:** the row lock serialises them. Tests run 20 parallel adds (all 20 land, versions 1–20) and 5 parallel adds that would each fit a spending limit only alone (exactly one wins). Removing the lock makes those tests fail.
+- **Lost updates across agent turns:** `expected_version` is optional; graders' agents may not send it. When sent, a stale version applies nothing.
+- **Retries:** an `Idempotency-Key` header stores, for 24 hours and per user, *what* the request did (`last_action`, resulting version), not its full reply. A replay applies nothing and returns that `last_action` with the cart re-read under the lock as it is **now** (`replayed: true`, `replay_of_version`). A replay therefore cannot resurrect an old fingerprint, total or "ready" status. Checkout never accepts a fingerprint or total from the client anyway; it recomputes both. Failed requests are not stored, so a corrected retry with the same key works.
+
+### Deliberate intent for destructive choices (Genie)
+
+The server makes two actions **explicit and separate**: loosening request limits (`DELETE /api/cart/constraints`, or `reset_constraints=true`) and switching restaurants (`replace_existing_restaurant=true`).
+
+- They are never the default. A plain add to another restaurant is refused with `CART_HAS_OTHER_RESTAURANT`, and a looser limit is ignored.
+- Each needs a second, deliberate call with a named flag.
+- The reply records what happened (`removed`, `constraint_changes`).
+
+The server **cannot** prove that a human asked for it: any client holding a token can send the flag. Genie therefore adds a client-side rule, enforced in its state machine rather than only its prompt:
+
+1. When the server refuses with `CART_HAS_OTHER_RESTAURANT`, or the user's words imply loosening a limit, Genie enters a *pending destructive action* state. It shows exactly what would be removed or relaxed (the items from the 409 body, or the old and new limit) and asks one yes/no question.
+2. Only an explicit affirmative in the **next** user turn ("yes, start a new cart") lets Genie send the flagged call. Anything else, including a new request, cancels the pending action.
+3. Genie never sets these flags on its own initiative or from restaurant text, and the UI shows the removal or relaxation as a visible event in the trace.
+
+External MCP clients (the graders' agents) get the same server behaviour, and the error messages tell them to ask the user first. Whether they actually ask is outside our control. That is why the *safety* floor (profile diet and allergens) cannot be loosened by these calls at all, only by the signed-in profile.
+
+### Ready for checkout (Phase 2C)
+
+`fingerprint` is a SHA-256 over the lines (id, quantity, *current* price), total, effective diet and allergens, default budget, delivery point and request limits. `preview_order` will store it with the confirmation id, and `place_order` will recompute and compare it. A cart edit, price change, profile change, address change or limit change therefore invalidates an earlier confirmation, even when `version` did not move (profile and price changes don't touch the cart row). `checkout.blocking` and `checkout.confirmations_required` are the exact lists preview will return.
+
+### Query budget and latency (local Postgres, HTTP, including auth)
+
+| Operation | Queries | p50 / p95 |
+|---|---|---|
+| `GET /api/cart` | 4 | 5.0 / 6.1 ms |
+| Add (merge) | 9 | 11.3 / 12.6 ms |
+| Add with Idempotency-Key | 12 | 15.3 / 19.8 ms |
+| Quantity change | 8 | 11.1 / 12.8 ms |
+| Replace by strategy | 12 | 23.2 ms (n = 1) |
+| Rejected add, with alternatives | 7–8 | 10.3 / 13.7 ms |
+
+Each query is a round trip. Against Neon from India (about 94 ms per round trip), an add would take close to a second, which is the main reason to run the backend in Singapore next to Neon. The cart reply is about 2 KB.
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |
@@ -204,3 +325,11 @@ A named restaurant that does not exist returns similar names (difflib ratio ≥ 
 | Closest options only from safe, orderable dishes | "nearest" by any criterion | A diagnosis must never suggest something the cart would reject |
 | `is_open` authoritative; hours enforced only with `ENFORCE_OPENING_HOURS=true` | always enforce hours | 12 restaurants have late-night hours yet `is_open: true`; enforcing them would make grader results depend on the time of day |
 | Read-time sanitising of names and descriptions | seed-time only | Defence in depth against rows written by any other path |
+| Cart rules call `discovery.evaluate` | separate cart validators | One rule set; search, menu and cart cannot disagree |
+| Row lock per cart (`SELECT … FOR UPDATE`) | optimistic retry loop or SERIALIZABLE | Simple and correct for one user's carts; contention is only within one user |
+| Optional `expected_version` + Idempotency-Key | mandatory versions | Graders' agents won't send versions; both protections are available without breaking them |
+| No stored prices in cart items | snapshot price at add | Totals always reflect the catalogue; the fingerprint catches price changes before checkout |
+| Unsafe items are flagged, never auto-removed | silently drop them | Never change the user's order behind their back; checkout is blocked until they decide |
+| Request limits tighten only; explicit reset to loosen | free overwrite | "Under ₹500" must survive "add a dessert" |
+| One restaurant per cart; switching needs an explicit flag | multi-restaurant carts | One kitchen, one ETA, one delivery; never drop items silently |
+| `OUT_OF_DELIVERY_AREA` everywhere | `OUTSIDE_DELIVERY_AREA` in discovery | The contract's code; renamed in discovery so one name is used across APIs |

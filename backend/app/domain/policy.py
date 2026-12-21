@@ -252,7 +252,7 @@ def build_policy(shopper: Shopper, criteria: Criteria) -> Policy:
     if criteria.city is not None and criteria.city != shopper.city:
         notes.append(
             Note(
-                "OUTSIDE_DELIVERY_AREA",
+                "OUT_OF_DELIVERY_AREA",
                 f"You deliver to {shopper.city}; restaurants in {criteria.city} cannot deliver to you.",
             )
         )

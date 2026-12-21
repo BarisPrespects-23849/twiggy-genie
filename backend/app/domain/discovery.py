@@ -243,7 +243,7 @@ def evaluate(
 
     failures = safety_failures(policy, dish.name, dish.veg_type, dish.jain_friendly, allergens)
     if restaurant.city != s.city:
-        failures.append(Failure("OUTSIDE_DELIVERY_AREA", "availability", restaurant.city))
+        failures.append(Failure("OUT_OF_DELIVERY_AREA", "availability", restaurant.city))
     if not restaurant.is_open:
         failures.append(Failure("RESTAURANT_CLOSED", "availability"))
     elif not _accepting(restaurant, enforce_hours, now):

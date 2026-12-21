@@ -116,6 +116,15 @@ Run it with `python3 -I scripts/audit_dataset.py twiggy_genie_v1`.
   - `uv run ruff check . && uv run ruff format .`
 - After changing a model, run `uv run alembic revision --autogenerate -m "..."`, review the file, then commit. `test_migrations_match_models` fails on drift.
 - Discovery lives in `domain/` (pure): `policy.py` (tighten-only merge and safety checks), `eta.py` (the only ETA formula), `ranking.py` (Pareto tiers, no weights), `hours.py` and `discovery.py` (evaluate/search/diagnose). `services/catalogue.py` loads rows within a fixed query budget (search 2, +1 for name suggestions; menu 2), and tests enforce the budget. Never put catalogue ids in `app/`; a test greps for them.
+- Cart lives in `domain/cart.py` (pure: constraints, totals, gates, fingerprint, references, replacement ranking) and `services/cart.py` (every change through `_mutate`: lock the row, replay the idempotency key, check the version, apply, bump the version, commit or roll back). Decided 2026-12-21:
+  - one restaurant per cart; switching needs `replace_existing_restaurant=true`;
+  - unsafe items after a profile change are flagged, never removed;
+  - request limits only tighten until an explicit reset;
+  - cart items store no price;
+  - `last` means the most recently added line.
+  - `max_total` is the user's number; `max_total_exclusive` distinguishes "under" from "up to" (decided in review).
+  - An idempotent replay returns the current cart plus the original `last_action`, never a stored, possibly stale, reply.
+  - Genie may send `replace_existing_restaurant=true` or reset limits only after an explicit yes in the next user turn, tracked as a pending action in its state machine (ARCHITECTURE.md, "Deliberate intent").
 - Benchmark (read-only, synthetic shopper, safe against Neon): `uv run python -m scripts.bench_discovery`.
 - Auth has one entry point, `services.auth.resolve_token()`. It is used by REST and must be used by MCP. Only `session` tokens may loosen the profile, change addresses or mint tokens.
 - Environment: `backend/.env` (gitignored, mode 600), template in `backend/.env.example`. `DATABASE_URL` is the pooled Neon URL; `DATABASE_URL_DIRECT` is the direct URL for migrations. Both are `SecretStr`: never log them, and use `settings.sqlalchemy_url` / `settings.migration_url`.
@@ -126,8 +135,8 @@ Run it with `python3 -I scripts/audit_dataset.py twiggy_genie_v1`.
   - Never run pytest against Neon: the guard refuses it.
 - **Eval-token defaults are final**: status 200 with exactly `{"token"}`; a missing diet becomes `veg`; an unknown city returns 422; a missing budget becomes 500.
 - **Status:**
-  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token) and 2A (discovery: search, menus, policy, ETA, ranking, diagnosis).
-  - Next: cart guardrails, orders and confirmation, simulator. The cart must call `discovery.evaluate` and must not re-implement any rule.
+  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery: search, menus, policy, ETA, ranking, diagnosis) and 2B (cart; migration not yet applied to Neon).
+  - Next: Phase 2C, checkout. `preview_order` stores the cart `fingerprint` and total with the confirmation id; `place_order` recomputes `summarize()` and compares. `checkout.blocking` and `checkout.confirmations_required` are the preview's errors and warnings; approval codes bind to one preview.
 
 ## Design direction
 
