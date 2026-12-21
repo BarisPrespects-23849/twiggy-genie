@@ -64,9 +64,16 @@ class Limits(ConstraintsIn):
     """Limits the user stated in this conversation. Kept for the cart's life; they can only tighten."""
 
 
+# Token kinds accepted at /mcp. Session tokens (from a password log-in, held by the web app) are refused:
+# no MCP tool needs their extra powers (loosening the profile, addresses, minting tokens), and keeping
+# them off /mcp means a leaked browser session is not also an agent credential. MCP clients use a
+# personal token (POST /api/me/tokens, revocable per client) or an eval token.
+MCP_TOKEN_KINDS = frozenset({"mcp", "eval"})
+
+
 class TwiggyTokenVerifier:
-    """Accepts the same opaque tokens as the REST API: eval tokens (/api/eval/token), personal MCP tokens
-    and session tokens. Revoked or expired tokens are refused with 401 before any tool runs."""
+    """Resolves the bearer token with the same `resolve_token` as the REST API, then accepts only
+    MCP_TOKEN_KINDS. Unknown, revoked, expired and session tokens get 401 before any tool runs."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
@@ -74,7 +81,7 @@ class TwiggyTokenVerifier:
     def _resolve(self, raw: str) -> AccessToken | None:
         with self._session_factory() as db:
             principal = resolve_token(db, raw)
-        if principal is None:
+        if principal is None or principal.kind not in MCP_TOKEN_KINDS:
             return None
         return AccessToken(
             token=hash_token(raw),  # the raw token is not kept in request context
@@ -153,6 +160,15 @@ def build_mcp_server(state: Any) -> MCPServer:
         log_level=None,
     )
 
+    def tool(**options: Any) -> Callable[[Callable[..., Any]], Any]:
+        """mcp.tool with the docstring folded into one line: the SDK sends a docstring's Python
+        indentation verbatim, which wastes tokens in every client's tool list."""
+
+        def register(fn: Callable[..., Any]) -> Any:
+            return mcp.tool(description=" ".join((fn.__doc__ or "").split()), **options)(fn)
+
+        return register
+
     def run(op: Callable[[Session, uuid.UUID], Any], view: Callable[[Any], BaseModel]) -> CallToolResult:
         token = get_access_token()
         if token is None or token.subject is None:  # unreachable behind the auth middleware; fail closed
@@ -168,7 +184,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
     # ------------------------------------------------------------ discovery
 
-    @mcp.tool(title="Search restaurants and dishes", annotations=READ)
+    @tool(title="Search restaurants and dishes", annotations=READ)
     def search_restaurants(
         query: Annotated[
             str | None, Field(max_length=100, description="Dish or food words, e.g. 'paneer biryani'.")
@@ -222,7 +238,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
         return run(op, views.search_view)
 
-    @mcp.tool(title="Restaurant menu", annotations=READ)
+    @tool(title="Restaurant menu", annotations=READ)
     def get_menu(
         restaurant_id: Annotated[
             str, Field(max_length=8, description="Restaurant id from search_restaurants: R and 3 digits.")
@@ -248,7 +264,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
     # ------------------------------------------------------------ cart
 
-    @mcp.tool(title="Add to cart", annotations=WRITE)
+    @tool(title="Add to cart", annotations=WRITE)
     def add_to_cart(
         dish_id: DishId,
         quantity: Annotated[int, Field(description="1 to 20. Adds to any quantity already in the cart.")] = 1,
@@ -280,13 +296,13 @@ def build_mcp_server(state: Any) -> MCPServer:
             views.cart_view,
         )
 
-    @mcp.tool(title="View cart", annotations=READ)
+    @tool(title="View cart", annotations=READ)
     def view_cart() -> views.CartView:
         """The user's current cart: items, total, ETA, the limits in force, and whether it is ready for
         preview_order (checkout.blocking lists what must change first)."""
         return run(lambda db, uid: cart_svc.get_cart(db, uid, enforce_hours=hours), views.cart_view)
 
-    @mcp.tool(title="Change quantity or remove", annotations=WRITE)
+    @tool(title="Change quantity or remove", annotations=WRITE)
     def update_cart_item(
         dish_id: CartRef,
         quantity: Annotated[
@@ -309,7 +325,7 @@ def build_mcp_server(state: Any) -> MCPServer:
             views.cart_view,
         )
 
-    @mcp.tool(title="Swap an item", annotations=WRITE)
+    @tool(title="Swap an item", annotations=WRITE)
     def replace_cart_item(
         dish_id: CartRef,
         new_dish_id: Annotated[
@@ -339,7 +355,7 @@ def build_mcp_server(state: Any) -> MCPServer:
             views.cart_view,
         )
 
-    @mcp.tool(
+    @tool(
         title="Empty the cart",
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
@@ -358,7 +374,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
     # ------------------------------------------------------------ checkout and orders
 
-    @mcp.tool(title="Preview order", annotations=WRITE)
+    @tool(title="Preview order", annotations=WRITE)
     def preview_order() -> views.PreviewView:
         """Re-check the whole cart and return the final summary (items, total, ETA, delivery address, checks)
         with a confirmation_id valid for 10 minutes. Show this summary to the user and ask for an explicit
@@ -368,7 +384,7 @@ def build_mcp_server(state: Any) -> MCPServer:
             views.preview_view,
         )
 
-    @mcp.tool(
+    @tool(
         title="Place order",
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
@@ -404,7 +420,7 @@ def build_mcp_server(state: Any) -> MCPServer:
             views.order_view,
         )
 
-    @mcp.tool(title="Track order", annotations=READ)
+    @tool(title="Track order", annotations=READ)
     def track_order(
         order_id: Annotated[
             str | None,
@@ -426,7 +442,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
         return run(op, views.order_view)
 
-    @mcp.tool(
+    @tool(
         title="Cancel order",
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
@@ -447,7 +463,7 @@ def build_mcp_server(state: Any) -> MCPServer:
 
     # ------------------------------------------------------------ profile
 
-    @mcp.tool(title="User profile", annotations=READ)
+    @tool(title="User profile", annotations=READ)
     def get_profile() -> views.ProfileView:
         """The user's diet, allergens, usual budget and delivery city. These always apply; they cannot be
         changed through this server."""

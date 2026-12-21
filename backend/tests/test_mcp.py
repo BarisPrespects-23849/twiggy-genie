@@ -178,7 +178,7 @@ def test_raw_json_rpc_without_a_session_works_at_exactly_mcp(server: SimpleNames
     assert result["structuredContent"]["restaurant_id"] == "R001"
 
 
-async def test_eval_and_personal_tokens_work_and_revoked_ones_do_not(server: SimpleNamespace) -> None:
+async def test_eval_and_personal_tokens_work_session_and_revoked_ones_do_not(server: SimpleNamespace) -> None:
     email = f"mcp-{secrets.token_hex(4)}@example.com"
     signup = httpx.post(
         f"{server.base}/api/auth/signup",
@@ -209,6 +209,17 @@ async def test_eval_and_personal_tokens_work_and_revoked_ones_do_not(server: Sim
     assert profile["default_budget"] == 700
     assert profile["deliver_to"] == "Home: 12 MG Road, Bengaluru"
 
+    # The sign-in session token is a web-app credential: refused at /mcp, still fine on REST.
+    r = httpx.post(
+        f"{server.base}/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={"Authorization": f"Bearer {session}", "Accept": ACCEPT},
+    )
+    assert r.status_code == 401
+    assert (
+        httpx.get(f"{server.base}/api/me", headers={"Authorization": f"Bearer {session}"}).status_code == 200
+    )
+
     revoked = httpx.delete(
         f"{server.base}/api/me/tokens/{personal['id']}", headers={"Authorization": f"Bearer {session}"}
     )
@@ -234,6 +245,7 @@ async def test_tool_discovery_and_schemas(server: SimpleNamespace, mode: str) ->
     assert set(tools) >= REQUIRED
     for name, tool in tools.items():
         assert tool.description and len(tool.description) < 600, name
+        assert "\n" not in tool.description and "  " not in tool.description, name  # no docstring padding
         assert tool.input_schema["type"] == "object", name
         assert tool.output_schema and tool.output_schema["type"] == "object", name
         assert tool.annotations is not None, name
