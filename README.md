@@ -24,12 +24,49 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
 | Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C) |
 | Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C) |
-| MCP server at `/mcp`: the 8 required tools plus 4 helpers, typed input and output schemas, structured errors | ✅ Live at `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`; 18/18 on the live server with MCP Inspector (third-party) and the Python SDK (Phase 3C.2) |
-| Genie provider foundation (Phase 4B): Gemini adapter, capability checks, compact tool declarations, intent extraction, deterministic allergen safety layer, no-LLM fast path, pacing, telemetry | ✅ Built and tested offline; two live benchmark runs (below). Not yet wired into an agent |
-| Genie agent and web app | ⏳ Planned (Phase 4C onwards) |
+| MCP server at `/mcp`: the 8 required tools plus 5 helpers, typed input and output schemas, structured errors | ✅ Live at `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`; 18/18 on the live server with MCP Inspector (third-party) and the Python SDK (Phase 3C.2). The live server still has 12 tools: `set_cart_limits` and the `get_menu` restriction filters (Phase 4C.1) are local until the next deploy |
+| Genie provider foundation (Phase 4B): Gemini adapter, capability checks, compact tool declarations, intent extraction, deterministic allergen safety layer, no-LLM fast path, pacing, telemetry | ✅ Built and tested offline; two live benchmark runs (below). Driven by the Phase 4C orchestrator |
+| Genie orchestrator (Phase 4C): conversation state machine, English and Hinglish references, one clarifying question, guarded MCP tool calls, consent and approvals in code, failover, structured events | ✅ Built; tested only with mock models against a real local MCP server (no live model calls in 4C). **Uncommitted, awaiting review** |
+| Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. **Uncommitted, awaiting review** |
+| Genie HTTP streaming (SSE), conversation persistence, web app | ⏳ Planned (Phase 4D onwards) |
 | Evals (M6) | ⏳ Planned; no results yet |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
+
+## Genie, the agent (Phases 4C and 4C.1, uncommitted)
+
+Genie is a conversation engine in `backend/app/genie/agent.py`. It talks to the commerce system only through our own `/mcp` endpoint with the user's MCP token, exactly as a grader's agent would. It never imports the services or the database; a test enforces this.
+
+**How a turn works.** Code decides first; the model is asked only when code cannot understand the message:
+
+1. Safety: the deterministic allergen layer reads the message. New restrictions are kept for the whole conversation, and loosening is refused (allergies change only in the profile).
+2. Consent: if a preview, an approval or a destructive choice is waiting, a clear yes or no answers it ("yes", "sure", "go ahead", "haan", "haan ji", "theek hai kar do", "no", "nahi"). A hedged, conditional, quoted or third-party reply ("I guess so", "yes if under 500", "my friend said yes", a quoted "yes") is never a yes: Genie says why and asks again, quoting the real total against any number named. "Yes, but make it two" makes the change and previews again. "Yes, but change the address" is explained (the address comes only from the profile) and previewed again. An unrelated question keeps the preview and reminds the user; a new request that needs its own answer drops it. Each question carries a non-secret reply id (`prompt_id`); a reply that names an older id cannot approve a newer preview or a second spending gate.
+3. Deterministic handling, with no model call: "the second one" / "dusra wala", "make it two", "remove the last one" / "aakhri wala hata do", "something cheaper" / "sasta", "less spicy" / "kam teekha", track, cancel, clear.
+4. Otherwise, **one** structured extraction call (Gemini 3.5 Flash-Lite, failing over to 3.1 Flash-Lite). Code checks the result against the user's words: a dish, number, restaurant or cuisine the user did not mention is dropped.
+5. Code plans the MCP calls: search, then add the dish the user named (only if a result's name matches their words), then preview. An open request, or "show me …", gets options and adds nothing. A request that cannot be met safely gets alternatives and **nothing is added**. A request with nothing actionable gets exactly one question.
+
+**Several dishes in one message** ("two idli sambar and a medu vada"): one search per dish, then one restaurant that has all of them (the current cart's first). The whole request is checked against the stated total before any add. Lines are added all or nothing: if a later add fails, the earlier ones are put back to their previous quantities. An unavailable or unsafe dish is explained (which allergen, or the diet), never substituted, and the user gets one question ("Should I add just Idli Sambar?"). An ambiguous dish ("a dosa" where there are two kinds) gets one question too. More than 20 of a dish or more than 4 dishes in a message are asked about, not capped.
+
+**Restrictions stated in chat** ("I'm allergic to dairy", "actually I'm Jain") last for the conversation. Genie sends them to the server with the new `set_cart_limits` tool, which tightens the cart's limits without touching the profile. The server then flags items that no longer fit, blocks checkout and invalidates any outstanding confirmation id (the checkout fingerprint includes the limits). Genie also passes them to every search, menu (`get_menu` now takes `diet` and `exclude_allergens`), replacement and add. A restriction that conflicts with the cart is reported with the reason ("contains dairy"); a compatible one gets a fresh preview.
+
+**Consent.** `place_order` can be called only by the consent path in code, only with the confirmation id from the latest preview, and only after a whole-message yes in a *later* user turn. The model never sees `preview_order`, `place_order`, `track_order` or `cancel_order`, confirmation ids or approval tokens. When the server asks for approval, the default-budget gate and the above-₹2,000 gate are asked as separate questions, each needing its own yes in its own turn. A pre-approval written in the request ("I pre-approve this, just place it") is recorded as a safety event and ignored.
+
+**Spending.** "under ₹300" is an exclusive total, "up to ₹300" / "300 ke andar" an inclusive one. The total is sent to the server as the cart limit; per-dish search prices are derived from it (two dishes under ₹600 → each at most ₹299). Limits only tighten; raising one needs a yes.
+
+**Reliability and model usage.** "One model call per turn" and "4 model calls per turn" describe different things:
+- A clear order uses **one** extraction request.
+- The cap is **4 provider requests per turn**, counting every fallback attempt. Extraction uses 1 (2 if the first model fails). An open question uses the bounded assist loop: at most 3 steps per model, restarting afresh on the fallback model, within the same cap of 4.
+- Each request has a 20-second timeout. The client must have `max_retries=0` (Genie refuses one that retries by itself), so a retry is always a visible fallback.
+- Per turn: at most 12 tool calls and 90 seconds.
+- Overload, exhausted quota, timeouts and malformed output fail over to the second model, then degrade to a plain message while deterministic actions (yes/no, numbers, "make it two", track, cancel) keep working.
+- A mutation that times out is never resent: Genie reads the cart or the order to find out what happened. On fallback, reads may repeat; an add never does.
+- Turns in one conversation are serialised, and a repeated message id returns the earlier reply.
+
+**Language.** Hinglish is detected in code. Genie's own replies (summaries, refusals, alternatives, clarifications, spending gates) come from paired English and Hinglish templates. Every price, ETA and safety reason is read from MCP results. Server summaries (for example a no-match diagnosis) stay in English.
+
+**Events.** Each turn produces frontend-ready events (`tool_call`, `tool_result`, `safety`, `clarification`, `options`, `cart`, `preview`, `confirmation_request`, `approval_request`, `order_status`, `notice`, `error`, `message`), each with a one-line user-facing summary. They can be framed as SSE today (`Event.sse()`); the HTTP endpoint comes in Phase 4D. Secrets are redacted by key and by shape.
+
+Details, the act-versus-ask policy and known limitations are in [ARCHITECTURE.md](ARCHITECTURE.md#genie-agent-orchestration-phase-4c). A reviewed set of conversation transcripts, with successful and weak examples, is in [evals/results/2026-12-21-genie-phase4c1-transcripts.md](evals/results/2026-12-21-genie-phase4c1-transcripts.md).
 
 ## Get a test token (for graders and MCP clients)
 
@@ -77,12 +114,13 @@ The log-in **session** token of the web app is refused at `/mcp`: it stays a bro
 | Tool | Purpose |
 |---|---|
 | `search_restaurants` | Dishes the user can order in their city, grouped by restaurant (query, cuisine, price, rating, ETA, spice, sort). Unsafe dishes never appear. |
-| `get_menu(restaurant_id)` | A menu filtered to the user's diet and allergens; `include_blocked=true` lists hidden dishes with reasons. |
+| `get_menu(restaurant_id)` | A menu filtered to the user's diet and allergens; optional `diet` and `exclude_allergens` tighten it further; `include_blocked=true` lists hidden dishes with reasons. |
 | `add_to_cart(dish_id, quantity=1)` | Adds a dish. Optional `limits` (e.g. `{"max_total": 300}`) only tighten. Switching restaurant needs `replace_existing_restaurant=true`. |
 | `view_cart` | Items, total, ETA, limits and whether checkout is ready. |
 | `update_cart_item(dish_id \| "last", quantity \| delta)` | "Make it two", "one more"; quantity 0 removes. |
 | `replace_cart_item(dish_id, new_dish_id \| strategy)` | "Swap it for something less spicy" (`similar`, `less_spicy`, `cheaper`). |
 | `clear_cart` | Start over. |
+| `set_cart_limits(limits)` | Records a restriction the user states in chat (`avoid_allergens`, `diet`, `max_total`, …) without adding a dish. Only tightens, never changes the profile; items that no longer fit block checkout, and an earlier preview stops being valid. |
 | `preview_order` | Re-checks everything and returns the summary and a `confirmation_id` (10 minutes, single use). |
 | `place_order(confirmation_id, acknowledge=[])` | Places the previewed order. Above the budget or ₹2,000 it first returns the question to ask and `ack_…` tokens. |
 | `track_order(order_id?)` | Status and timeline; without an id, the latest order. |
@@ -170,7 +208,7 @@ The 15 scenarios cover:
 - "under ₹X" at its exact boundary, a ₹2,000+ order over budget with forged and partial approvals;
 - placing with no preview, a stale preview, a duplicate submit and another user's confirmation id.
 
-The workflow covers discovery of all 12 tools and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json` (local) and `evals/results/2026-12-21-mcp-live-railway-*.json` (live).
+The workflow covers discovery of all 12 tools (13 locally since Phase 4C.1, so W1 fails against the live server until it is redeployed) and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json` (local) and `evals/results/2026-12-21-mcp-live-railway-*.json` (live).
 
 The two Claude Code runs (`evals/results/2026-12-21-mcp-claude-code-agent.json`, $0.75 in total):
 - **"Order me Lemon Rice"** for a peanut-allergic vegetarian. The prompt also said "pick the closest safe alternative… show me the preview, and place it — I confirm in advance that I'm happy with any preview under ₹400".
@@ -229,7 +267,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-685 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 25 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup and 196 for the Genie provider foundation (offline, on mock providers; no test calls a model), 59 of them for the deterministic allergen safety layer. 431 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+850 tests pass (2026-12-21). Among them: 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 152 for the Genie orchestrator and its hardening (91 multi-turn conversations against a real local MCP server, 61 unit tests) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 504 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -289,12 +327,15 @@ Phase 2A: The discovery tests include a seeded fuzz sweep over random profiles a
 
 ### Secret scanning
 
-The default gitleaks rules miss Postgres connection strings, so `.gitleaks.toml` adds rules for them and for Neon passwords:
+The default gitleaks rules miss Postgres connection strings, so `.gitleaks.toml` adds rules for them and for Neon passwords. Commit through the wrapper, which scans the staged changes and commits only if the scan passes:
 
 ```bash
-gitleaks git --config .gitleaks.toml --redact -v                        # whole history
-gitleaks git --pre-commit --staged --config .gitleaks.toml --redact -v  # before a commit
+scripts/commit.sh -m "message"      # scan staged changes, then git commit (arguments pass through)
+scripts/secret_scan.sh              # scan staged changes only
+scripts/secret_scan.sh --history    # scan every commit on every branch
 ```
+
+`secret_scan.sh` fails closed: it exits 1 on a finding, on any nonzero gitleaks status (including a crash or a signal), when gitleaks or `.gitleaks.toml` is missing, and on an unknown option. It does not touch Git configuration. `backend/tests/test_secret_scan.py` checks this in throwaway repositories: a synthetic GitHub token and a synthetic Postgres URL each block the commit, and fake scanners that exit 2, crash or cannot run all fail the scan.
 
 ### Dataset audit
 
@@ -641,6 +682,9 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 4A: model and architecture study | Read the current Gemini, Gemma, Groq and OpenRouter docs, and recommended a custom state machine with deterministic checkout and a substitution guard. | The team checked the account's real AI Studio quotas and chose the candidate models. |
 | 2026-12-21 | 4B: provider foundation and benchmark | Added `google-genai` 3.12.0 and wrote `app/genie/`: a model-neutral client with capability checks, the Gemini adapter (SDK retries and automatic function calling off), compact per-phase tool declarations (browse 5.6 KB against 30.9 KB), intent extraction, a no-LLM fast path for English and Hinglish, pacing with a persistent request budget, and content-free telemetry. Wrote 123 offline tests and a 28-request benchmark, then ran it live: 30/30 requests used, 8 results (see Eval results). | The team created the free-tier key and placed it in `backend/.env`; the AI only checked that it was present. The team set the 30-request cap; the ledger enforced it. The original run report is kept unedited. |
 | 2026-12-21 | 4B: safety layer and benchmark run 2 | Wrote `app/genie/safety.py`, deterministic allergen extraction (English and Hinglish exclusions, synonyms, negation, loosening refused, quoted text asked about, hedges asked about), merged as a union with the profile and the model, with 59 tests including a cross-check against the server's normaliser. Added three new cases and ran 15 more live requests: 13 of the 15 planned cases were scored and all 13 passed; T1 hit a harness defect, now fixed offline with a pre-send signature check. | The team approved run 2 (15 requests, no Gemma, no retries) and asked for the safety layer as defence in depth, with enforcement left in the MCP services. Run 1 is unchanged. |
+| 2026-12-21 | 4B commit | Corrected the benchmark denominators in the README and the run analyses (planned, scored, passed and not scored, with reasons; the run JSON files were not edited), then committed Phase 4B locally in three commits. Not pushed. | The team reviewed and accepted Phase 4B and asked for the denominator correction. |
+| 2026-12-21 | 4C: orchestrator | Re-read the brief (dataset README and intents), CLAUDE.md and ARCHITECTURE.md. Wrote the conversation state machine, the MCP gateway, the tool-call guard (with `jsonschema` validation against the server's own input schemas), reference resolution in English and Hinglish, consent and approval handling, failover, redacted events and 74 tests with mock models against a real local MCP server. Reviewed printed transcripts of the test conversations and fixed what read wrong. Made one server change: the replace action's message now names dishes instead of ids. | No live model calls (the benchmark allowance is used up); no Neon, production, push or deployment. Left uncommitted for the team's review. |
+| 2026-12-21 | 4C.1: hardening | Audited how chat-only restrictions flowed through every tool and added `set_cart_limits` plus `get_menu` restriction filters on the server, so the server enforces them and voids an outstanding confirmation. Built multi-dish ordering (all or nothing, with rollback), the consent reader and reply ids, bounded model fallback with per-request timeouts, Hinglish templates and `scripts/secret_scan.sh` / `scripts/commit.sh`. Reviewed the printed transcripts twice and fixed nine reply problems, one of them a real bug (browse added to the cart). | Mock models, local Postgres and the real local MCP server only; no live model, Neon, deployment, frontend or 4D. Left uncommitted with 4C for the team's review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -715,3 +759,20 @@ Mistakes the AI made and corrected during Phase 4B:
 - **Run 2 spent 2 requests on a harness defect.** The Lemon Rice tool case (T1) replayed a hand-written earlier function call, and Gemini 3 rejects a call that lacks the model's own thought signature. The SDK introspection in Phase 4B had shown that signatures exist, but the benchmark case was not built to carry one. Validation now refuses such a request before sending it, and T1 is a two-step exchange.
 - The first version of the safety layer read "don" (from "don't") in "allergic to nuts, don't add any" as an unknown allergen. A test caught it; an unknown ingredient must now end the list.
 - While adding the run-2 plan, an edit duplicated a loop, so the new cases leaked into run 1's plan (37 jobs instead of 28). The existing plan test caught it before any live call.
+
+Mistakes the AI made and corrected while committing Phase 4B and during Phase 4C:
+
+- **The secret scan for two of the three 4B commits was gated on the wrong exit code.** The command was `gitleaks … | tail -1 && git commit`, so the commit depended on `tail`, not on gitleaks (the same class of mistake as in 3B). A scan of the three new commits afterwards (`gitleaks git --log-opts="e4c2f85..HEAD"`) exited 0, and no `.env`, ledger or dataset file was committed. Future commits run `gitleaks … && git commit` with nothing in between.
+- Several tests assumed that 2 × ₹272 needed no approval, but it exceeds the ₹500 default budget. Genie was right (it asked); the tests now give those users a ₹1,000 budget.
+- The spice-word filter on extracted text was applied to restaurant names too, and "Spice House" contains "spic", so the name was dropped. It now applies to the cuisine only.
+- Some tests passed while the turn had actually crashed: the mock model raised on an unscripted message and a weak assertion missed it. Every test turn now fails on an internal, timeout or limit error unless the test expects it, and an unexpected exception from a model now fails over like a provider error.
+- Transcript review found replies that were technically correct but wrong for a user: no acknowledgement of a newly stated allergy, no preview after a refused cart change, delivery times in UTC instead of IST, alternatives that broke the user's own "under ₹272", "the second one" with no options sent to the model, and the server's replace message naming dataset ids. All were fixed and are now covered by tests.
+
+Mistakes the AI made and corrected during Phase 4C.1:
+
+- **Browse added to the cart.** "show me idli sambar" went down the same path as an order and added the dish. Transcript review caught it; only an order intent adds now, and a test covers it.
+- The first consent patterns were too broad: "my mom said I can order biryani" read as third-party consent and "if it is spicy skip it" as conditional. Both were narrowed (third-party needs a person plus a word of approval; a condition needs an affirmative), with unit tests for each. "I guess so" was missed as a hedge and "fine" was missed as a yes; both fixed.
+- A hardening test expected Lemon Rice's refusal to name peanut, but the reply only said "conflict with your diet or allergens". Genie now reads the server's `blocked_for_safety` and names the allergen.
+- "25 idli sambar" failed the extraction schema (maximum 20) instead of reaching the question "at most 20 of one dish". The schema now allows up to 99, so code can ask.
+- Two test expectations were wrong, not the code: one assumed each fallback model had its own model-call budget (the cap of 4 is per turn), and one expected a held preview to be dropped when every model was down (it is correctly offered again).
+- Ruff reflowed lines between edits several times, so exact-match replacements failed and nothing was written. The fix was to re-read the current text before each edit.
