@@ -40,3 +40,19 @@ def sanitize_description(raw: str, cuisine: str, city: str) -> SanitizedDescript
     ) or ("non_template_text",)
     text = expected if raw.strip().startswith(expected) else f"{cuisine} restaurant in {city}."
     return SanitizedDescription(text, True, reasons)
+
+
+# Names reach agents verbatim, so they get the same treatment at read time: a conservative character
+# allowlist (no colons, newlines, brackets or URLs) plus the instruction patterns above. A name that
+# fails is replaced by a neutral label, so a dish or restaurant can never "speak" to the agent.
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ()&'.,/+-]{0,79}$")
+
+
+def safe_label(text: str, fallback: str) -> tuple[str, bool]:
+    """(display text, flagged)."""
+    candidate = " ".join(text.split())
+    if _SAFE_NAME_RE.match(candidate) and not any(
+        re.search(pattern, candidate, re.IGNORECASE) for _, pattern in _INSTRUCTION_PATTERNS
+    ):
+        return candidate, False
+    return fallback, True

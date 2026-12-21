@@ -42,6 +42,10 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:3000"
 
+    # Restaurants' is_open flag is authoritative. When this is on, open_hours (India time) are enforced
+    # too. Off by default: enforcing them would make results depend on the time a test runs.
+    enforce_opening_hours: bool = False
+
     # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
     password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
 

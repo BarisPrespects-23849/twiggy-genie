@@ -35,5 +35,5 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 ignore = ["S101"]  # assert is fine in tests
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106"]  # literal test passwords
+"tests/**" = ["S105", "S106", "S311"]  # literal test passwords; seeded RNG for reproducible fuzzing
 "alembic/**" = ["E501"]

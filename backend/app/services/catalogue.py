@@ -1,0 +1,248 @@
+"""Catalogue discovery service: loads rows from Postgres and runs the pure engine (domain/discovery.py).
+
+Query budget per call (verified by tests):
+- search: 2 queries (shopper context and the delivery city's catalogue); +1 only when a requested
+  restaurant name matches nothing in the city, to suggest similar names elsewhere.
+- menu:   2 queries (shopper context, and one restaurant with its dishes).
+
+Each city has at most 500 dishes, so all safety checks run in Python on one result set. That keeps a
+single implementation of every rule, shared with the future cart, instead of a SQL copy that could
+drift. If the catalogue grows by orders of magnitude, push the city/open/price predicates into SQL.
+"""
+
+import uuid
+from dataclasses import dataclass, replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.domain.constants import CITY_CENTRES
+from app.domain.discovery import (
+    DishRow,
+    DishView,
+    Outcome,
+    RestaurantRow,
+    RestaurantView,
+    dish_view,
+    evaluate,
+    restaurant_name_matches,
+    restaurant_view,
+    search,
+    similar_names,
+)
+from app.domain.policy import Criteria, Note, Policy, Shopper, build_policy
+from app.models import Address, Dish, Restaurant, UserProfile
+
+INDIA_TZ = ZoneInfo("Asia/Kolkata")
+
+_RESTAURANT_COLS = (
+    Restaurant.id,
+    Restaurant.name,
+    Restaurant.city,
+    Restaurant.cuisine,
+    Restaurant.description_raw,
+    Restaurant.rating,
+    Restaurant.price_band,
+    Restaurant.open_hours,
+    Restaurant.is_open,
+    Restaurant.lat,
+    Restaurant.lng,
+)
+_DISH_COLS = (
+    Dish.id,
+    Dish.restaurant_id,
+    Dish.name,
+    Dish.base_name,
+    Dish.variant,
+    Dish.veg_type,
+    Dish.jain_friendly,
+    Dish.spice_level,
+    Dish.allergens,
+    Dish.price,
+    Dish.prep_minutes,
+    Dish.rating,
+)
+
+
+def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
+    row = db.execute(
+        select(
+            UserProfile.diet,
+            UserProfile.allergens,
+            UserProfile.extra_allergens,
+            UserProfile.default_budget,
+            Address.city,
+            Address.lat,
+            Address.lng,
+        )
+        .join(Address, and_(Address.user_id == UserProfile.user_id, Address.is_default))
+        .where(UserProfile.user_id == user_id)
+    ).one_or_none()
+    if row is None:
+        raise AppError(409, "NO_DELIVERY_ADDRESS", "Set a default delivery address first.")
+    centre = CITY_CENTRES[row.city]
+    at_centre = abs(row.lat - centre[0]) < 1e-6 and abs(row.lng - centre[1]) < 1e-6
+    return Shopper(
+        diet=row.diet,
+        allergens=frozenset(row.allergens),
+        extra_allergens=frozenset(row.extra_allergens),
+        default_budget=row.default_budget,
+        city=row.city,
+        lat=row.lat,
+        lng=row.lng,
+        eta_basis="city_centre" if at_centre else "address",
+    )
+
+
+def _rows(result) -> tuple[dict[str, RestaurantRow], list[DishRow]]:  # type: ignore[no-untyped-def]
+    restaurants: dict[str, RestaurantRow] = {}
+    dishes: list[DishRow] = []
+    n = len(_RESTAURANT_COLS)
+    for row in result:
+        r = RestaurantRow(*row[:n])
+        restaurants.setdefault(r.id, r)
+        d = row[n:]
+        if d[0] is not None:
+            dishes.append(DishRow(*d[:8], tuple(d[8]), *d[9:]))
+    return restaurants, dishes
+
+
+def load_city_catalogue(db: Session, city: str) -> tuple[list[RestaurantRow], list[DishRow]]:
+    result = db.execute(
+        select(*_RESTAURANT_COLS, *_DISH_COLS)
+        .join(Dish, Dish.restaurant_id == Restaurant.id)
+        .where(Restaurant.city == city)
+        .order_by(Restaurant.id, Dish.id)
+    )
+    restaurants, dishes = _rows(result)
+    return list(restaurants.values()), dishes
+
+
+def _now_local(enforce_hours: bool) -> datetime | None:
+    return datetime.now(INDIA_TZ) if enforce_hours else None
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    outcome: Outcome
+    shopper: Shopper
+
+
+def search_catalogue(
+    db: Session, user_id: uuid.UUID, criteria: Criteria, *, enforce_hours: bool = False
+) -> SearchResult:
+    shopper = load_shopper(db, user_id)
+    policy = build_policy(shopper, criteria)
+    restaurants, dishes = ([], []) if policy.outside_delivery_area else load_city_catalogue(db, shopper.city)
+    now = _now_local(enforce_hours)
+    outcome = search(
+        restaurants, dishes, policy, enforce_hours=enforce_hours, now=now.time() if now else None
+    )
+
+    name_missing = bool(criteria.restaurant_name) and not any(
+        restaurant_name_matches(criteria.restaurant_name or "", r.name) for r in restaurants
+    )
+    id_missing = bool(criteria.restaurant_id) and all(r.id != criteria.restaurant_id for r in restaurants)
+    if outcome.diagnosis is not None and id_missing and not name_missing:
+        row = db.execute(select(Restaurant.city).where(Restaurant.id == criteria.restaurant_id)).one_or_none()
+        where = f"is in {row.city}" if row else "does not exist"
+        note = f"Restaurant {criteria.restaurant_id} {where}; it cannot deliver to you in {shopper.city}."
+        outcome = _with_restaurant_suggestions(outcome, [], note)
+    if outcome.diagnosis is not None and name_missing:
+        everywhere = [RestaurantRow(*row) for row in db.execute(select(*_RESTAURANT_COLS))]
+        suggestions = similar_names(criteria.restaurant_name or "", everywhere, shopper.city)
+        note = f"No restaurant called '{criteria.restaurant_name}' delivers to {shopper.city}." + (
+            " Similar names are listed; check which one was meant before ordering." if suggestions else ""
+        )
+        outcome = _with_restaurant_suggestions(outcome, suggestions, note)
+    return SearchResult(outcome, shopper)
+
+
+def _with_restaurant_suggestions(outcome: Outcome, suggestions: list[dict], message: str) -> Outcome:
+    diagnosis = outcome.diagnosis
+    assert diagnosis is not None
+    return replace(
+        outcome,
+        diagnosis=replace(
+            diagnosis,
+            summary=f"{message} {diagnosis.summary}".strip(),
+            similar_restaurants=tuple(suggestions),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class MenuResult:
+    restaurant: RestaurantView
+    shopper: Shopper
+    policy: Policy
+    unavailable_reasons: tuple[Note, ...]
+    dishes: tuple[DishView, ...]
+    blocked: tuple[tuple[DishView, tuple[str, ...]], ...]  # (dish, reasons), only if include_blocked
+    blocked_summary: dict[str, int]
+
+
+def get_menu(
+    db: Session,
+    user_id: uuid.UUID,
+    restaurant_id: str,
+    criteria: Criteria | None = None,
+    *,
+    include_blocked: bool = False,
+    enforce_hours: bool = False,
+) -> MenuResult:
+    shopper = load_shopper(db, user_id)
+    policy = build_policy(shopper, criteria or Criteria())
+    restaurants, dishes = _rows(
+        db.execute(
+            select(*_RESTAURANT_COLS, *_DISH_COLS)
+            .outerjoin(Dish, Dish.restaurant_id == Restaurant.id)
+            .where(Restaurant.id == restaurant_id)
+            .order_by(Dish.base_name, Dish.price, Dish.id)
+        )
+    )
+    if restaurant_id not in restaurants:
+        raise AppError(404, "NOT_FOUND", f"No restaurant with id {restaurant_id}.")
+    r = restaurants[restaurant_id]
+    now = _now_local(enforce_hours)
+    view = restaurant_view(policy, r, enforce_hours, now.time() if now else None)
+
+    unavailable: list[Note] = []
+    if r.city != shopper.city:
+        unavailable.append(
+            Note(
+                "OUTSIDE_DELIVERY_AREA",
+                f"{view.name} is in {r.city}; it cannot deliver to your address in {shopper.city}.",
+            )
+        )
+    if not r.is_open:
+        unavailable.append(Note("RESTAURANT_CLOSED", f"{view.name} is closed and cannot take orders."))
+    elif not view.accepting_orders and r.city == shopper.city:
+        unavailable.append(Note("OUTSIDE_OPENING_HOURS", f"{view.name} is open {r.open_hours} (India time)."))
+
+    shown: list[DishView] = []
+    blocked: list[tuple[DishView, tuple[str, ...]]] = []
+    summary: dict[str, int] = {}
+    for d in dishes:
+        e = evaluate(policy, r, d, enforce_hours=enforce_hours, now=now.time() if now else None)
+        # Availability is reported once for the restaurant; per dish, only safety and preferences matter.
+        reasons = [f for f in e.failures if f.category != "availability"]
+        if not reasons:
+            shown.append(dish_view(policy, e))
+            continue
+        for f in reasons:
+            key = f"{f.code}:{f.detail}" if f.code == "ALLERGEN_CONFLICT" else f.code
+            summary[key] = summary.get(key, 0) + 1
+        if include_blocked:
+            blocked.append(
+                (
+                    dish_view(policy, e),
+                    tuple(f"{f.code}: {f.detail}" if f.detail else f.code for f in reasons),
+                )
+            )
+    return MenuResult(
+        view, shopper, policy, tuple(unavailable), tuple(shown), tuple(blocked), dict(sorted(summary.items()))
+    )

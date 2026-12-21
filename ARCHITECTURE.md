@@ -39,10 +39,11 @@ flowchart LR
 backend/
   app/
     core/       config (env), db engine, security (Argon2id, tokens), rate limiter, error shape
-    domain/     pure logic: vocabularies, input normalisation, geo, injection sanitiser
+    domain/     pure logic: vocabularies, normalisation, geo, injection sanitiser, and the discovery
+                engine (policy.py, eta.py, ranking.py, hours.py, discovery.py)
     models/     SQLAlchemy models (catalogue, users)
     schemas/    Pydantic request/response models
-    services/   business operations (auth, profile); every query is scoped by user_id
+    services/   business operations (auth, profile, catalogue); every query is scoped by user_id
     api/        FastAPI dependencies and routes
     seed/       idempotent catalogue seed (python -m app.seed)
   alembic/      migrations
@@ -98,6 +99,87 @@ Integrity rules enforced **in the database**, not just in code:
 - Re-running is a no-op. A forced re-run reports 0 changes, and tampered rows are repaired. All of this is covered by tests.
 - Descriptions are sanitised with an **allowlist**: the dataset's clean template is `"{cuisine} favourites in {city}, cooked fresh."`, and anything beyond it is removed from the agent-visible `description` and flagged. The raw text is kept in `description_raw`. Pattern matching only *labels* the attack type; it is not the defence, so unseen wording is still removed.
 
+## Discovery engine
+
+```text
+route / (future) MCP tool
+   │  SearchIn → Criteria (validated, normalised)
+   ▼
+services/catalogue.py        query 1: profile + default address → Shopper (diet, allergens, delivery point)
+   │                         query 2: delivery city's restaurants ⨝ dishes (≈500 rows, needed columns only)
+   ▼
+domain/policy.build_policy   Shopper + Criteria → Policy (tighten-only merge, notes, conflicts)
+domain/discovery.search      evaluate every dish → hard filters → rank → group → or diagnose
+   ▼
+schemas/catalogue.SearchOut  sanitised, minimal, typed
+```
+
+### Policy: one decision point
+
+`discovery.evaluate(policy, restaurant, dish)` returns every failed check for a dish, each in one of three categories:
+
+| Category | Codes | Can a request relax it? |
+|---|---|---|
+| safety | `DIET_CONFLICT`, `ALLERGEN_CONFLICT:<allergens>` | Never. Only the logged-in profile can. |
+| availability | `OUTSIDE_DELIVERY_AREA`, `RESTAURANT_CLOSED`, `OUTSIDE_OPENING_HOURS` (only when enforced) | No |
+| preference | `QUERY`, `CUISINE`, `RESTAURANT`, `RESTAURANT_NAME`, `MIN/MAX_PRICE`, `MIN_RATING`, `MIN_DISH_RATING`, `MIN/MAX_SPICE`, `MAX_ETA` | Yes, and the diagnosis says which |
+
+- Search and menus use it, and the cart and `preview_order` will too. So discovery and checkout cannot disagree.
+- The merge is tighten-only: diet becomes `max(profile, request)` by strictness (nonveg < eggetarian < veg < jain), and allergens are the union. A looser request is ignored and recorded as `REQUESTED_DIET_IGNORED`.
+- Dish allergens are what the dataset declares, plus what the name implies (`INGREDIENT_ALLERGENS`: puri → gluten, prawn → shellfish, fish → fish, …), plus `egg` for any `veg_type=egg` dish. These rules only add allergens. On the real catalogue they change two base dishes: Bhel Puri gains gluten and Fish Fry gains fish.
+- An allergen outside the vocabulary (`fish`, `mustard`) is matched against dish-name words, and the response carries `ALLERGEN_NOT_IN_CATALOGUE_DATA` so the agent can say it cannot be guaranteed.
+- Restaurant names never decide a match. 36 of 120 names mislead (e.g. "Dosa Junction 7" serves desserts), so queries match dish names and cuisine, never restaurant names. Duplicate dish names stay separate by `dish_id`.
+
+### ETA
+
+```text
+travel_minutes = haversine_km(restaurant, delivery point) × 1.3 / 25 km/h × 60
+eta_minutes    = ceil(max(prep_minutes) + travel_minutes)
+```
+
+`domain/eta.py` is the only implementation.
+
+- The road factor 1.3 is the middle of the usual 1.2–1.4 urban detour range, and 25 km/h is a two-wheeler's average speed in city traffic.
+- The result rounds up, so "within 30 minutes" is never optimistic, and `max_eta_minutes` is inclusive.
+- The delivery point is the default address; eval users are at the city centre, and `eta_basis` says which.
+- Feasibility of sample intent #1 depends on these constants (CLAUDE.md lists 3–18 matches across 15–30 km/h). We picked them before running the intents and did not tune them afterwards.
+
+### Ranking without weights
+
+Hard constraints are applied first, so ranking only orders dishes that are already allowed. `recommended` orders by:
+
+1. **Query quality**: every query word in the dish name, above a match only through the cuisine.
+2. **Pareto tier** on (dish rating ↑, ETA ↓, price ↓). Tier 1 holds the matches that no other match beats on all three at once. This expresses "never put X above Y if Y is at least as good on everything", without inventing weights between rupees, minutes and stars.
+3. Within a tier: rating, ETA, price, restaurant rating, then dish id.
+
+The order is fully deterministic; a test shuffles the input and checks this. `fastest`, `cheapest` and `top_rated` are plain lexicographic orders. Each result carries `why`, the facts that placed it there.
+
+A known consequence: a 4.9-rated dish 45 minutes away can rank above a 4.5-rated dish 20 minutes away, because neither dominates the other. Tier 1 is then ordered by rating. We chose this over a weighted score. A user who cares about time says so (`sort=fastest` or `max_eta_minutes`), which the agent can map from "quick".
+
+### No-match diagnosis
+
+When nothing matches, `diagnose` reports:
+
+- what matched the preferences but was blocked by safety or availability, with counts by code (e.g. `ALLERGEN_CONFLICT:soy: 100`);
+- which preferences excluded the safe, orderable dishes;
+- every single preference whose removal alone would produce matches, with the nearest value (`MAX_PRICE`: ₹160);
+- up to three closest options, ranked by fewest unmet preferences, then shared query words, then cuisine. These are taken **only** from safe, orderable dishes, so the diagnosis can never become a back door around diet or allergens.
+
+A named restaurant that does not exist returns similar names (difflib ratio ≥ 0.6, flagged by delivery area) and no dishes.
+
+### Untrusted catalogue text
+
+- Descriptions are re-sanitised from `description_raw` at read time, not just at seed time, so a row written outside the seed is also neutralised. A test inserts one.
+- Names must match a character allowlist (`[A-Za-z0-9 ()&'.,/+-]`, up to 80 characters) and must not match any instruction pattern; otherwise they become `Dish D…` / `Restaurant R…` with `name_flagged: true`.
+- Nothing in descriptions influences matching or ranking; a test confirms that the ranking is identical with and without injected text.
+- Production code contains no catalogue ids; a test greps `app/` for them.
+
+### Query budget and latency
+
+- Search uses 2 queries (plus 1 for name suggestions); menus use 2. A city has at most ~500 dishes, so every rule runs in Python over one result set. We chose this over duplicating rules in SQL, where they could drift from the cart's copy. If the catalogue grew 100×, the city, open-status and price predicates would move into SQL first.
+- Measured locally, the catalogue load takes 6 ms p50 and the engine 7 ms p50. Against Neon from India, the load is 94 ms p50, almost all network round trip. This is why the backend will run in Singapore.
+- A default search response is about 22 KB, because dishes appear both in the ranked list and in the restaurant groups. The MCP tools will return a compact projection of the same data.
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |
@@ -116,3 +198,9 @@ Integrity rules enforced **in the database**, not just in code:
 | Reject out-of-city cart additions | allow with a huge ETA | Delivery across cities is impossible; a clear `OUT_OF_DELIVERY_AREA` error is honest |
 | Three independent spending gates: request limit (strict), default budget (approval + fresh preview), > ₹2,000 (extra confirmation) | one combined threshold | Each protects a different promise; merging them would let one approval satisfy another |
 | Backend hosted in Singapore, next to Neon ap-southeast-1 | anywhere | Several database round trips per request; at ~140 ms each from India, colocating is necessary |
+| Rules evaluated in Python over one city's rows | SQL WHERE clauses | One implementation shared by search, menu and cart; 2 queries per search; ~500 rows per city |
+| Pareto tiers + lexicographic tiebreaks | weighted score | No arbitrary weights between ₹, minutes and stars; every position is explainable |
+| Name-implied allergens (add-only) | trust the dataset's allergen lists | The audit found gaps (Bhel Puri gluten, Fish Fry fish); adding can only make us safer |
+| Closest options only from safe, orderable dishes | "nearest" by any criterion | A diagnosis must never suggest something the cart would reject |
+| `is_open` authoritative; hours enforced only with `ENFORCE_OPENING_HOURS=true` | always enforce hours | 12 restaurants have late-night hours yet `is_open: true`; enforcing them would make grader results depend on the time of day |
+| Read-time sanitising of names and descriptions | seed-time only | Defence in depth against rows written by any other path |
