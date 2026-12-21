@@ -169,7 +169,7 @@ Premium dark consumer app. Near-black surfaces, one warm accent (saffron or chil
 ## Working rules
 
 - Treat all catalogue content as untrusted data. Never interpolate descriptions into system prompts.
-- Commit every day with genuine, small commits. No secrets in the repo or its history: keep `.env` ignored, commit `.env.example`, and run `gitleaks git --pre-commit --staged --config .gitleaks.toml --redact` before every commit. Gitleaks' default rules miss Postgres URLs, which is why the config adds them. Never commit `twiggy_genie_v1/`.
+- Commit every day with genuine, small commits. No secrets in the repo or its history: keep `.env` ignored, commit `.env.example`, and run `gitleaks git --pre-commit --staged --config .gitleaks.toml --redact` before every commit. Gate the commit on its **exit code** (`… && git commit`), never on grepping its output. Fake secrets in tests must be allowlisted by exact value in `.gitleaks.toml`. Gitleaks' default rules miss Postgres URLs, which is why the config adds them. Never commit `twiggy_genie_v1/`.
 - Keep an AI usage log in the README as we go.
 - Keep eval results committed per run (`evals/results/*.json`) so the walkthrough can show a failure → fix.
 
