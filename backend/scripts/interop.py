@@ -7,7 +7,8 @@ Runs the grader-style workflow and 15 trap scenarios through a real MCP client a
     # 2. the checks, through the MCP Inspector CLI (TypeScript SDK) or the official Python SDK
     PATH="$(../scripts/local_node.sh):$PATH" uv run python -m scripts.interop --client inspector
     uv run python -m scripts.interop --client python-sdk
-    # add --cleanup-db postgresql://localhost/twiggy_dev to delete the users this run created (local only)
+    # add --cleanup-db postgresql://localhost/twiggy_dev to delete the users this run created
+    # against the deployment: --base https://<host> --cleanup-db-env OWNER_URL_VAR --allow-remote-cleanup
 
 Independence: expected outcomes are derived from the competition brief's rules applied to the raw dataset
 files (twiggy_genie_v1/*.json), read here directly, never from app/ code or the database. Dish and
@@ -680,21 +681,47 @@ def scenarios(run: Run) -> None:  # noqa: C901 - one flat list of scenarios read
 # ------------------------------------------------------------------ main
 
 
-def cleanup(url: str, user_ids: list[str]) -> None:
+USER_TABLES = ("users", "user_profiles", "addresses", "auth_tokens", "carts", "checkout_previews", "orders")
+
+
+def cleanup(url: str, user_ids: list[str], since: float, allow_remote: bool) -> list[str]:
+    """Delete exactly the users this run created, cascading to their data; return any rows left behind.
+
+    Guards: every id must be an eval-only user (is_eval, no email, no password) created after this run
+    started. If any id fails a guard, nothing is deleted. A remote database needs allow_remote, and an
+    owner connection: the least-privilege runtime role cannot delete users.
+    """
     sys.path.insert(0, str(ROOT / "backend"))
     from sqlalchemy import create_engine, text
 
     from app.core.config import to_sqlalchemy_url
     from app.core.dbguard import is_local_database
 
-    if not is_local_database(url):
-        sys.exit("--cleanup-db must be a local database")
-    engine = create_engine(to_sqlalchemy_url(url))
+    if not is_local_database(url) and not allow_remote:
+        sys.exit("cleanup of a remote database needs --allow-remote-cleanup")
+    engine = create_engine(to_sqlalchemy_url(url), connect_args={"prepare_threshold": None})
+    ids = {"ids": user_ids, "since": since - 60}
+    guard = (
+        "id = ANY(CAST(:ids AS uuid[])) AND is_eval AND email IS NULL AND password_hash IS NULL"
+        " AND created_at >= to_timestamp(:since)"
+    )
     with engine.begin() as conn:
-        n = conn.execute(
-            text("DELETE FROM users WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": user_ids}
-        ).rowcount
-    print(f"cleanup: deleted {n} of {len(user_ids)} users created by this run")
+        eligible = conn.execute(text(f"SELECT count(*) FROM users WHERE {guard}"), ids).scalar()  # noqa: S608
+        if eligible != len(set(user_ids)):
+            print(f"cleanup REFUSED: {eligible} of {len(set(user_ids))} ids pass the guards; deleted nothing")
+            return [f"users: {len(set(user_ids))} (cleanup refused)"]
+        n = conn.execute(text(f"DELETE FROM users WHERE {guard}"), ids).rowcount  # noqa: S608
+    print(f"cleanup: deleted {n} of {len(set(user_ids))} users created by this run (cascading)")
+    left = []
+    with engine.connect() as conn:
+        for t in USER_TABLES:
+            col = "id" if t == "users" else "user_id"
+            sql = f"SELECT count(*) FROM {t} WHERE {col} = ANY(CAST(:ids AS uuid[]))"  # noqa: S608
+            if n_left := conn.execute(text(sql), {"ids": user_ids}).scalar():
+                left.append(f"{t}: {n_left}")
+    print("cleanup: nothing left behind" if not left else f"cleanup: LEFT BEHIND {left}")
+    engine.dispose()
+    return left
 
 
 def main() -> int:
@@ -703,7 +730,13 @@ def main() -> int:
     ap.add_argument("--client", choices=["inspector", "python-sdk"], default="inspector")
     ap.add_argument("--out", type=Path, help="write the JSON report here")
     ap.add_argument("--cleanup-db", help="local DATABASE_URL: delete the users this run created")
+    ap.add_argument("--cleanup-db-env", help="name of an env var holding the cleanup (owner) database URL")
+    ap.add_argument("--allow-remote-cleanup", action="store_true", help="allow a non-local cleanup database")
     args = ap.parse_args()
+    cleanup_url = args.cleanup_db or (os.environ.get(args.cleanup_db_env) if args.cleanup_db_env else None)
+    if args.cleanup_db_env and not cleanup_url:
+        sys.exit(f"{args.cleanup_db_env} is not set")
+    started = time.time()
 
     client = InspectorClient(args.base) if args.client == "inspector" else PythonSdkClient(args.base)
     run = Run(client=client, base=args.base, oracle=Oracle())
@@ -713,8 +746,13 @@ def main() -> int:
         scenarios(run)
     finally:
         client.close()
-        if args.cleanup_db and run.user_ids:
-            cleanup(args.cleanup_db, run.user_ids)
+        left = None
+        if cleanup_url:
+            try:
+                left = cleanup(cleanup_url, run.user_ids, started, args.allow_remote_cleanup)
+            except Exception as exc:  # noqa: BLE001 - keep the ids so the cleanup can be finished by hand
+                print(f"cleanup FAILED ({type(exc).__name__}); user ids to delete: {run.user_ids}")
+                left = [f"users: {len(run.user_ids)} (cleanup failed)"]
 
     by_tool: dict[str, list[tuple[int, float]]] = {}
     for tool, size, ms, _ in run.calls:
@@ -728,6 +766,9 @@ def main() -> int:
     if args.out:
         report = {
             "client": client.name,
+            "server": args.base,
+            "users_created": len(run.user_ids),
+            "cleanup_left_behind": left,
             "results": run.results,
             "calls": [{"tool": t, "bytes": s, "ms": round(m, 1), "is_error": e} for t, s, m, e in run.calls],
         }
