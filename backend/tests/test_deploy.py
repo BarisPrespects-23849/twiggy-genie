@@ -136,7 +136,7 @@ def test_mcp_accepts_the_railway_host_and_refuses_others(railway_client: TestCli
     }
     ok = railway_client.post("/mcp", json=body, headers=headers)
     assert ok.status_code == 200, ok.text
-    assert len(ok.json()["result"]["tools"]) == 12
+    assert len(ok.json()["result"]["tools"]) == 13
     bad = railway_client.post("/mcp", json=body, headers={**headers, "Host": "evil.example.com"})
     assert bad.status_code == 421
 

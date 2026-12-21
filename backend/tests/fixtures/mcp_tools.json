@@ -387,7 +387,7 @@
  {
   "name": "get_menu",
   "title": "Restaurant menu",
-  "description": "A restaurant's menu, showing only dishes that fit the user's diet and allergens. Check accepting_orders: closed or out-of-area restaurants cannot take orders.",
+  "description": "A restaurant's menu, showing only dishes that fit the user's diet and allergens (and any stricter diet or extra allergens given here). Check accepting_orders: closed or out-of-area restaurants cannot take orders.",
   "inputSchema": {
    "properties": {
     "restaurant_id": {
@@ -399,6 +399,32 @@
      "default": false,
      "description": "Also list dishes hidden by the user's diet or allergens, with reasons.",
      "type": "boolean"
+    },
+    "diet": {
+     "anyOf": [
+      {
+       "enum": [
+        "veg",
+        "eggetarian",
+        "jain"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Only makes the user's diet stricter for this menu."
+    },
+    "exclude_allergens": {
+     "default": [],
+     "description": "Extra allergens to avoid, added to the user's.",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 12,
+     "type": "array"
     }
    },
    "required": [
@@ -1730,6 +1756,277 @@
    "readOnlyHint": false,
    "destructiveHint": true,
    "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_cart_limits",
+  "title": "Tighten cart limits",
+  "description": "Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery time or a spice cap) without adding a dish. Limits only tighten and last for the cart's life; the profile is not changed. Items that no longer fit stay in the cart and block checkout until changed, and any earlier preview stops being valid.",
+  "inputSchema": {
+   "$defs": {
+    "Limits": {
+     "additionalProperties": false,
+     "description": "Limits the user stated in this conversation. Kept for the cart's life; they can only tighten.",
+     "properties": {
+      "diet": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Can only make the profile diet stricter."
+      },
+      "avoid_allergens": {
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 12,
+       "type": "array"
+      },
+      "max_total": {
+       "anyOf": [
+        {
+         "maximum": 100000,
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "description": "Strict spending limit, ₹."
+      },
+      "max_total_exclusive": {
+       "default": false,
+       "description": "true for \"under ₹700\" (the total must stay below 700); false for \"up to ₹700\" (700 itself is allowed).",
+       "type": "boolean"
+      },
+      "max_eta_minutes": {
+       "anyOf": [
+        {
+         "maximum": 240,
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "max_spice": {
+       "anyOf": [
+        {
+         "maximum": 5,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      }
+     },
+     "title": "Limits",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "limits": {
+     "$ref": "#/$defs/Limits",
+     "description": "What the user just stated, e.g. {\"avoid_allergens\": [\"soy\"]}."
+    }
+   },
+   "required": [
+    "limits"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "$defs": {
+    "CartLine": {
+     "properties": {
+      "dish_id": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer"
+      },
+      "unit_price": {
+       "type": "integer"
+      },
+      "line_total": {
+       "type": "integer"
+      },
+      "veg_type": {
+       "type": "string"
+      },
+      "spice": {
+       "type": "integer"
+      },
+      "allergens": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "problems": {
+       "description": "Why this item cannot be ordered now.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "dish_id",
+      "name",
+      "quantity",
+      "unit_price",
+      "line_total",
+      "veg_type",
+      "spice",
+      "allergens"
+     ],
+     "type": "object"
+    },
+    "Checkout": {
+     "properties": {
+      "ready": {
+       "description": "True when preview_order can issue a confirmation.",
+       "type": "boolean"
+      },
+      "blocking": {
+       "items": {
+        "$ref": "#/$defs/Problem"
+       },
+       "type": "array"
+      },
+      "approvals_needed": {
+       "description": "Gates the user must approve at place_order (budget, above ₹2,000).",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "ready"
+     ],
+     "type": "object"
+    },
+    "Limits": {
+     "properties": {
+      "diet": {
+       "type": "string"
+      },
+      "avoid_allergens": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "max_total": {
+       "type": "integer"
+      },
+      "max_total_exclusive": {
+       "type": "boolean"
+      },
+      "max_eta_minutes": {
+       "type": "integer"
+      },
+      "max_spice": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "Problem": {
+     "properties": {
+      "code": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "code",
+      "message"
+     ],
+     "type": "object"
+    }
+   },
+   "properties": {
+    "cart_version": {
+     "type": "integer"
+    },
+    "restaurant_id": {
+     "type": "string"
+    },
+    "restaurant_name": {
+     "type": "string"
+    },
+    "items": {
+     "items": {
+      "$ref": "#/$defs/CartLine"
+     },
+     "type": "array"
+    },
+    "total": {
+     "description": "₹, from current catalogue prices.",
+     "type": "integer"
+    },
+    "eta_minutes": {
+     "type": "integer"
+    },
+    "default_budget": {
+     "type": "integer"
+    },
+    "limits": {
+     "$ref": "#/$defs/Limits",
+     "description": "Limits the user stated; they only tighten."
+    },
+    "checkout": {
+     "$ref": "#/$defs/Checkout"
+    },
+    "last_action": {
+     "type": "string"
+    },
+    "removed": {
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "allergen_notice": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "cart_version",
+    "items",
+    "total",
+    "default_budget",
+    "checkout"
+   ],
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
    "openWorldHint": false
   }
  },

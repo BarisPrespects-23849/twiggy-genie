@@ -524,6 +524,32 @@ async def test_stale_expired_and_superseded_confirmations(server: SimpleNamespac
         assert order["total"] == 2 * 286
 
 
+async def test_set_cart_limits_flags_items_blocks_checkout_and_voids_preview(server: SimpleNamespace) -> None:
+    """A restriction stated mid-conversation is enforced by the server without touching the profile."""
+    async with mcp(server, new_token(server)) as t:
+        await t.ok("add_to_cart", dish_id="D0003")  # Rava Upma: gluten, tree_nut
+        cnf = (await t.ok("preview_order"))["confirmation_id"]
+
+        cart = await t.ok("set_cart_limits", limits={"avoid_allergens": ["wheat"]})  # a synonym
+        assert cart["limits"]["avoid_allergens"] == ["gluten"]
+        assert cart["items"][0]["problems"] and cart["checkout"]["ready"] is False
+        await t.err("place_order", "CONFIRMATION_STALE", confirmation_id=cnf)
+        await t.err("preview_order", "CHECKOUT_BLOCKED")
+        assert (await t.ok("get_profile"))["allergens"] == []  # the profile is not edited
+
+        again = await t.ok("set_cart_limits", limits={"avoid_allergens": []})  # cannot loosen
+        assert again["limits"]["avoid_allergens"] == ["gluten"] and "No change" in again["last_action"]
+        await t.err("add_to_cart", "ALLERGEN_CONFLICT", dish_id="D0004")
+        await t.ok("update_cart_item", dish_id="last", quantity=0)
+        await t.ok("add_to_cart", dish_id="D0005")
+        assert (await t.ok("preview_order"))["confirmation_id"]
+
+        menu = await t.ok("get_menu", restaurant_id="R001", exclude_allergens=["tree_nut"])
+        assert "D0003" not in dish_ids(menu) and "D0001" in dish_ids(menu)
+        jain = await t.ok("get_menu", restaurant_id="R001", diet="jain")
+        assert "D0001" not in dish_ids(jain)  # veg but not jain
+
+
 async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleNamespace) -> None:
     async with mcp(server, new_token(server, budget=2000)) as t:
         # "under ₹300": 343 is refused, 286 fits, two of them do not.

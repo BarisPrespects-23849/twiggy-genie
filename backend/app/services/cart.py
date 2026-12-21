@@ -553,7 +553,7 @@ def add_item(
         else:
             _insert_line(ctx, d.id, quantity, max((ln.position for ln in ctx.lines), default=0) + 1)
         ctx.cart.restaurant_id = r.id
-        msg = f"Added {quantity} × {d.id}" + (f" (now {in_cart + quantity})" if existing else "") + "."
+        msg = f"Added {quantity} × {d.name}" + (f" (now {in_cart + quantity})" if existing else "") + "."
         if removed:
             msg += f" Started a new cart: removed {len(removed)} item(s) from the previous restaurant."
         return Action("add", msg, dish_id=d.id, removed=removed, constraint_changes=changes)
@@ -602,7 +602,7 @@ def update_item(
                 ctx.cart.restaurant_id = None
             return Action(
                 "remove",
-                f"Removed {line.dish.id}.",
+                f"Removed {line.dish.name}.",
                 dish_id=line.dish.id,
                 removed=[{"dish_id": line.dish.id, "quantity": line.quantity}],
             )
@@ -610,7 +610,7 @@ def update_item(
             raise _quantity_error(ctx, new, line.dish)
         if new == line.quantity:
             return Action(
-                "update", f"{line.dish.id} already has quantity {new}.", changed=False, dish_id=line.dish.id
+                "update", f"{line.dish.name} already has quantity {new}.", changed=False, dish_id=line.dish.id
             )
         if new > line.quantity:
             policy = ctx.policy
@@ -631,7 +631,7 @@ def update_item(
                 suggest=False,
             )
         _set_qty(ctx, line.dish.id, new)
-        return Action("update", f"{line.dish.id}: quantity {line.quantity} → {new}.", dish_id=line.dish.id)
+        return Action("update", f"{line.dish.name}: quantity {line.quantity} → {new}.", dish_id=line.dish.id)
 
     params = {"ref": ref, "quantity": quantity, "delta": delta, "expected_version": expected_version}
     return _mutate(
@@ -662,7 +662,7 @@ def remove_item(
             ctx.cart.restaurant_id = None
         return Action(
             "remove",
-            f"Removed {line.dish.id}.",
+            f"Removed {line.dish.name}.",
             dish_id=line.dish.id,
             removed=[{"dish_id": line.dish.id, "quantity": line.quantity}],
         )
@@ -756,7 +756,7 @@ def replace_item(
                 suggest=False,
             )
             _set_qty(ctx, d.id, qty)
-            return Action("replace", f"{d.id}: quantity {line.quantity} → {qty}.", dish_id=d.id)
+            return Action("replace", f"{d.name}: quantity {line.quantity} → {qty}.", dish_id=d.id)
         twin = next((ln for ln in others if ln.dish.id == d.id), None)
         merged = qty + (twin.quantity if twin else 0)
         if merged > MAX_QUANTITY:
@@ -778,7 +778,7 @@ def replace_item(
         else:
             _insert_line(ctx, d.id, qty, line.position)
         ctx.cart.restaurant_id = r.id
-        msg = f"Replaced {line.dish.id} with {qty} × {d.id}" + (f" (now {merged})" if twin else "") + "."
+        msg = f"Replaced {line.dish.name} with {qty} × {d.name}" + (f" (now {merged})" if twin else "") + "."
         if why:
             msg += " Chosen because: " + "; ".join(why) + "."
         return Action(

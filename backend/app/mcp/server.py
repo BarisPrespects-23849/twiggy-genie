@@ -246,15 +246,25 @@ def build_mcp_server(state: Any) -> MCPServer:
         include_blocked: Annotated[
             bool, Field(description="Also list dishes hidden by the user's diet or allergens, with reasons.")
         ] = False,
+        diet: Annotated[
+            Literal["veg", "eggetarian", "jain"] | None,
+            Field(description="Only makes the user's diet stricter for this menu."),
+        ] = None,
+        exclude_allergens: Annotated[
+            list[str], Field(max_length=12, description="Extra allergens to avoid, added to the user's.")
+        ] = [],  # noqa: B006 - read-only default, never mutated
     ) -> views.MenuView:
-        """A restaurant's menu, showing only dishes that fit the user's diet and allergens. Check
-        accepting_orders: closed or out-of-area restaurants cannot take orders."""
+        """A restaurant's menu, showing only dishes that fit the user's diet and allergens (and any stricter
+        diet or extra allergens given here). Check accepting_orders: closed or out-of-area restaurants
+        cannot take orders."""
+        criteria = SearchIn(diet=diet, exclude_allergens=exclude_allergens).to_criteria()
         return run(
             lambda db, uid: menu_response(
                 menu_svc(
                     db,
                     uid,
                     restaurant_id.strip().upper(),
+                    criteria,
                     include_blocked=include_blocked,
                     enforce_hours=hours,
                 )
@@ -369,6 +379,22 @@ def build_mcp_server(state: Any) -> MCPServer:
         """Remove every item from the cart. Use only when the user asks to start over."""
         return run(
             lambda db, uid: cart_svc.clear_cart(db, uid, reset_constraints=reset_limits, enforce_hours=hours),
+            views.cart_view,
+        )
+
+    @tool(title="Tighten cart limits", annotations=WRITE)
+    def set_cart_limits(
+        limits: Annotated[
+            Limits,
+            Field(description='What the user just stated, e.g. {"avoid_allergens": ["soy"]}.'),
+        ],
+    ) -> views.CartView:
+        """Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery
+        time or a spice cap) without adding a dish. Limits only tighten and last for the cart's life; the
+        profile is not changed. Items that no longer fit stay in the cart and block checkout until changed,
+        and any earlier preview stops being valid."""
+        return run(
+            lambda db, uid: cart_svc.tighten_constraints(db, uid, limits, enforce_hours=hours),
             views.cart_view,
         )
 

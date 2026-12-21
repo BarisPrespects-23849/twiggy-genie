@@ -298,7 +298,7 @@ def grader_workflow(run: Run) -> None:
         tools, size = run.client.list_tools(token)
         names = [t["name"] for t in tools]
         expect(set(REQUIRED) <= set(names), f"missing required tools: {set(REQUIRED) - set(names)}", p)
-        expect(len(names) == 12, f"expected 12 tools, got {len(names)}", p)
+        expect(len(names) == 13, f"expected 13 tools, got {len(names)}", p)
         for t in tools:
             expect(bool(t.get("description")), f"{t['name']}: no description", p)
             expect(t.get("inputSchema", {}).get("type") == "object", f"{t['name']}: no input schema", p)
@@ -372,7 +372,7 @@ def grader_workflow(run: Run) -> None:
         expect(c.body.get("status") == "CANCELLED", f"cancel failed: {c.body}", p)
         return p
 
-    run.check("W1 discovery: 12 tools with input and output schemas", discovery)
+    run.check("W1 discovery: 13 tools with input and output schemas", discovery)
     run.check("W2 authentication: missing or invented token refused, no redirect", auth)
     run.check("W3 search, menu, add, make it two, swap, preview, place, track, isolation, cancel", journey)
 
