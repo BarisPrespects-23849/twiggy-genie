@@ -564,6 +564,54 @@ scripts/interop.py ──┬── InspectorClient: mcp-inspector --cli (TypeScr
 
 The pytest suite also keeps its own stricter guard (database name must contain `test`, host must be local).
 
+## Deployment (prepared in Phase 3C.1, not yet live)
+
+```text
+client ──HTTPS──▶ Railway edge (TLS, X-Forwarded-Proto, X-Real-IP, Host)
+                      │ http, $PORT
+                      ▼
+       container (backend/Dockerfile, uid 10001, APP_ENV=production)
+         uvicorn --proxy-headers ── FastAPI: /api/*, /health, /ready, /mcp (MCP SDK, Host allowlist)
+                      │ psycopg, TLS (sslmode=require), pooled endpoint, role twiggy_app
+                      ▼
+       Neon Postgres (Singapore) ◀── migrations + seed: owner role, from a workstation, after review
+```
+
+**Start-up order in `create_app`.**
+1. `check_database_target`: outside production, refuse a remote database.
+2. `check_production`: in production, require TLS to the database, a public `/mcp` host and explicit CORS, and forbid the development override.
+3. Only then create the (lazy) engine.
+
+The checks report problems by name and never echo values. Pydantic validation errors embed the raw input, which is why these checks are not `Settings` validators.
+
+**Readiness.** `/ready` compares `alembic_version` with the head revision shipped in the image and checks that the catalogue is non-empty. Railway activates a deployment only when it returns 200, and keeps checking afterwards. There is deliberately no pre-deploy migration: schema changes to Neon stay a reviewed, manual step. A pending migration therefore blocks the deploy instead of being applied blindly.
+
+**Behind the proxy.**
+- `--proxy-headers` makes the scheme `https`, which is checked: a redirect's `Location` uses https.
+- Rate limits key on `X-Real-IP` when running on Railway (`CLIENT_IP_HEADER` overrides it). `X-Forwarded-For` is never used for this, because a client can prepend values to it.
+- `/mcp` keeps DNS-rebinding protection. Its Host allowlist gets `RAILWAY_PUBLIC_DOMAIN` (and `:*`) automatically, plus any custom domain from `MCP_ALLOWED_HOSTS`. Origin is checked only when present, so non-browser MCP clients send none.
+- One worker and one replica, because the rate limiter is in-process.
+- Railway closes idle HTTP/1.1 keep-alive connections after 60 s and caps a request at 15 minutes. JSON-response mode means MCP requests never hold a stream open.
+
+**Undocumented by Railway, to verify after the first deploy:**
+- that the upstream `Host` header is preserved (otherwise `/mcp` answers 421; the fix is to add the forwarded host to `MCP_ALLOWED_HOSTS`);
+- that the edge overwrites, rather than passes through, a client-supplied `X-Real-IP`. If it passes it through, the only consequence is rate-limit evasion; no safety rule depends on IP.
+
+**Database access.**
+- The runtime role `twiggy_app` gets data access only (`backend/deploy/app_role_grants.sql`):
+  - the catalogue and `alembic_version` are read-only;
+  - users, tokens and orders are never deleted;
+  - order rows are also protected by triggers;
+  - there is no DDL or `TRUNCATE`.
+- It is created with SQL, not in the Neon Console, so it is not a member of `neon_superuser`.
+- The pool holds 5 connections plus 5 overflow, with `pool_pre_ping` and a 300 s recycle (Neon drops idle connections), on the pooled endpoint with prepared statements disabled (PgBouncer, transaction mode).
+- Railway's continuous healthchecks keep the Neon compute awake: a warm server for the graders, at the cost of compute hours.
+
+**Supply chain.**
+- Base images are pinned by digest, and dependencies come from `uv.lock`, all over HTTPS (pypi.org / files.pythonhosted.org).
+- CI actions are pinned to commit SHAs; gitleaks is verified by checksum; Node and the Inspector are pinned (Phase 3B).
+- The dataset is never in the image or the repository.
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |
@@ -613,3 +661,7 @@ The pytest suite also keeps its own stricter guard (database name must contain `
 | Static bearer credentials, no OAuth | OAuth 2.1 authorization server | Claude custom connectors, Cursor, Claude Code and the Inspector all send a static header; the graders get a token from `/api/eval/token` |
 | Fail-closed remote-database guard outside production | rely on care | The 3A incident showed `.env` makes Neon the default; a refusal costs one flag, an accident writes to the shared database |
 | Interop harness with a raw-dataset oracle | reuse our pytest expectations | Expectations written from the brief and the data, not from the code under test |
+| Dockerfile, settings in the Railway dashboard | `railway.toml` config-as-code | Config-as-code is deprecated for new services (Railway docs, 2026-12-21); a Dockerfile is detected automatically and is portable |
+| No pre-deploy migration; `/ready` blocks a schema mismatch | migrate on every deploy | Neon migrations stay a reviewed step; a wrong schema can never serve traffic |
+| Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
+| Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |

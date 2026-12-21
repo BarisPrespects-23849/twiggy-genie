@@ -135,11 +135,19 @@ Run it with `python3 -I scripts/audit_dataset.py twiggy_genie_v1`.
   - Never run pytest against Neon: the guard refuses it.
 - **Eval-token defaults are final**: status 200 with exactly `{"token"}`; a missing diet becomes `veg`; an unknown city returns 422; a missing budget becomes 500.
 - **Status:**
-  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery), 2B (cart) and 2C (checkout and orders), 3A (MCP server) and 3B (MCP interoperability). 467 tests pass.
+  - Done: Phase 1A (audit), 1B (schema, seed, auth, eval token), 2A (discovery), 2B (cart) and 2C (checkout and orders), 3A (MCP server) and 3B (MCP interoperability) and 3C.1 (deployment preparation). 485 tests pass.
   - **Neon is at head** (`970279bf7c42`, applied 2026-12-21 after reviewing the rendered SQL). The catalogue was verified unchanged, and the Phase 2 smoke test passed 35/35 with its temporary users deleted.
   - Smoke test (any database; creates and deletes only its own users): `uv run python -m scripts.smoke_http`. On Neon it needs `ALLOW_REMOTE_DATABASE=true`.
   - **DB guard (3B):** outside `APP_ENV=production`, `create_app` refuses a non-local `DATABASE_URL` unless `ALLOW_REMOTE_DATABASE=true` (`app/core/dbguard.py`). `backend/.env` points at Neon, so a bare local `uvicorn` now fails closed. Never set the override in `.env`.
-  - Phase 3A/3B are committed locally, not pushed. Next: review, then the Genie agent, then deployment.
+  - Phase 3A/3B/3C.1 are committed and pushed. Deployment is **prepared, not live**. Next: 3C.2, the actual Railway deploy (by the team), then post-deploy verification, then the Genie agent.
+- Deployment (3C.1 decisions):
+  - Railway builds `backend/Dockerfile` (Root Directory `/backend`): images pinned by digest, `uv sync --frozen --no-dev`, uid 10001, `APP_ENV=production` default, `sh -c` for `$PORT`, `--proxy-headers`, 1 worker. **Config-as-code is deprecated on Railway; settings live in the dashboard (README).**
+  - `create_app` runs `check_database_target` and then `check_production` (`app/core/deploy.py`). Production refuses a local database, a missing `sslmode=require`, no public `/mcp` host, `CORS_ORIGINS=*` or `ALLOW_REMOTE_DATABASE`. Never move these into pydantic validators: their errors echo the input.
+  - `/ready` checks the database, `alembic_version == head` and a seeded catalogue; it is Railway's healthcheck path. **No automatic migrations**: Neon migrations stay manual and reviewed.
+  - `RAILWAY_PUBLIC_DOMAIN` joins the MCP Host allowlist automatically. On Railway, rate limits key on `X-Real-IP` (`CLIENT_IP_HEADER`), never on `X-Forwarded-For`.
+  - Runtime database role `twiggy_app`: create it with SQL (Console-created roles join `neon_superuser`), then apply `backend/deploy/app_role_grants.sql`. **A migration that adds a table must add its grant** (`tests/test_deploy.py` enforces this).
+  - CI (`.github/workflows/ci.yml`): lint, tests (full suite only if the `DATASET_URL` secret exists, otherwise `-m "not db"`), image (build, fail-closed production check, `$PORT`, `/ready` 503 without a catalogue), and gitleaks over all commits. Pin actions to SHAs.
+  - Tests needing the database are auto-marked `db` in `conftest.py`.
 - MCP lives in `app/mcp/` (decided in 3A):
   - `server.py` holds the tools; `views.py` holds the compact output models. Tools are thin: user from the verified token, then the service call REST makes, then a view. No rules live here.
   - SDK `mcp==2.4.0` is pinned. `MCPServer` is built per app in `create_app`; the lifespan builds a new `streamable_http_app(stateless_http=True, json_response=True)` each time, because `session_manager.run()` runs once per instance. It is mounted as a `Route("/mcp")`: no redirect.
