@@ -46,6 +46,14 @@ def alembic_config(url: str) -> Config:
     return cfg
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Mark every test that needs the database (and therefore the dataset) as `db`, so CI without the
+    dataset can still run the rest with `-m "not db"`."""
+    for item in items:
+        if "engine" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.db)
+
+
 @pytest.fixture(scope="session")
 def settings() -> Settings:
     _assert_safe_target(TEST_DATABASE_URL)

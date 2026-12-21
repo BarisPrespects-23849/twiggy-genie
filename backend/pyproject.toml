@@ -26,6 +26,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["db: needs local Postgres and the dataset (applied automatically in conftest.py)"]
 
 [tool.ruff]
 line-length = 110

@@ -1,0 +1,127 @@
+# Lint, tests, the container image and a secret scan on every push and pull request.
+#
+# The competition dataset is not in this repository. If the repository secret DATASET_URL is set (the
+# official download URL from the brief), the full suite runs: scripts/fetch_dataset.sh downloads over
+# HTTPS and verifies every file against scripts/dataset.sha256. Without it, only the tests that need no
+# database or dataset run (`-m "not db"`), and the job says so.
+#
+# Actions are pinned to commit SHAs, the Postgres image by digest, and gitleaks by its release checksum.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.5.26"
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+        env:
+          POSTGRES_DB: twiggy_test
+          POSTGRES_HOST_AUTH_METHOD: trust # throwaway CI database, reachable only from this job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/twiggy_test
+      DATASET_URL: ${{ secrets.DATASET_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.5.26"
+      - name: Fetch and verify the dataset (only if DATASET_URL is configured)
+        if: env.DATASET_URL != ''
+        run: scripts/fetch_dataset.sh "$DATASET_URL"
+      - name: Tests
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          if [ -f ../twiggy_genie_v1/dishes.json ]; then
+            uv run pytest -q
+          else
+            echo "::warning::DATASET_URL is not set: running only the tests that need no database or dataset."
+            uv run pytest -q -m "not db"
+          fi
+
+  image:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+        env:
+          POSTGRES_DB: twiggy_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB: postgresql://postgres@localhost:5432/twiggy_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image Railway will build
+        run: docker build -t twiggy-api backend
+      - name: Production mode refuses an unsafe configuration
+        run: |
+          if docker run --rm --network host -e DATABASE_URL="$DB" twiggy-api \
+               python -c "from app.main import create_app; create_app()" 2> err.txt; then
+            echo "production start-up accepted a local database without TLS"; exit 1
+          fi
+          grep -q "Refusing to start in production" err.txt
+          ! grep -q "postgres@" err.txt
+      - name: Migrate, start on $PORT, and probe
+        run: |
+          docker run --rm --network host -e APP_ENV=development -e DATABASE_URL="$DB" twiggy-api alembic upgrade head
+          docker run -d --name api --network host -e APP_ENV=development -e DATABASE_URL="$DB" -e PORT=8123 twiggy-api
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8123/health && break; sleep 1; done
+          curl -fs http://127.0.0.1:8123/health
+          # Schema at head, catalogue empty (no dataset here): readiness must refuse traffic.
+          code=$(curl -s -o ready.json -w '%{http_code}' http://127.0.0.1:8123/ready); cat ready.json
+          test "$code" = 503
+          grep -q '"schema":"ok"' ready.json && grep -q '"catalogue":"empty"' ready.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8123/mcp)" = 401
+          test "$(docker exec api id -u)" = 10001
+      - if: always()
+        run: docker logs api 2>&1 | tail -50 || true
+
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks 8.30.1 (checksum verified)
+        run: |
+          v=8.30.1
+          base="https://github.com/gitleaks/gitleaks/releases/download/v$v"
+          curl -fsSL --proto '=https' -o gitleaks.tar.gz "$base/gitleaks_${v}_linux_x64.tar.gz"
+          curl -fsSL --proto '=https' -o checksums.txt "$base/gitleaks_${v}_checksums.txt"
+          grep " gitleaks_${v}_linux_x64.tar.gz\$" checksums.txt | sed "s/gitleaks_${v}_linux_x64.tar.gz/gitleaks.tar.gz/" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Scan every reachable commit
+        run: ./gitleaks git --config .gitleaks.toml --redact --log-opts="--all" -v
