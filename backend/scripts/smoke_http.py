@@ -1,6 +1,10 @@
 """End-to-end HTTP smoke test of Phases 1–2 on a real database (local Postgres or Neon).
 
-    uv run python -m scripts.smoke_http                 # in-process app on DATABASE_URL from .env
+    DATABASE_URL=postgresql://localhost/twiggy_dev uv run python -m scripts.smoke_http   # local
+    ALLOW_REMOTE_DATABASE=true uv run python -m scripts.smoke_http   # Neon, from .env: a deliberate choice
+
+Outside production the app refuses a remote database unless ALLOW_REMOTE_DATABASE=true
+(app/core/dbguard.py), so a Neon run is always an explicit decision.
 
 Safety:
 - Creates its own temporary users (eval tokens, plus one sign-up with a random @example.com email) and

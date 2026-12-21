@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # SecretStr keeps the embedded password out of repr()/str()/model_dump() and so out of logs.
     database_url: SecretStr
     database_url_direct: SecretStr | None = None
+    # Outside production, create_app() refuses a non-local DATABASE_URL unless this is set for the run
+    # (app/core/dbguard.py). Use it only for deliberate remote runs such as the Neon smoke test.
+    allow_remote_database: bool = False
 
     dataset_dir: Path = REPO_ROOT / "twiggy_genie_v1"
 
