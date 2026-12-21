@@ -8,30 +8,20 @@ set for that run. Production (APP_ENV=production) is where a remote database is 
 The error names only the host, never the URL, so it is safe to print.
 """
 
-from sqlalchemy.engine import make_url
+from app.core.config import Settings
+from app.core.dburl import LOCAL_HOSTS, database_host, is_local_database
 
-from app.core.config import Settings, to_sqlalchemy_url
-
-LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+__all__ = [
+    "LOCAL_HOSTS",
+    "RemoteDatabaseRefused",
+    "check_database_target",
+    "database_host",
+    "is_local_database",
+]
 
 
 class RemoteDatabaseRefused(RuntimeError):
     pass
-
-
-def database_host(url: str) -> str | None:
-    """The server host, or None for a local Unix socket. libpq's `?host=` overrides the URL host."""
-    parsed = make_url(to_sqlalchemy_url(url))
-    query_host = parsed.query.get("host")
-    host = query_host if isinstance(query_host, str) else parsed.host
-    if not host or host.startswith("/"):
-        return None
-    return host.strip("[]").lower()
-
-
-def is_local_database(url: str) -> bool:
-    host = database_host(url)
-    return host is None or host in LOCAL_HOSTS
 
 
 def check_database_target(settings: Settings) -> None:

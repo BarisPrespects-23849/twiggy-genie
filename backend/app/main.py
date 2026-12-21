@@ -15,6 +15,7 @@ from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, create_session_factory
 from app.core.dbguard import check_database_target
+from app.core.deploy import check_production
 from app.core.errors import install_error_handlers
 from app.core.ratelimit import RateLimiter
 from app.core.security import Passwords
@@ -41,6 +42,7 @@ class MCPEndpoint:
 def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     settings = settings or get_settings()
     check_database_target(settings)  # before any connection: fail closed on an accidental remote DB
+    check_production(settings)  # production: TLS to the database, a public /mcp host, explicit CORS
     engine = create_db_engine(settings.sqlalchemy_url)
 
     @asynccontextmanager

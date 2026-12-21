@@ -37,7 +37,14 @@ class RateLimiter:
 
 
 def client_ip(request: Request) -> str:
-    # Behind a proxy, run uvicorn with --proxy-headers so request.client is the real client.
+    """The client address used to key rate limits. Behind a trusted reverse proxy that sets a single
+    client-IP header (Railway's edge sets X-Real-IP), that header is used: X-Forwarded-For is not,
+    because a client can prepend its own values to it."""
+    header = request.app.state.settings.effective_client_ip_header
+    if header:
+        value = request.headers.get(header, "").strip()
+        if value:
+            return value[:64]
     return request.client.host if request.client else "unknown"
 
 

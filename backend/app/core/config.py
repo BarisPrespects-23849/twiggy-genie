@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: str = "127.0.0.1:*,localhost:*,[::1]:*"
     mcp_allowed_origins: str = "http://127.0.0.1:*,http://localhost:*,http://[::1]:*"
 
+    # Set by Railway to the service's generated hostname (e.g. twiggy.up.railway.app). When present it
+    # is added to the MCP Host allowlist, so the default domain works without extra configuration.
+    railway_public_domain: str | None = None
+
+    # The header that carries the real client IP from a trusted reverse proxy, used to key rate limits.
+    # Unset: the socket peer address. On Railway (RAILWAY_PUBLIC_DOMAIN set) it defaults to X-Real-IP,
+    # the header Railway's edge documents for the client's IP.
+    client_ip_header: str | None = None
+
     # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
     password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
 
@@ -78,12 +87,22 @@ class Settings(BaseSettings):
         return to_sqlalchemy_url((self.database_url_direct or self.database_url).get_secret_value())
 
     @property
-    def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+    def mcp_allowed_host_list(self) -> list[str]:
+        hosts = [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
+        if self.railway_public_domain:
+            domain = self.railway_public_domain.strip().lower()
+            hosts += [domain, f"{domain}:*"]
+        return list(dict.fromkeys(hosts))
 
     @property
-    def mcp_allowed_host_list(self) -> list[str]:
-        return [h.strip() for h in self.mcp_allowed_hosts.split(",") if h.strip()]
+    def effective_client_ip_header(self) -> str | None:
+        if self.client_ip_header:
+            return self.client_ip_header
+        return "X-Real-IP" if self.railway_public_domain else None
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def mcp_allowed_origin_list(self) -> list[str]:

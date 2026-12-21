@@ -14,6 +14,7 @@ Safety:
 - Prints no credentials or tokens.
 """
 
+import os
 import secrets
 import statistics
 import sys
@@ -26,7 +27,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
-from app.core.config import get_settings
+from app.core.config import get_settings, to_sqlalchemy_url
 from app.main import create_app
 
 GATE = "OVER_BUDGET_CONFIRMATION_REQUIRED"
@@ -336,7 +337,15 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         check("run completed", False, f"{type(exc).__name__}: {exc}")
     finally:
-        left = cleanup(engine)
+        # The least-privilege runtime role cannot delete users (deploy/app_role_grants.sql); when the app
+        # runs as that role, SMOKE_CLEANUP_DATABASE_URL names an owner connection for the cleanup.
+        owner_url = os.environ.get("SMOKE_CLEANUP_DATABASE_URL")
+        cleanup_engine = (
+            create_engine(to_sqlalchemy_url(owner_url), connect_args={"prepare_threshold": None})
+            if owner_url
+            else engine
+        )
+        left = cleanup(cleanup_engine)
         check("cleanup left nothing behind", not left, "; ".join(left))
     print(f"\nDB round trip (SELECT 1, pooled): p50 {statistics.median(rtt):.0f} ms")
     print(f"{'request':32} {'n':>3} {'p50 ms':>8} {'max ms':>8}")
