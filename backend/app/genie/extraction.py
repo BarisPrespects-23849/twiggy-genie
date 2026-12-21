@@ -24,14 +24,14 @@ from app.genie.schema import compact
 class Item(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dish: str = Field(description="The dish as the user named it, without inventing a substitute.")
-    quantity: int | None = Field(default=None, ge=1, le=20)
+    quantity: int | None = Field(default=None, ge=1, le=99)  # >20 is asked about, not refused
 
 
 class CartEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["add", "remove", "set_quantity", "swap"]
     target: str | None = Field(default=None, description="The cart dish the edit refers to.")
-    quantity: int | None = Field(default=None, ge=1, le=20)
+    quantity: int | None = Field(default=None, ge=1, le=99)  # >20 is asked about, not refused
     replacement_hint: str | None = Field(
         default=None, description="What the user wants instead, in their words."
     )
