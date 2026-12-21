@@ -1,0 +1,69 @@
+"""Application settings, read from environment variables (and backend/.env when present)."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+
+def to_sqlalchemy_url(url: str) -> str:
+    """Accept the URL exactly as Neon shows it (postgresql://...?sslmode=require) and select psycopg 3."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+
+    app_env: Literal["development", "test", "production"] = "development"
+
+    # Neon: DATABASE_URL is the pooled connection string (host contains "-pooler") used by the app.
+    # DATABASE_URL_DIRECT is the direct (non-pooled) string, used for migrations when set.
+    # SecretStr keeps the embedded password out of repr()/str()/model_dump() and so out of logs.
+    database_url: SecretStr
+    database_url_direct: SecretStr | None = None
+
+    dataset_dir: Path = REPO_ROOT / "twiggy_genie_v1"
+
+    session_token_ttl_hours: int = 24 * 7
+    eval_token_ttl_hours: int = 24 * 7
+    mcp_token_ttl_days: int = 90
+
+    eval_token_enabled: bool = True
+    auth_rate_limit_per_minute: int = 20
+    eval_token_rate_limit_per_minute: int = 120
+
+    cors_origins: str = "http://localhost:3000"
+
+    # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
+    password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
+
+    @model_validator(mode="after")
+    def _production_guards(self) -> "Settings":
+        if self.app_env == "production" and self.password_hash_profile != "default":  # noqa: S105
+            raise ValueError("PASSWORD_HASH_PROFILE=fast is not allowed in production")
+        return self
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        return to_sqlalchemy_url(self.database_url.get_secret_value())
+
+    @property
+    def migration_url(self) -> str:
+        return to_sqlalchemy_url((self.database_url_direct or self.database_url).get_secret_value())
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]  # values come from the environment
