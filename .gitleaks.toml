@@ -20,7 +20,8 @@ keywords = ["postgres"]
 [[rules.allowlists]]
 description = "Documented placeholders and the deliberately fake secrets used by leak-guard tests"
 regexTarget = "secret"
-regexes = ['''^(PASSWORD|\{SECRET\}|npg_fake)$''']
+# s3cret-pw: the fake Neon-like URL in tests/test_dbguard.py (committed in 5d8edc6)
+regexes = ['''^(PASSWORD|\{SECRET\}|npg_fake|s3cret-pw)$''']
 
 [[rules]]
 id = "neon-password"
