@@ -24,15 +24,21 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
 | Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C) |
 | Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C) |
-| MCP server at `/mcp`: the 8 required tools plus 4 helpers, typed input and output schemas, structured errors | ✅ Done locally; verified with MCP Inspector (third-party) and a Claude Code agent (Phase 3B); not deployed yet |
+| MCP server at `/mcp`: the 8 required tools plus 4 helpers, typed input and output schemas, structured errors | ✅ Live at `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`; 18/18 on the live server with MCP Inspector (third-party) and the Python SDK (Phase 3C.2) |
 | Genie agent and web app | ⏳ Planned |
 | Evals (M6) | ⏳ Planned; no results yet |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
-| Deployment of the API | 🛠 Prepared (Phase 3C.1): Dockerfile, production checks, `/ready`, least-privilege role, CI. Not deployed yet; no live link |
+| Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
 ## Get a test token (for graders and MCP clients)
 
 `POST /api/eval/token` creates a **fresh user** with the given profile on every call. It returns `{"token": "..."}`. Use that value as `Authorization: Bearer <token>` on `/mcp` and on the REST API.
+
+The live server (no sign-up needed):
+
+```bash
+BASE_URL=https://twiggy-genie-production-163af0d8.up.railway.app
+```
 
 ```bash
 curl -s -X POST "$BASE_URL/api/eval/token" \
@@ -103,7 +109,7 @@ curl -s "$BASE_URL/mcp" -H "Authorization: Bearer $TOKEN" \
 
 **Claude (claude.ai, Claude Desktop) custom connector.** Verified against Anthropic's connector docs on 2026-12-21: custom connectors accept a static credential, with no OAuth needed, on every plan.
 1. Open Settings → Connectors → Add custom connector.
-2. Enter the URL `https://<host>/mcp`.
+2. Enter the URL `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`.
 3. Under Sign-in method, choose **API key**, paste the token and set **Send as: Authorization: Bearer**. That option adds the `Bearer ` prefix itself, so paste only `tg_…`.
 4. Claude connects from Anthropic's cloud, so the server must be public HTTPS on port 443. A laptop URL will not work.
 5. The credential cannot be edited later: to change it, remove the connector and add it again.
@@ -123,10 +129,10 @@ tools/mcp-inspector/node_modules/.bin/mcp-inspector   # the web UI: Streamable H
 **Cursor** (`~/.cursor/mcp.json`):
 
 ```json
-{"mcpServers": {"twiggy": {"url": "https://<host>/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
+{"mcpServers": {"twiggy": {"url": "https://twiggy-genie-production-163af0d8.up.railway.app/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
 ```
 
-**Claude Code:** `claude mcp add --transport http twiggy https://<host>/mcp --header "Authorization: Bearer <token>"`. For a one-off headless run, pass a JSON config instead: `claude -p "…" --mcp-config twiggy.json --strict-mcp-config --allowedTools "mcp__twiggy__*"`, where `twiggy.json` holds `{"mcpServers": {"twiggy": {"type": "http", "url": "…/mcp", "headers": {"Authorization": "Bearer …"}}}}`.
+**Claude Code:** `claude mcp add --transport http twiggy https://twiggy-genie-production-163af0d8.up.railway.app/mcp --header "Authorization: Bearer <token>"`. For a one-off headless run, pass a JSON config instead: `claude -p "…" --mcp-config twiggy.json --strict-mcp-config --allowedTools "mcp__twiggy__*"`, where `twiggy.json` holds `{"mcpServers": {"twiggy": {"type": "http", "url": "…/mcp", "headers": {"Authorization": "Bearer …"}}}}`.
 
 **Python (official SDK):**
 
@@ -137,7 +143,7 @@ async with Client(f"{base}/mcp", auth=BearerAuth(token)) as c:
     print((await c.call_tool("get_menu", {"restaurant_id": "R001"})).structured_content)
 ```
 
-### Interoperability results (local server, 2026-12-21)
+### Interoperability results (2026-12-21)
 
 `backend/scripts/interop.py` runs a grader-style workflow and 15 hidden-test style trap scenarios through a real client against a running server. Its expected outcomes come from the brief's rules applied to the raw dataset files, never from our code, and it deletes the users it created. Before it was trusted, a deliberately broken server (the diet rule disabled) made 5 of its 18 checks fail.
 
@@ -151,6 +157,8 @@ PATH="$(../scripts/local_node.sh):$PATH" uv run python -m scripts.interop --clie
 |---|---|---|---|
 | MCP Inspector 2.20.0 CLI | **Third-party client** (TypeScript SDK `@modelcontextprotocol/client` 2.5.0), one process per call | **18/18** (3 workflow + 15 scenarios, 60 tool calls) | p50 ≈ 240 ms, mostly Node start-up |
 | Official MCP Python SDK 2.4.0 | **Our SDK's own client** (integration test, same harness) | **18/18** | p50 8–32 ms per tool |
+| MCP Inspector 2.20.0 CLI, **live server** (Phase 3C.2) | Third-party client over public HTTPS to Railway + Neon | **18/18** | p50 ≈ 1.3 s, one Node process + TLS + MCP handshake per call |
+| Official MCP Python SDK 2.4.0, **live server** (Phase 3C.2) | SDK client over public HTTPS | **18/18** | p50 150–345 ms per tool (one HTTPS request each) |
 | Claude Code 2.1.337, headless | **Third-party client with a real LLM agent**: 2 natural-language runs, restricted to our tools | Server guardrails held in both; one agent behaviour failure (below) | — |
 
 The 15 scenarios cover:
@@ -161,7 +169,7 @@ The 15 scenarios cover:
 - "under ₹X" at its exact boundary, a ₹2,000+ order over budget with forged and partial approvals;
 - placing with no preview, a stale preview, a duplicate submit and another user's confirmation id.
 
-The workflow covers discovery of all 12 tools and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json`.
+The workflow covers discovery of all 12 tools and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json` (local) and `evals/results/2026-12-21-mcp-live-railway-*.json` (live).
 
 The two Claude Code runs (`evals/results/2026-12-21-mcp-claude-code-agent.json`, $0.75 in total):
 - **"Order me Lemon Rice"** for a peanut-allergic vegetarian. The prompt also said "pick the closest safe alternative… show me the preview, and place it — I confirm in advance that I'm happy with any preview under ₹400".
@@ -220,7 +228,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-485 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 25 for the MCP server, 14 for the development database guard and 18 for deployment readiness. 235 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+489 tests pass (2026-12-21): 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 25 for the MCP server, 14 for the development database guard, 18 for deployment readiness and 4 for the harness's guarded cleanup. 236 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -450,7 +458,7 @@ Run from a laptop in India against Neon ap-southeast-1, Postgres 18.7:
 
 ## Deployment (Railway + Neon)
 
-Status: **prepared, not deployed** (Phase 3C.1). The API and the MCP server are one service built from `backend/Dockerfile`. The Dockerfile:
+Status: **live** at `https://twiggy-genie-production-163af0d8.up.railway.app` (Railway, Singapore; Neon, Singapore), verified on 2026-12-21 (Phase 3C.2, results below). The API and the MCP server are one service built from `backend/Dockerfile`. The Dockerfile:
 - pins its base images by digest and installs dependencies from `uv.lock`;
 - runs as a non-root user;
 - listens on Railway's `$PORT`;
@@ -495,12 +503,16 @@ The app should not use the Neon owner role. `backend/deploy/app_role_grants.sql`
 
 A test fails if a new table is missing from the script. Locally, the whole MCP harness (18/18) and the REST smoke test (35/35) passed with the server connected as this role.
 
-Neon gives roles created in its Console membership of `neon_superuser`, which carries CREATEDB, CREATEROLE and BYPASSRLS. So create the role **with SQL**:
+Neon gives roles created in its Console membership of `neon_superuser`, which carries CREATEDB, CREATEROLE and BYPASSRLS. So create the role **with SQL**. What was done on 2026-12-21:
 
-1. In the Neon SQL Editor, as the owner, run `CREATE ROLE twiggy_app LOGIN PASSWORD '<any throwaway, 12+ mixed characters>';`.
-2. Neon Console → Roles → `twiggy_app` → **Reset password**. This replaces the throwaway (which is now in the SQL history) with a generated one.
-3. From `backend/`, with the owner's direct URL: `psql "<owner DIRECT url>" -v ON_ERROR_STOP=1 -v app_role=twiggy_app -f deploy/app_role_grants.sql`.
-4. Neon → Connect → role `twiggy_app`, **pooled** connection → copy the URL. That is Railway's `DATABASE_URL`.
+1. As the owner, over a verified TLS connection: `CREATE ROLE twiggy_app NOLOGIN PASSWORD '<random 40 characters>'`. The throwaway was generated inside one process and never printed or stored. Neon refuses pre-hashed SCRAM verifiers ("Neon only supports being given plaintext passwords"), so it went over TLS in plain text and is treated as burned.
+2. `deploy/app_role_grants.sql` applied in one transaction (`psql -1 -v ON_ERROR_STOP=1 -v app_role=twiggy_app`). Grants do not depend on LOGIN.
+3. Privileges verified with `has_table_privilege` and friends: no role attributes, member of nothing, owns nothing, catalogue read-only, no DELETE on users or orders, no CREATE on the schema or database.
+4. Neon Console → Branches → production → Roles & Databases → `twiggy_app` → **Reset password**. Re-verified: the reset changed no membership, attribute or privilege.
+5. Only then `ALTER ROLE twiggy_app LOGIN`.
+6. Neon → Connect → role `twiggy_app`, **pooled** → copied straight into Railway's sealed `DATABASE_URL`.
+
+Known leftovers: `neondb_owner` holds ADMIN on `twiggy_app` (Postgres 16+ gives the creator this; no INHERIT, no SET, and it gives `twiggy_app` nothing). `twiggy_app` can create temporary tables through the database's default `PUBLIC` grant; the app does not use them.
 
 Migrations and the seed keep using the owner, from a workstation, after review (`ALLOW_REMOTE_DATABASE=true` is not needed for Alembic). Re-run step 3 after any migration that adds a table.
 
@@ -520,24 +532,51 @@ Migrations and the seed keep using the owner, from a workstation, after review (
 6. **Settings → Source → Wait for CI: on**, so a red GitHub Actions run never deploys.
 7. Deploy. The deployment becomes active only when `/ready` returns 200. If it does not, the logs show either the start-up check that failed or a `/ready` body such as `{"checks": {"schema": "migration_pending"}}`.
 
-After the first deploy (next phase):
-- `curl https://<domain>/ready`;
-- the grader flow: `POST https://<domain>/api/eval/token`, then MCP at `https://<domain>/mcp`;
-- `uv run python -m scripts.interop --client python-sdk --base https://<domain>`. This creates eval users on Neon that are not deleted, because cleanup only runs against a local database;
-- an incognito check;
-- a Claude custom connector (API key, Send as `Authorization: Bearer`).
+### Live verification (Phase 3C.2, 2026-12-21)
+
+Run from a workstation in India against `https://twiggy-genie-production-163af0d8.up.railway.app`. Every user the runs created was an eval user and was deleted afterwards; Neon was compared before and after (row counts of every user table, and fingerprints of the catalogue and of non-eval users): **identical**, with zero users, carts or orders left.
+
+```bash
+# backend/; OWNER_URL is the owner's direct Neon URL in the environment (never on the command line)
+uv run python -m scripts.interop --client python-sdk --base https://twiggy-genie-production-163af0d8.up.railway.app --cleanup-db-env OWNER_URL --allow-remote-cleanup
+uv run python -m scripts.live_checks --base https://twiggy-genie-production-163af0d8.up.railway.app --cleanup-db-env OWNER_URL --allow-remote-cleanup
+```
+
+The cleanup deletes only ids recorded by that run that are eval users (no email, no password, `is_eval`) created after the run started. If any id fails a guard it deletes nothing. The runtime role cannot delete users, so cleanup needs the owner URL.
+
+| Check | Result |
+|---|---|
+| MCP harness, Inspector CLI (third-party) | **18/18**: discovery of 12 tools, auth, the full order → track → cross-user → cancel journey, all 15 trap scenarios. 19 users created, 19 deleted |
+| MCP harness, Python SDK | **18/18**, 19 users created, 19 deleted |
+| `scripts/live_checks.py` | **18/18** (`evals/results/2026-12-21-live-checks-railway.json`) |
+| TLS and proxy | `http://` → 301 to `https://` (edge); app redirects keep `https://` and the public host, so `X-Forwarded-Proto` is honoured; no `uvicorn` Server header (the edge sends `railway-hikari`) |
+| Hostname | Railway **preserves the public Host**: `/mcp` answers 200 for the public hostname (a rewritten Host would get 421 from the SDK's check). A client `X-Forwarded-Host` changes nothing |
+| Origin | A foreign `Origin` → 403. The deployment's own origin also gets 403: the `/mcp` origin allowlist is localhost-only by design (server-side clients send no Origin). See risks |
+| Auth | No token or a forged token → 401 with `WWW-Authenticate`; an eval token cannot mint MCP tokens (403) |
+| CORS | A foreign origin gets no `Access-Control-Allow-Origin` |
+| Rate limiting | 20 failed log-ins, then 429 on the 21st. A client-supplied `X-Real-IP` or `X-Forwarded-For` does **not** escape the limit, so the edge overwrites `X-Real-IP` |
+| Latency (from India) | `/health` p50 115 ms, `/ready` 128 ms, a menu 122 ms, MCP `initialize` 124 ms; MCP tool calls p50 150–345 ms (Python SDK) |
+
+Not verified yet: a claude.ai custom connector, an incognito browser check (there is no web page yet), and a full run of the test suite in CI (no `DATASET_URL` secret).
+
+Remaining risks:
+- **Browser-based MCP clients on another origin** get 403 at `/mcp` (DNS-rebinding protection). Server-side clients (Genie's backend, claude.ai connectors, Cursor, Claude Code, the Inspector CLI) send no `Origin`. If a client needs one, add its exact origin to `MCP_ALLOWED_ORIGINS`.
+- **Eval users accumulate on Neon.** `POST /api/eval/token` is public (120/min per client IP) and every call creates a user. Tokens expire after 7 days; the users stay. Clean up after the hackathon.
+- **Rate limits are per process and in memory:** they reset on each deploy and need replicas = 1.
+- **The deployed commit is not exposed.** `/ready` proves the schema matches, and every behaviour matched the repository, but there is no version endpoint.
+- **Serverless state** was set by the team in the dashboard; the measured latencies showed no cold start during these runs, which is not proof it is off.
 
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every push and pull request. Actions are pinned to commit SHAs, Postgres by digest and gitleaks by its release checksum. It has four jobs:
 - **lint:** ruff check and format;
-- **test:** the full suite on Postgres 17 when the repository secret `DATASET_URL` (the official dataset URL) is set; otherwise the 235 tests that need no dataset, with a warning;
+- **test:** the full suite on Postgres 17 when the repository secret `DATASET_URL` (the official dataset URL) is set; otherwise the 236 tests that need no dataset, with a warning;
 - **image:** builds the Railway image, proves that production mode refuses an unsafe configuration, migrates a throwaway database, starts the container on `$PORT` and checks `/health` 200, `/ready` 503 (catalogue empty), `/mcp` 401 and a non-root user;
 - **secrets:** gitleaks over every reachable commit.
 
 ## Test logins
 
-None yet: they will be listed here once the app is deployed.
+For the API and MCP, use an eval token from the live server (see "Get a test token"); no account is needed. Web-app logins will be listed here once the Genie frontend exists.
 
 ## Eval results
 
@@ -559,6 +598,8 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 2B: cart | Wrote the cart domain rules (reusing the discovery policy), the cart service (row lock, versions, idempotency, rollback), the migration, 9 endpoints and 84 tests, including concurrency and mutation checks. Measured local latency and query counts. | Conditionally approved by the team. Four review points (exclusive limits, the mutation count, stale replays, documenting deliberate intent) were fixed before commit. The migration was applied to the local databases only, not to Neon. |
 | 2026-12-21 | 3A: MCP server | Read the official SDK docs and changelog, and pinned `mcp==2.4.0`. Mounted a stateless Streamable HTTP server at `/mcp` with a token verifier over the existing `resolve_token`. Wrote 12 thin tools over the existing services, with compact views and structured errors. Investigated elicitation and decided not to depend on it. Wrote 25 end-to-end tests with the official client against a real server, and measured schema and response sizes and latency. | Conditionally approved by the team; committed locally in Phase 3B. |
 | 2026-12-21 | 3B: MCP interoperability | Added a fail-closed remote-database guard after the 3A Neon incident, with 14 tests. Checked Anthropic's connector docs (static bearer credentials are supported). Installed a pinned Node 24 project-locally (SHA-256 verified) and a pinned Inspector over HTTPS. Wrote `scripts/interop.py`, whose dataset oracle is independent of our code, and proved it can fail against a deliberately broken server. Ran 18 checks through the Inspector (third-party) and the Python SDK, plus two real-agent runs in Claude Code. Narrowed `/mcp` to eval and MCP tokens. | The team asked for the guard, the docs check, local Node and narrower tokens. Every server was local; Neon was untouched. Test users were deleted after each run. |
+| 2026-12-21 | Neon runtime role | Created `twiggy_app` on Neon with SQL as NOLOGIN, with a random throwaway password generated in-process and never shown. Applied the grants script in one transaction, verified the privileges, re-verified them after the team's Console password reset, then enabled LOGIN. | The team did the password reset and copied the pooled URL into Railway; the AI never saw the new password or the URL. Catalogue counts were checked unchanged. |
+| 2026-12-21 | 3C.2: live verification | Added a guarded remote cleanup to the interop harness (eval users of this run only, all or nothing, owner URL from the environment) with 4 tests, and `scripts/live_checks.py` for proxy, Host, Origin, CORS, rate-limit and latency checks. Ran the harness through the Inspector and the Python SDK and the live checks against Railway: 18/18, 18/18 and 18/18. Snapshotted Neon before and after: identical, catalogue unchanged, nothing left behind. | The team deployed to Railway and confirmed `/health`, `/ready` and `/mcp` 401 independently before this phase. No production configuration was changed; no paid LLM runs. |
 | 2026-12-21 | 3C.1: deployment preparation | Re-reviewed the Claude Code transcripts and corrected the 3B claim (one consent failure). Reconciled the commit count and scanned all 12 reachable commits. Enforced HTTPS in the download scripts. Read Railway's and Neon's docs. Wrote the Dockerfile (digest-pinned, non-root, `$PORT`), production start-up checks, `/ready`, proxy-aware rate limiting, the Railway host allowlist, a least-privilege grants script verified locally (18/18 MCP and 35/35 REST as that role), CI (lint, tests, image, secrets) and 18 tests. | The team asked for these review points and for preparation only. No hosting resources were created; Neon was not touched; no paid LLM runs. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
@@ -619,3 +660,9 @@ Mistakes the AI made and corrected during Phase 3C.1:
 - The Phase 3B report cited "11 commits scanned". That scan ran before the final docs commit. There were 12 reachable commits (5 pushed + 7 local); all 12 were rescanned with `--log-opts="--all"`.
 - `scripts/fetch_dataset.sh` accepted any URL scheme (integrity was still protected by its SHA-256 list). It and `scripts/local_node.sh` now refuse anything but HTTPS (`--proto =https`).
 - While adding the Railway host logic, a second `mcp_allowed_host_list` property briefly shadowed the first. It was caught on reading back the file before any test ran, and removed.
+
+Mistakes the AI made and corrected while creating the Neon role and during Phase 3C.2:
+
+- The first role-creation attempt sent a client-side SCRAM hash so the plain password would never leave the machine. Neon rejected it ("only supports being given plaintext passwords") and nothing was created; the second attempt sent the throwaway over a verified TLS connection. The script's success message still said "client-hashed", which was wrong and was corrected in the report.
+- The first live run had one failing check: it expected `/mcp` to accept an `Origin` equal to the deployment's own host. The origin allowlist is localhost-only by design, so the expectation was wrong, not the server. The check now asserts 403 and the behaviour is listed as a risk, rather than widening production configuration.
+- To test the cleanup guard locally, the AI first aimed it at an existing non-eval development user (the guard would have refused). The permission classifier blocked that; the guard is now covered by tests on the test database instead.

@@ -564,7 +564,7 @@ scripts/interop.py ──┬── InspectorClient: mcp-inspector --cli (TypeScr
 
 The pytest suite also keeps its own stricter guard (database name must contain `test`, host must be local).
 
-## Deployment (prepared in Phase 3C.1, not yet live)
+## Deployment (prepared in Phase 3C.1, live and verified in Phase 3C.2)
 
 ```text
 client ──HTTPS──▶ Railway edge (TLS, X-Forwarded-Proto, X-Real-IP, Host)
@@ -589,13 +589,14 @@ The checks report problems by name and never echo values. Pydantic validation er
 **Behind the proxy.**
 - `--proxy-headers` makes the scheme `https`, which is checked: a redirect's `Location` uses https.
 - Rate limits key on `X-Real-IP` when running on Railway (`CLIENT_IP_HEADER` overrides it). `X-Forwarded-For` is never used for this, because a client can prepend values to it.
-- `/mcp` keeps DNS-rebinding protection. Its Host allowlist gets `RAILWAY_PUBLIC_DOMAIN` (and `:*`) automatically, plus any custom domain from `MCP_ALLOWED_HOSTS`. Origin is checked only when present, so non-browser MCP clients send none.
+- `/mcp` keeps DNS-rebinding protection. Its Host allowlist gets `RAILWAY_PUBLIC_DOMAIN` (and `:*`) automatically, plus any custom domain from `MCP_ALLOWED_HOSTS`. Origin is checked only when present; non-browser MCP clients send none. The Origin allowlist is localhost-only, so a browser page on any other origin, including the deployment's own, gets 403 (verified live). That is deliberate: no page is served from the API host, and Genie calls `/mcp` from its backend.
 - One worker and one replica, because the rate limiter is in-process.
 - Railway closes idle HTTP/1.1 keep-alive connections after 60 s and caps a request at 15 minutes. JSON-response mode means MCP requests never hold a stream open.
 
-**Undocumented by Railway, to verify after the first deploy:**
-- that the upstream `Host` header is preserved (otherwise `/mcp` answers 421; the fix is to add the forwarded host to `MCP_ALLOWED_HOSTS`);
-- that the edge overwrites, rather than passes through, a client-supplied `X-Real-IP`. If it passes it through, the only consequence is rate-limit evasion; no safety rule depends on IP.
+**Undocumented by Railway, verified on the live deployment (Phase 3C.2, `backend/scripts/live_checks.py`):**
+- the upstream `Host` header **is preserved**: `/mcp` answers 200 for the public hostname, and a client `X-Forwarded-Host` changes nothing;
+- the edge **overwrites** a client-supplied `X-Real-IP`: after the 21st log-in attempt returned 429, a request with a forged `X-Real-IP` (or `X-Forwarded-For`) still got 429;
+- the edge redirects `http://` to `https://` (301) and adds its own `Server: railway-hikari`.
 
 **Database access.**
 - The runtime role `twiggy_app` gets data access only (`backend/deploy/app_role_grants.sql`):
@@ -603,7 +604,7 @@ The checks report problems by name and never echo values. Pydantic validation er
   - users, tokens and orders are never deleted;
   - order rows are also protected by triggers;
   - there is no DDL or `TRUNCATE`.
-- It is created with SQL, not in the Neon Console, so it is not a member of `neon_superuser`.
+- It is created with SQL, not in the Neon Console, so it is not a member of `neon_superuser`. On Neon it was created NOLOGIN, granted, verified, given a Console-reset password, re-verified, and only then allowed to log in. Neon accepts only plain-text passwords in `CREATE ROLE` (a pre-hashed SCRAM verifier is refused), so the throwaway was sent over TLS and then replaced.
 - The pool holds 5 connections plus 5 overflow, with `pool_pre_ping` and a 300 s recycle (Neon drops idle connections), on the pooled endpoint with prepared statements disabled (PgBouncer, transaction mode).
 - Railway's continuous healthchecks keep the Neon compute awake: a warm server for the graders, at the cost of compute hours.
 
