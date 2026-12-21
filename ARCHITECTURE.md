@@ -613,6 +613,51 @@ The checks report problems by name and never echo values. Pydantic validation er
 - CI actions are pinned to commit SHAs; gitleaks is verified by checksum; Node and the Inspector are pinned (Phase 3B).
 - The dataset is never in the image or the repository.
 
+## Genie: provider foundation (Phase 4B)
+
+Genie is not an agent yet. Phase 4B built the parts that the Phase 4C state machine will drive. All of them are in `backend/app/genie/`.
+
+- **The MCP boundary:** Genie reaches commerce only through MCP. A test parses every module in `app/genie` and fails on any import of `app.services`, `app.models`, `app.api`, `app.mcp`, `app.domain` or `app.seed`.
+- **`llm.py` and `client.py`:** model-neutral requests and responses.
+  - `LLMClient.generate` validates capabilities first, then waits for pacing, calls the provider and records telemetry.
+  - It retries only `rate_limited` and `unavailable`, at most `GENIE_MAX_RETRIES` times, honouring the server's `retryDelay` and never waiting past `GENIE_MAX_WAIT_S`.
+  - Every other error is typed (`quota_exhausted`, `auth`, `blocked`, `capability`, `invalid_request`), so the orchestrator can choose what to tell the user.
+- **`providers/gemini.py`:** Google's `google-genai` SDK with its own retries (one attempt) and automatic function calling turned off, so our code decides every retry and every tool call.
+  - Gemini 3 thought signatures are carried back with function calls.
+  - `providers/mock.py` is a scripted provider for the tests.
+- **`models.py`:** a registry of model capabilities, the account's free-tier quotas (as read in AI Studio on 2026-12-21) and paid prices, used only to report "cost if paid".
+  - Gemma 4 31B is registered **without structured output**, which is not documented for it on the Gemini API. It gets the schema in the prompt instead, and its JSON is validated strictly.
+  - Flash-Lite thinking levels are not documented, so none are sent.
+- **`schema.py` and `tools.py`: compact tool declarations.**
+  - The public MCP schemas are unchanged. For the model, each schema is inlined (`$ref`), simplified (nullable unions) and reduced to standard keywords, and only the tools of the current phase are offered.
+  - Sizes: browse is 8 tools in 5.6 KB, cart_edit 5 tools in 3.5 KB, against 30.9 KB for the full `tools/list`. A test checks the declarations against a snapshot of the live `tools/list`.
+  - **`preview_order`, `place_order`, `track_order` and `cancel_order` are never declared to the model:** the orchestrator calls them deterministically.
+- **`fastpath.py`:** no LLM for predictable turns. Confirmation and refusal, tracking, cancellation, "make it two", "do kar do", "ek aur", "remove the naan" and "clear the cart" are recognised in code in English and Hinglish.
+  - Yes and no must be the *whole* message: "yes but make it two" goes to the model.
+  - A yes counts only while a preview is awaiting confirmation.
+  - An edit that is ambiguous, or has no cart to apply to, becomes a clarifying question.
+- **`extraction.py`:** structured intent extraction into a strict schema (`extra=forbid`).
+  - The schema covers dishes and quantities, inclusive or exclusive limits, ETA, spice, diet, stated allergens, cart edits, language and a clarifying question.
+  - The user's text is fenced off as data.
+  - A claimed pre-approval sets `claims_preapproval` and grants nothing: the schema has no field that could mean consent.
+  - The prompt carries only diet, allergens, city, budget and cart dish names.
+- **`pacing.py` and `telemetry.py`:**
+  - Requests per minute, tokens per minute and a rolling day are paced per model.
+  - A persistent ledger enforces an absolute request budget across restarts, counting retries.
+  - Telemetry records tokens (thinking included), latency, outcome and the estimated paid cost, never prompt or response text.
+
+- **`safety.py`: deterministic allergen extraction, as defence in depth beside the model's `allergens_mentioned`.**
+  - **Input:** it reads only the user's message. It takes no tool results or catalogue text, and it imports only the standard library (a test enforces both).
+  - **What it recognises:** explicit exclusions and synonyms in English and Hinglish ("no peanuts", "lactose intolerant", "moongphali se allergy", "anda nahi", "bina doodh", "eggless").
+  - **Loosening is reported, never applied:** "nuts are fine", "allergy hata do", "not allergic". Allergies change only in the signed-in profile.
+  - **Quoted text is never acted on, only asked about.** Hedges ("might be allergic"), concern ("careful with nuts"), ingredient questions ("does it have egg?"), an allergy with no ingredient, and conflicts all produce exactly one clarifying question. Where an ingredient is named, it is also kept as a restriction.
+  - **`merge()`** is a union of profile, earlier session restrictions, the model's terms and the rules' terms. Nothing in force is ever dropped. Terms not in the profile go to `search_restaurants.exclude_allergens`.
+  - **The server stays authoritative:** output terms are words the server's normaliser accepts, and a test checks every vocabulary entry against `app.domain.normalize`. Enforcement stays in the MCP services; this module only decides what Genie passes on.
+  - **Limitation:** Devanagari script is not recognised; the model's extraction covers it.
+- **Thought signatures:** Gemini 3 rejects a function call in the history without the signature returned by the model's own response (measured: HTTP 400 in benchmark run 2). The registry marks these models, and `validate()` refuses such a request before it is sent. Gemma is not marked, because this is not documented for it.
+
+**Run 1 of the benchmark (2026-12-21)** spent 22 of its 30 requests on Google's 503 and 504 capacity errors. Retrying the overloaded model was the wrong response when the request budget is shared. **The Phase 4C policy should therefore fail over** to the alternative model, or degrade gracefully, on `unavailable`, and retry the same model at most once. Results and root causes are in `evals/results/2026-12-21-model-bench-phase4b-run1.md`. Run 2 used no retries; all 15 requests were answered, and 13 of the 15 planned cases were scored and passed, but the Lemon Rice tool case (T1) is unmeasured because of the signature defect above (`…-run2.md`).
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |

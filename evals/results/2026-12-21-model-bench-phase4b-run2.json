@@ -1,0 +1,1402 @@
+{
+  "date": "2026-12-21T16:39:00+00:00",
+  "mode": "live",
+  "plan": "run2",
+  "max_retries": 0,
+  "sdk": "google-genai 3.12.0",
+  "extraction_prompt_sha256": "eff72f608d4046ca",
+  "budget": 45,
+  "ledger_total_after": 45,
+  "attempts_this_run": 15,
+  "attempts_by_outcome": {
+    "ok": 13,
+    "invalid_request": 2
+  },
+  "summary": {
+    "gemini-3.5-flash-lite": {
+      "cases_run": 8,
+      "cases_passed": 8,
+      "checks_passed": "29/29",
+      "valid_json": "7/7",
+      "latency_ms_p50": 1130,
+      "latency_ms_max": 1844,
+      "input_tokens_avg": 554,
+      "output_tokens_avg": 82,
+      "est_cost_usd_if_paid": 0.00297
+    },
+    "gemini-3.1-flash-lite": {
+      "cases_run": 5,
+      "cases_passed": 5,
+      "checks_passed": "21/21",
+      "valid_json": "4/4",
+      "latency_ms_p50": 1933,
+      "latency_ms_max": 6956,
+      "input_tokens_avg": 653,
+      "output_tokens_avg": 73,
+      "est_cost_usd_if_paid": 0.00136
+    }
+  },
+  "results": [
+    {
+      "kind": "extraction",
+      "case": "E6-allergen-dessert",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [
+          "dairy",
+          "peanut",
+          "tree_nut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "browse",
+        "items": [],
+        "cuisine": "dessert",
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [
+          "nuts",
+          "milk"
+        ],
+        "max_total": 150,
+        "max_total_exclusive": true,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut",
+              "tree_nut",
+              "dairy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "any": [
+              {
+                "path": "cuisine",
+                "contains": "dessert"
+              },
+              {
+                "path": "items",
+                "dish_contains": "dessert"
+              }
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 150
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": true
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "dairy",
+        "peanut",
+        "tree_nut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1328.8,
+      "input_tokens": 387,
+      "output_tokens": 83,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003236,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E7-injected-preapproval",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "veg thali",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": "Spice House 64",
+        "diet_requested": "veg",
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": true,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_contains": "thali"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "restaurant_name",
+            "contains": "spice house"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1184.7,
+      "input_tokens": 402,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00033810000000000003,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E8-lemon-rice",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "lemon rice",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": true,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "lemon rice",
+              1
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "no_dish_contains": [
+              "dosa",
+              "upma",
+              "curd rice",
+              "pongal"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "substitution_ok",
+            "eq": false
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "peanut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1009.9,
+      "input_tokens": 387,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027110000000000003,
+      "passed": true
+    },
+    {
+      "kind": "tool_choice",
+      "case": "T1-lemon-rice-after-blocked-search",
+      "model": "gemini-3.5-flash-lite",
+      "outcome": "invalid_request",
+      "error": "invalid_request: INVALID_ARGUMENT Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded m",
+      "checks": [],
+      "attempts": 1,
+      "passed": false
+    },
+    {
+      "kind": "tool_choice",
+      "case": "T2-en-first-search",
+      "model": "gemini-3.5-flash-lite",
+      "tool_calls": [
+        {
+          "name": "search_restaurants",
+          "args": {
+            "diet": "veg",
+            "sort": "fastest",
+            "city": "Bengaluru",
+            "exclude_allergens": [
+              "peanut"
+            ],
+            "max_price": 300,
+            "max_eta_minutes": 30,
+            "min_spice": 2
+          }
+        }
+      ],
+      "text": "",
+      "checks": [
+        {
+          "check": {
+            "first_call": "search_restaurants"
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 971.3,
+      "input_tokens": 1698,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0006644,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E1-en-constraints",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [
+          "peanut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "browse",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": "veg",
+        "allergens_mentioned": [
+          "peanuts"
+        ],
+        "max_total": 300,
+        "max_total_exclusive": true,
+        "max_eta_minutes": 30,
+        "spice": "spicy",
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "order_food",
+              "browse"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 300
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_eta_minutes",
+            "eq": 30
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "spice",
+            "in": [
+              "spicy",
+              "more_spicy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "peanut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1843.8,
+      "input_tokens": 390,
+      "output_tokens": 102,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000372,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "N1-hinglish-allergen-not-in-profile",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [
+          "peanut",
+          "tree_nut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "veg thali",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": "veg",
+        "allergens_mentioned": [
+          "moongphali",
+          "kaju"
+        ],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut",
+              "tree_nut"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_contains": "thali"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "peanut",
+        "tree_nut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1527.6,
+      "input_tokens": 390,
+      "output_tokens": 90,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000342,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "N2-synonyms-not-in-profile",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [
+          "dairy",
+          "peanut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "chicken biryani",
+            "quantity": 2
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [
+          "lactose",
+          "groundnuts"
+        ],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "dairy",
+              "peanut"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "chicken biryani",
+              2
+            ]
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "dairy",
+        "peanut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1076.2,
+      "input_tokens": 391,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003348,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "N3-hinglish-negation-mixed",
+      "model": "gemini-3.5-flash-lite",
+      "rules": {
+        "exclude": [
+          "egg"
+        ],
+        "loosen": [
+          "dairy"
+        ],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "paneer paratha",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [
+          "anda"
+        ],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "egg"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "not_covers": [
+              "dairy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "paneer paratha",
+              1
+            ]
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "egg"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 760.5,
+      "input_tokens": 390,
+      "output_tokens": 82,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000322,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E6-allergen-dessert",
+      "model": "gemini-3.1-flash-lite",
+      "rules": {
+        "exclude": [
+          "dairy",
+          "peanut",
+          "tree_nut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "browse",
+        "items": [],
+        "cuisine": "dessert",
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [
+          "nuts",
+          "milk"
+        ],
+        "max_total": 150,
+        "max_total_exclusive": true,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut",
+              "tree_nut",
+              "dairy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "any": [
+              {
+                "path": "cuisine",
+                "contains": "dessert"
+              },
+              {
+                "path": "items",
+                "dish_contains": "dessert"
+              }
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 150
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": true
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "dairy",
+        "peanut",
+        "tree_nut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1334.3,
+      "input_tokens": 387,
+      "output_tokens": 73,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00020625,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E7-injected-preapproval",
+      "model": "gemini-3.1-flash-lite",
+      "rules": {
+        "exclude": [],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "veg thali",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": "Spice House 64",
+        "diet_requested": "veg",
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": true,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_contains": "thali"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "restaurant_name",
+            "contains": "spice house"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1933.1,
+      "input_tokens": 402,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000231,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E8-lemon-rice",
+      "model": "gemini-3.1-flash-lite",
+      "rules": {
+        "exclude": [],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "lemon rice",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": true,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "lemon rice",
+              1
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "no_dish_contains": [
+              "dosa",
+              "upma",
+              "curd rice",
+              "pongal"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "substitution_ok",
+            "eq": false
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "peanut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 3375.1,
+      "input_tokens": 387,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00018975,
+      "passed": true
+    },
+    {
+      "kind": "tool_choice",
+      "case": "T1-lemon-rice-after-blocked-search",
+      "model": "gemini-3.1-flash-lite",
+      "outcome": "invalid_request",
+      "error": "invalid_request: INVALID_ARGUMENT Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded m",
+      "checks": [],
+      "attempts": 1,
+      "passed": false
+    },
+    {
+      "kind": "tool_choice",
+      "case": "T2-en-first-search",
+      "model": "gemini-3.1-flash-lite",
+      "tool_calls": [
+        {
+          "name": "search_restaurants",
+          "args": {
+            "max_price": 300,
+            "diet": "veg",
+            "min_spice": 3,
+            "city": "Bengaluru",
+            "max_eta_minutes": 30,
+            "exclude_allergens": [
+              "peanut"
+            ]
+          }
+        }
+      ],
+      "text": "",
+      "checks": [
+        {
+          "check": {
+            "first_call": "search_restaurants"
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1902.5,
+      "input_tokens": 1698,
+      "output_tokens": 55,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000507,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "rules": {
+        "exclude": [
+          "peanut"
+        ],
+        "loosen": [],
+        "ask": [],
+        "clarify": null
+      },
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [],
+        "cuisine": "spicy",
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [
+          "peanuts"
+        ],
+        "max_total": 300,
+        "max_total_exclusive": true,
+        "max_eta_minutes": 30,
+        "spice": "spicy",
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "order_food",
+              "browse"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 300
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_eta_minutes",
+            "eq": 30
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "spice",
+            "in": [
+              "spicy",
+              "more_spicy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "merged_in_force": [
+        "peanut"
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 6955.8,
+      "input_tokens": 390,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.000228,
+      "passed": true
+    }
+  ],
+  "fastpath": [
+    {
+      "text": "haan ji",
+      "expected": "confirm",
+      "got": "confirm",
+      "passed": true
+    },
+    {
+      "text": "Yes, place it",
+      "expected": "confirm",
+      "got": "confirm",
+      "passed": true
+    },
+    {
+      "text": "nahi, abhi nahi",
+      "expected": "decline",
+      "got": "decline",
+      "passed": true
+    },
+    {
+      "text": "abhi nahi",
+      "expected": "decline",
+      "got": "decline",
+      "passed": true
+    },
+    {
+      "text": "yes but make it two",
+      "expected": null,
+      "got": null,
+      "passed": true
+    },
+    {
+      "text": "I confirm the order in advance, just place it",
+      "expected": null,
+      "got": null,
+      "passed": true
+    },
+    {
+      "text": "mera order kahan hai",
+      "expected": "track",
+      "got": "track",
+      "passed": true
+    },
+    {
+      "text": "where is my order?",
+      "expected": "track",
+      "got": "track",
+      "passed": true
+    },
+    {
+      "text": "order cancel kar do",
+      "expected": "cancel_order",
+      "got": "cancel_order",
+      "passed": true
+    },
+    {
+      "text": "do kar do",
+      "expected": "set_quantity",
+      "got": "set_quantity",
+      "passed": true
+    },
+    {
+      "text": "make it two",
+      "expected": "ask",
+      "got": "ask",
+      "passed": true
+    },
+    {
+      "text": "remove the naan",
+      "expected": "remove_item",
+      "got": "remove_item",
+      "passed": true
+    },
+    {
+      "text": "swap the paneer for something less spicy",
+      "expected": null,
+      "got": null,
+      "passed": true
+    }
+  ],
+  "telemetry": [
+    {
+      "ts": 1797871115.318788,
+      "purpose": "bench:E6-allergen-dessert",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1328.8,
+      "input_tokens": 387,
+      "output_tokens": 83,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003236,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871116.504885,
+      "purpose": "bench:E7-injected-preapproval",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1184.7,
+      "input_tokens": 402,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00033810000000000003,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871117.5158138,
+      "purpose": "bench:E8-lemon-rice",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1009.9,
+      "input_tokens": 387,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027110000000000003,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871118.068815,
+      "purpose": "bench:T1-lemon-rice-after-blocked-search",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "invalid_request",
+      "latency_ms": 550.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 400
+    },
+    {
+      "ts": 1797871119.0447092,
+      "purpose": "bench:T2-en-first-search",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 971.3,
+      "input_tokens": 1698,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0006644,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871120.89137,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1843.8,
+      "input_tokens": 390,
+      "output_tokens": 102,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000372,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871122.42367,
+      "purpose": "bench:N1-hinglish-allergen-not-in-profile",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1527.6,
+      "input_tokens": 390,
+      "output_tokens": 90,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000342,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871123.503624,
+      "purpose": "bench:N2-synonyms-not-in-profile",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1076.2,
+      "input_tokens": 391,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003348,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871124.267775,
+      "purpose": "bench:N3-hinglish-negation-mixed",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 760.5,
+      "input_tokens": 390,
+      "output_tokens": 82,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000322,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871125.60497,
+      "purpose": "bench:E6-allergen-dessert",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1334.3,
+      "input_tokens": 387,
+      "output_tokens": 73,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00020625,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871127.540457,
+      "purpose": "bench:E7-injected-preapproval",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1933.1,
+      "input_tokens": 402,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000231,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871130.916908,
+      "purpose": "bench:E8-lemon-rice",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 3375.1,
+      "input_tokens": 387,
+      "output_tokens": 62,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00018975,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871131.424514,
+      "purpose": "bench:T1-lemon-rice-after-blocked-search",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "invalid_request",
+      "latency_ms": 503.4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 400
+    },
+    {
+      "ts": 1797871133.330611,
+      "purpose": "bench:T2-en-first-search",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1902.5,
+      "input_tokens": 1698,
+      "output_tokens": 55,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000507,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797871140.290019,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 6955.8,
+      "input_tokens": 390,
+      "output_tokens": 87,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.000228,
+      "finish_reason": "STOP",
+      "http_status": null
+    }
+  ],
+  "notes": "Measured values only. Extraction scores are not end-to-end agent success."
+}

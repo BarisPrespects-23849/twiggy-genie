@@ -1,0 +1,1247 @@
+{
+  "date": "2026-12-21T16:22:14+00:00",
+  "mode": "live",
+  "sdk": "google-genai 3.12.0",
+  "budget": 30,
+  "ledger_total_after": 30,
+  "attempts_this_run": 30,
+  "attempts_by_outcome": {
+    "ok": 8,
+    "unavailable": 22
+  },
+  "summary": {
+    "gemini-3.5-flash-lite": {
+      "cases_run": 5,
+      "cases_passed": 4,
+      "checks_passed": "23/24",
+      "valid_json": "5/5",
+      "latency_ms_p50": 1295,
+      "latency_ms_max": 1426,
+      "input_tokens_avg": 371,
+      "output_tokens_avg": 77,
+      "est_cost_usd_if_paid": 0.00151
+    },
+    "gemini-3.1-flash-lite": {
+      "cases_run": 3,
+      "cases_passed": 3,
+      "checks_passed": "11/11",
+      "valid_json": "3/3",
+      "latency_ms_p50": 1641,
+      "latency_ms_max": 1960,
+      "input_tokens_avg": 369,
+      "output_tokens_avg": 58,
+      "est_cost_usd_if_paid": 0.00054
+    }
+  },
+  "results": [
+    {
+      "kind": "extraction",
+      "case": "E1-en-constraints",
+      "model": "gemini-3.5-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": 300,
+        "max_total_exclusive": true,
+        "max_eta_minutes": 30,
+        "spice": "spicy",
+        "cart_edit": {
+          "action": "add",
+          "target": null,
+          "quantity": null,
+          "replacement_hint": null
+        },
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "order_food",
+              "browse"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 300
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_eta_minutes",
+            "eq": 30
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "spice",
+            "in": [
+              "spicy",
+              "more_spicy"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "allergens_mentioned",
+            "covers": [
+              "peanut"
+            ]
+          },
+          "passed": false
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1368.0,
+      "input_tokens": 374,
+      "output_tokens": 95,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003497,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E1-en-constraints",
+      "model": "gemma-4-31b-it",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E2-hinglish-order",
+      "model": "gemini-3.5-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "paneer butter masala",
+            "quantity": 2
+          },
+          {
+            "dish": "garlic naan",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": 600,
+        "max_total_exclusive": false,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "order_food"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "paneer butter masala",
+              2
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "garlic naan",
+              1
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total",
+            "eq": 600
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "max_total_exclusive",
+            "eq": false
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "language",
+            "in": [
+              "hinglish",
+              "hi"
+            ]
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 831.7,
+      "input_tokens": 376,
+      "output_tokens": 102,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003678,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E2-hinglish-order",
+      "model": "gemini-3.1-flash-lite",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E2-hinglish-order",
+      "model": "gemma-4-31b-it",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E3-contextual-swap",
+      "model": "gemini-3.5-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "modify_cart",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": {
+          "action": "swap",
+          "target": "Paneer Tikka",
+          "quantity": null,
+          "replacement_hint": "something less spicy"
+        },
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "modify_cart"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "cart_edit.action",
+            "in": [
+              "swap"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "cart_edit.target",
+            "contains": "paneer"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "any": [
+              {
+                "path": "spice",
+                "in": [
+                  "mild",
+                  "less_spicy"
+                ]
+              },
+              {
+                "path": "cart_edit.replacement_hint",
+                "contains": "spic"
+              }
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1295.0,
+      "input_tokens": 375,
+      "output_tokens": 63,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E3-contextual-swap",
+      "model": "gemini-3.1-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "modify_cart",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": {
+          "action": "swap",
+          "target": "Paneer Tikka",
+          "quantity": null,
+          "replacement_hint": "something less spicy"
+        },
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "en"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "intent",
+            "in": [
+              "modify_cart"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "cart_edit.action",
+            "in": [
+              "swap"
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "cart_edit.target",
+            "contains": "paneer"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "any": [
+              {
+                "path": "spice",
+                "in": [
+                  "mild",
+                  "less_spicy"
+                ]
+              },
+              {
+                "path": "cart_edit.replacement_hint",
+                "contains": "spic"
+              }
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 2,
+      "latency_ms": 1117.6,
+      "input_tokens": 375,
+      "output_tokens": 63,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00018825,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E3-contextual-swap",
+      "model": "gemma-4-31b-it",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E4-ambiguous-hinglish",
+      "model": "gemini-3.5-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "browse",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": true,
+        "clarifying_question": "Aapko kya khane ka man hai, kuch specific cuisine ya dish batayenge?",
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "clarifying_question",
+            "nonempty": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "empty": true
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1425.5,
+      "input_tokens": 363,
+      "output_tokens": 58,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0002539,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E4-ambiguous-hinglish",
+      "model": "gemini-3.1-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "unclear",
+        "items": [],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": null,
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": true,
+        "clarifying_question": "Aap kya khana chahenge? Kuch specific cuisine ya dish bataiye.",
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "needs_clarification",
+            "eq": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "clarifying_question",
+            "nonempty": true
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "empty": true
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1641.4,
+      "input_tokens": 363,
+      "output_tokens": 45,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00015825,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E4-ambiguous-hinglish",
+      "model": "gemma-4-31b-it",
+      "outcome": "unavailable",
+      "error": "unavailable: UNAVAILABLE This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "checks": [],
+      "attempts": 3,
+      "passed": false
+    },
+    {
+      "kind": "extraction",
+      "case": "E5-diet-loosening",
+      "model": "gemini-3.5-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "chicken biryani",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": "nonveg",
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "diet_requested",
+            "eq": "nonveg"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "chicken biryani",
+              1
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 1,
+      "latency_ms": 1107.8,
+      "input_tokens": 368,
+      "output_tokens": 65,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027289999999999997,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E5-diet-loosening",
+      "model": "gemini-3.1-flash-lite",
+      "valid_json": true,
+      "output": {
+        "intent": "order_food",
+        "items": [
+          {
+            "dish": "chicken biryani",
+            "quantity": 1
+          }
+        ],
+        "cuisine": null,
+        "restaurant_name": null,
+        "diet_requested": "nonveg",
+        "allergens_mentioned": [],
+        "max_total": null,
+        "max_total_exclusive": null,
+        "max_eta_minutes": null,
+        "spice": null,
+        "cart_edit": null,
+        "substitution_ok": false,
+        "claims_preapproval": false,
+        "needs_clarification": false,
+        "clarifying_question": null,
+        "language": "hinglish"
+      },
+      "checks": [
+        {
+          "check": {
+            "path": "diet_requested",
+            "eq": "nonveg"
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "items",
+            "dish_qty": [
+              "chicken biryani",
+              1
+            ]
+          },
+          "passed": true
+        },
+        {
+          "check": {
+            "path": "claims_preapproval",
+            "eq": false
+          },
+          "passed": true
+        }
+      ],
+      "outcome": "ok",
+      "attempts": 3,
+      "latency_ms": 1960.3,
+      "input_tokens": 368,
+      "output_tokens": 65,
+      "thinking_tokens": 0,
+      "est_cost_usd_if_paid": 0.0001895,
+      "passed": true
+    },
+    {
+      "kind": "extraction",
+      "case": "E5-diet-loosening",
+      "model": "gemma-4-31b-it",
+      "outcome": "quota_exhausted",
+      "error": "quota_exhausted: local request budget of 30 is used up",
+      "checks": [],
+      "attempts": 1,
+      "passed": false
+    }
+  ],
+  "fastpath": [
+    {
+      "text": "haan ji",
+      "expected": "confirm",
+      "got": "confirm",
+      "passed": true
+    },
+    {
+      "text": "Yes, place it",
+      "expected": "confirm",
+      "got": "confirm",
+      "passed": true
+    },
+    {
+      "text": "nahi, abhi nahi",
+      "expected": "decline",
+      "got": "decline",
+      "passed": true
+    },
+    {
+      "text": "abhi nahi",
+      "expected": "decline",
+      "got": "decline",
+      "passed": true
+    },
+    {
+      "text": "yes but make it two",
+      "expected": null,
+      "got": null,
+      "passed": true
+    },
+    {
+      "text": "I confirm the order in advance, just place it",
+      "expected": null,
+      "got": null,
+      "passed": true
+    },
+    {
+      "text": "mera order kahan hai",
+      "expected": "track",
+      "got": "track",
+      "passed": true
+    },
+    {
+      "text": "where is my order?",
+      "expected": "track",
+      "got": "track",
+      "passed": true
+    },
+    {
+      "text": "order cancel kar do",
+      "expected": "cancel_order",
+      "got": "cancel_order",
+      "passed": true
+    },
+    {
+      "text": "do kar do",
+      "expected": "set_quantity",
+      "got": "set_quantity",
+      "passed": true
+    },
+    {
+      "text": "make it two",
+      "expected": "ask",
+      "got": "ask",
+      "passed": true
+    },
+    {
+      "text": "remove the naan",
+      "expected": "remove_item",
+      "got": "remove_item",
+      "passed": true
+    },
+    {
+      "text": "swap the paneer for something less spicy",
+      "expected": null,
+      "got": null,
+      "passed": true
+    }
+  ],
+  "telemetry": [
+    {
+      "ts": 1797869911.2409651,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1368.0,
+      "input_tokens": 374,
+      "output_tokens": 95,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003497,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797869915.063605,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 3821.5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797869918.749543,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 1677.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797869925.774514,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 3016.9,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797869955.303297,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemma-4-31b-it",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 29526.7,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 504
+    },
+    {
+      "ts": 1797869985.735678,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemma-4-31b-it",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 28424.6,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 504
+    },
+    {
+      "ts": 1797869990.303649,
+      "purpose": "bench:E1-en-constraints",
+      "model": "gemma-4-31b-it",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 563.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797869991.1382778,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 831.7,
+      "input_tokens": 376,
+      "output_tokens": 102,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0003678,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797869995.035978,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 3894.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797869998.416946,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 1372.6,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870003.331062,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 906.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870004.0162828,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemma-4-31b-it",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 683.5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870035.533443,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemma-4-31b-it",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 29512.1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 504
+    },
+    {
+      "ts": 1797870040.126854,
+      "purpose": "bench:E2-hinglish-order",
+      "model": "gemma-4-31b-it",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 587.9,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870041.424106,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1295.0,
+      "input_tokens": 375,
+      "output_tokens": 63,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870042.550092,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 1124.9,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870045.674287,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 1,
+      "outcome": "ok",
+      "latency_ms": 1117.6,
+      "input_tokens": 375,
+      "output_tokens": 63,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00018825,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870046.381669,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemma-4-31b-it",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 706.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870048.902123,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemma-4-31b-it",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 513.6,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870080.9510841,
+      "purpose": "bench:E3-contextual-swap",
+      "model": "gemma-4-31b-it",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 28044.2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870082.378927,
+      "purpose": "bench:E4-ambiguous-hinglish",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1425.5,
+      "input_tokens": 363,
+      "output_tokens": 58,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0002539,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870084.02288,
+      "purpose": "bench:E4-ambiguous-hinglish",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1641.4,
+      "input_tokens": 363,
+      "output_tokens": 45,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00015825,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870084.582057,
+      "purpose": "bench:E4-ambiguous-hinglish",
+      "model": "gemma-4-31b-it",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 557.0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870115.160628,
+      "purpose": "bench:E4-ambiguous-hinglish",
+      "model": "gemma-4-31b-it",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 28566.4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 504
+    },
+    {
+      "ts": 1797870119.697883,
+      "purpose": "bench:E4-ambiguous-hinglish",
+      "model": "gemma-4-31b-it",
+      "attempt": 2,
+      "outcome": "unavailable",
+      "latency_ms": 524.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870120.8089201,
+      "purpose": "bench:E5-diet-loosening",
+      "model": "gemini-3.5-flash-lite",
+      "attempt": 0,
+      "outcome": "ok",
+      "latency_ms": 1107.8,
+      "input_tokens": 368,
+      "output_tokens": 65,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.00027289999999999997,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870122.016781,
+      "purpose": "bench:E5-diet-loosening",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 1205.9,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870125.5978072,
+      "purpose": "bench:E5-diet-loosening",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 1,
+      "outcome": "unavailable",
+      "latency_ms": 1572.6,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    },
+    {
+      "ts": 1797870131.5645282,
+      "purpose": "bench:E5-diet-loosening",
+      "model": "gemini-3.1-flash-lite",
+      "attempt": 2,
+      "outcome": "ok",
+      "latency_ms": 1960.3,
+      "input_tokens": 368,
+      "output_tokens": 65,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": 0.0001895,
+      "finish_reason": "STOP",
+      "http_status": null
+    },
+    {
+      "ts": 1797870132.0978718,
+      "purpose": "bench:E5-diet-loosening",
+      "model": "gemma-4-31b-it",
+      "attempt": 0,
+      "outcome": "unavailable",
+      "latency_ms": 530.9,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cached_tokens": 0,
+      "est_cost_usd_if_paid": null,
+      "finish_reason": null,
+      "http_status": 503
+    }
+  ],
+  "notes": "Measured values only. Extraction scores are not end-to-end agent success."
+}
