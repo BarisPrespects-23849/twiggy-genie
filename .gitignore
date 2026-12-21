@@ -10,6 +10,9 @@
 /twiggy_genie_v1/
 *.zip
 
+# Genie benchmark ledger (request counts only; never committed)
+/backend/.genie/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -1,0 +1,116 @@
+"""Quota-aware pacing and a hard request budget.
+
+Every attempt (including retries) is written to a ledger before it is sent. The ledger can live in a
+file, so a budget such as "at most 30 model requests" survives restarts and crashes. Per model it keeps
+requests/minute, tokens/minute and requests/day under the account's quotas by waiting (up to a bound)
+or refusing; it never sends a request it expects to be rejected for quota.
+
+Requests/day is approximated as a rolling 24 hours (Google resets at midnight Pacific), which is
+stricter, never looser. Tokens are estimated from request size before sending (chars / 3).
+"""
+
+import json
+import os
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from app.genie.llm import LLMRequest, ProviderError
+from app.genie.models import ModelSpec
+
+
+@dataclass(frozen=True)
+class Attempt:
+    ts: float
+    model: str
+    purpose: str
+    est_tokens: int
+
+
+class Ledger:
+    def __init__(self, path: Path | None = None, budget: int | None = None):
+        self.path = path
+        self.budget = budget
+        self._lock = threading.Lock()
+        self.attempts: list[Attempt] = []
+        if path and path.exists():
+            self.attempts = [Attempt(**a) for a in json.loads(path.read_text())["attempts"]]
+
+    def count(self) -> int:
+        return len(self.attempts)
+
+    def remaining(self) -> int | None:
+        return None if self.budget is None else max(self.budget - self.count(), 0)
+
+    def record(self, attempt: Attempt) -> None:
+        with self._lock:
+            if self.budget is not None and self.count() >= self.budget:
+                raise ProviderError("quota_exhausted", f"local request budget of {self.budget} is used up")
+            self.attempts.append(attempt)
+            if self.path:
+                tmp = self.path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"attempts": [asdict(a) for a in self.attempts]}, indent=1))
+                os.replace(tmp, self.path)
+
+
+def estimate_tokens(request: LLMRequest) -> int:
+    size = len(request.system or "")
+    for m in request.messages:
+        size += (
+            len(m.text or "")
+            + len(json.dumps(m.tool_result or {}))
+            + sum(len(json.dumps(c.args)) for c in m.tool_calls)
+        )
+    for t in request.tools:
+        size += len(t.name) + len(t.description) + len(json.dumps(t.parameters, separators=(",", ":")))
+    if request.response_schema:
+        size += len(json.dumps(request.response_schema, separators=(",", ":")))
+    return size // 3 + 1
+
+
+class Pacer:
+    def __init__(
+        self,
+        ledger: Ledger,
+        *,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
+        max_wait_s: float = 65.0,
+    ):
+        self.ledger, self.clock, self.sleep, self.max_wait_s = ledger, clock, sleep, max_wait_s
+
+    def wait_needed(self, spec: ModelSpec, est_tokens: int) -> float:
+        now = self.clock()
+        mine = [a for a in self.ledger.attempts if a.model == spec.id]
+        if sum(1 for a in mine if a.ts > now - 86_400) >= spec.quota.rpd:
+            raise ProviderError(
+                "quota_exhausted", f"{spec.id}: requests/day quota of {spec.quota.rpd} reached"
+            )
+        if est_tokens > spec.quota.tpm:
+            raise ProviderError(
+                "capability", f"{spec.id}: request (~{est_tokens} tokens) exceeds tokens/minute quota"
+            )
+        minute = [a for a in mine if a.ts > now - 60]
+        waits = [0.0]
+        if len(minute) >= spec.quota.rpm:
+            waits.append(minute[-spec.quota.rpm].ts + 60 - now)
+        used, budget = sum(a.est_tokens for a in minute), spec.quota.tpm - est_tokens
+        for a in minute:  # tokens free up as old attempts leave the window
+            if used <= budget:
+                break
+            waits.append(a.ts + 60 - now)
+            used -= a.est_tokens
+        return max(waits)
+
+    def acquire(self, spec: ModelSpec, request: LLMRequest, purpose: str) -> None:
+        est = estimate_tokens(request)
+        wait = self.wait_needed(spec, est)
+        if wait > self.max_wait_s:
+            raise ProviderError(
+                "rate_limited", f"{spec.id}: next slot in {wait:.0f}s, above the {self.max_wait_s:.0f}s bound"
+            )
+        if wait > 0:
+            self.sleep(wait)
+        self.ledger.record(Attempt(ts=self.clock(), model=spec.id, purpose=purpose, est_tokens=est))
