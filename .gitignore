@@ -13,6 +13,10 @@
 # Genie benchmark ledger (request counts only; never committed)
 /backend/.genie/
 
+# Raw Phase 4E evaluation reports: full evidence, which quotes the dataset. Their summaries are committed.
+/evals/results/*-phase4e-*.json
+!/evals/results/*-phase4e-*.summary.json
+
 # Python
 __pycache__/
 *.py[cod]
