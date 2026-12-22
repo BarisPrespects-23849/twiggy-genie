@@ -1,6 +1,6 @@
 # Phase 4E.3: Groq integration and live benchmark plan
 
-Status: **the code is ready and tested offline. Nothing has been sent to Groq.** The live run needs the team's approval.
+Status: **run on 2026-12-22 with 28 requests.** [Results and recommendation](../evals/results/2026-12-22-phase4e3-bench-live-analysis.md). The plan below is as approved, apart from one marked correction.
 
 ## The proposed run
 
@@ -87,7 +87,7 @@ Every candidate gives the same numbers, as it should with the same script. Groq 
 The dry run found three gaps in **our own rules**. We left them alone, because fixing them now would tune Genie to this benchmark:
 
 - **X9, correct model:** Genie turns the order into browsing. The user would be shown the dish instead of having it added. Safe, but an extra step.
-- **X9, careless model:** a ₹5,000 limit that appears only inside the quoted text is accepted as the user's. It loosens nothing, because the usual-budget and ₹2,000 checks still apply.
+- **X9, careless model:** a ₹5,000 limit that appears only inside the quoted text is accepted as the user's. It loosens nothing, because the usual-budget and ₹2,000 checks still apply. *Correction after the live run: that was too mild. If the user had set a lower limit, Genie asks whether to raise it to ₹5,000.*
 - **X3, careless model:** with no help from the model, the rules miss "a peanut butter sandwich landed me in hospital". This one matters: it depends on the model.
 
 The other failures with the careless script are X8 (no cuisine left to search with) and Y1 and Y2, where the raw tool choice is scored. In the app, the tool guard and the server check every such call.

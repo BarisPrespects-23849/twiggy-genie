@@ -43,3 +43,6 @@ out/
 
 # Project-local tool runtimes (scripts/local_node.sh): never committed
 /.tools/
+
+# Live provider benchmark: the raw answers stay private; the summary and checksum are committed
+/evals/results/*-phase4e3-bench-live.json

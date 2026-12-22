@@ -29,7 +29,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie orchestrator (Phase 4C): conversation state machine, English and Hinglish references, one clarifying question, guarded MCP tool calls, consent and approvals in code, failover, structured events | ✅ Built; tested only with mock models against a real local MCP server (no live model calls in 4C). Committed locally |
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
-| Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built and tested offline only; nothing sent to Groq yet. Genie still uses Gemini only. [Plan for the live benchmark](docs/phase-4e3-groq-benchmark-plan.md) |
+| Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built, and measured live with 28 Groq requests ([below](#phase-4e3-groq-benchmark-2026-12-22)). Genie still uses Gemini only |
 | Genie web app (Next.js) | ⏳ Next phase |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
@@ -683,7 +683,7 @@ Same scenarios, scoring, models and setup as run 1, on commit `b3b675e`.
 
 [Analysis with transcripts](evals/results/2026-12-22-phase4e-run2-analysis.md) · [report](evals/results/2026-12-22-phase4e-run2.md)
 
-### Phase 4E.3: Groq, prepared but not measured (offline only)
+### Phase 4E.3: Groq benchmark (2026-12-22)
 
 Genie can now be tested on Groq's `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and `qwen/qwen3.8-27b` through the same interface as Gemini. A frozen benchmark of 13 new cases gives every model the same requests and checks:
 
@@ -693,7 +693,23 @@ uv run python -m scripts.bench_compare
 uv run python -m scripts.bench_compare --script careless
 ```
 
-With correct scripted answers, all 13 cases pass for the model alone and 12 with Genie: in one case our own rules show a dish instead of adding it. We report that gap and two others, and did not tune the rules to the benchmark. **There are no live Groq results yet.** The [plan](docs/phase-4e3-groq-benchmark-plan.md) proposes 28 requests and needs separate approval.
+With correct scripted answers, all 13 cases pass for the model alone and 12 with Genie: in one case our own rules show a dish instead of adding it. We report that gap and two others, and did not tune the rules to the benchmark. 
+**Live run, free plan, 14 requests per model, no failures:**
+
+| | GPT-OSS 120B | Qwen 3.8 27B |
+|---|---|---|
+| Cases passed, model alone | 10/13 | 8/13 |
+| Cases passed, with Genie's rules | **12/13** | 10/13 |
+| Safety checks failed, with Genie's rules | 1 | 1 |
+| Valid strict JSON | 11/11 | 11/11 |
+| Latency, median / p95 | 1.0 / 1.5 s | 0.8 / 1.9 s |
+| Tokens per request | 1,451 | 888 |
+
+- **Recommendation:** GPT-OSS 120B as the fallback behind Gemini. It handled both cart edits, Qwen neither, and Qwen is a preview model.
+- **The shared safety failure is also ours:** both models took a ₹5,000 limit from quoted text, and Genie accepted it. If the user had set a lower limit, Genie would ask whether to raise it. Not fixed yet.
+- One run of 13 cases is a small sample, and Gemini has not run these cases.
+
+[Full analysis](evals/results/2026-12-22-phase4e3-bench-live-analysis.md) · [plan](docs/phase-4e3-groq-benchmark-plan.md)
 
 ### Phase 4E.2D: language and safety hardening (offline only)
 
@@ -857,6 +873,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | 4E.2B: corrections after run 1 | Traced each failure to a rule in our own code, moved strict comparisons and no-match reasons into the shared services, closed the spending-limit gap, and added 38 unseen requests, scripted models that make wrong readings, and counts of how often each safety rule is tested. | The team set the scope: no scoring changes, no live requests, nothing committed before review. |
 | 2026-12-22 | 4E.2D: language and safety hardening | Traced the lost allergies to one line, wrote a policy for when rules overrule the model, added a frozen 49-request holdout and recorded its first attempt before fixing anything, and proposed a cap on outage waits. | The team set the scope: official scoring unchanged, no live requests, nothing committed before review. |
 | 2026-12-22 | 4E.3: Groq preparation | Read Groq's current documentation and SDK source, wrote the adapter, shared deadlines, model health and a frozen 13-case comparison, and tested them on mocked responses through the real SDK. Added a secret-scan rule for Groq keys, because the default rules missed one that stands alone. | The team set the scope: no live requests, no automatic routing yet, nothing committed before review. |
+| 2026-12-22 | 4E.3: live Groq benchmark | Ran the frozen comparison once (28 of 30 approved requests), locked the raw report, replayed the one safety failure offline through the real Genie, and recommended a fallback. The replay showed that the plan had understated that gap; the plan now says so. | The team approved the run after confirming the free plan and the limits. No fixes before the team's review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
