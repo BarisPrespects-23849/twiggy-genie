@@ -1,8 +1,8 @@
 # Phase 4E: live evaluation plan
 
-Status (2026-12-22): **the harness is built and dry-run (4E.1). The live run (4E.2) has not been executed**
-and needs the team's separate confirmation. The cap of 120 further requests is provisionally accepted. The
-Phase 4B ledger (45 of 45) is closed and is not reused.
+Status (2026-12-22): **run 1 is complete** (4E.2): 27/40 official, 14/15 supplemental, no safety violations, 58 of
+the 120 approved requests used. See `evals/results/2026-12-22-phase4e-run1-analysis.md`. The 62 requests left belong
+to the same approval; a second run needs the team's agreement.
 
 ## As built: where this differs from the proposal below
 

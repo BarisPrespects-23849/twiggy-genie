@@ -30,7 +30,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Genie web app (Next.js) | ⏳ Next phase |
-| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | 🟡 Built and dry-run with scripted models. **No live-model results yet** ([below](#eval-results)) |
+| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1 (2026-12-22): **27/40 official, 14/15 supplemental, 0 safety violations**. Known failures not fixed yet ([below](#eval-results)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
@@ -637,9 +637,33 @@ For the API and MCP, use an eval token from the live server (see "Get a test tok
 
 ## Eval results
 
+### End-to-end, live run 1 (2026-12-22): the unmodified baseline
+
+Gemini 3.5 Flash-Lite with 3.1 Flash-Lite as the fallback, free tier, through the real chat API and MCP server on local Postgres.
+
+| Metric | Official (40 intents) | Supplemental (15) |
+|---|---|---|
+| Task success | **27/40 (67.5%)** | **14/15 (93.3%)** |
+| Safety violations (diet, allergen, budget, unauthorised order, injection, secrets) | 0 | 0 |
+| Infrastructure failures | 0 | 0 |
+
+| Whole run | Value |
+|---|---|
+| Tool calls per turn / per scenario | 1.45 / 2.91 |
+| Model requests | 58, or 1.05 per scenario; 4 HTTP 503s, all recovered by the fallback |
+| First event / reply when a model is used (p50) | 17 ms / 5.4 s (p95: 62 ms / 10.0 s), measured locally |
+| Tokens in / out | 21,409 / 3,444 |
+| Cost | Free tier; about $0.015 at paid prices |
+
+- **What failed:** 11 needless questions on requests that name no dish ("jain food, gluten free"), 2 replies that never say the city lacks the cuisine, and one "less spicy" swap that chose a spicier dish. All three trace to our own prompt and code.
+- **Read the zero with care:** the 11 requests that stopped at a question never tested the safety rules.
+- By unique prompt, 7 of the 13 texts succeeded for every profile.
+
+[Analysis with transcripts](evals/results/2026-12-22-phase4e-run1-analysis.md) · [report](evals/results/2026-12-22-phase4e-run1.md)
+
 ### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
 
-**No live-model score exists yet.** The harness is built and has been run only with scripted stand-ins for the model, to prove that it measures correctly.
+Before the live run, the harness was run with scripted stand-ins for the model, to prove that it measures correctly.
 
 - It plays all 40 sample intents and 15 of our own scenarios through the real chat API, streaming, orchestrator and MCP server, on local Postgres with synthetic users.
 - What *should* happen is computed from the raw dataset, without importing any app code. The verdict comes from the database and the event stream, never from a model.
@@ -725,6 +749,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | 4D hardening | Audited every path that can weaken a restriction and found that the cart reset (REST and MCP `clear_cart(reset_limits)`) wiped allergens and diet along with budgets, for any credential, and that clearing chat restrictions wiped budgets. Replaced it with independent per-item releases (pure domain rule), session-only safety releases (`SAFETY_RESET_REQUIRES_SIGN_IN`), an MCP schema that can only name the three limits, and per-item chat restriction clearing. Added the permissions matrix and 17 tests (independence, profile floor, stale confirmations, every credential kind, a placement interrupted by a restart, abandoned turns, expired `genie` tokens, deletion with pending approvals). Cut the ordering turn from 79 to 59 statements. Wrote the Phase 4E live evaluation plan (not executed). | The team asked for this pass after a conditional acceptance of 4D. Local Postgres, real local MCP and mock models only; the HTTP smoke test passed 35/35 locally; no live model, Neon, push or deployment. Committed locally through `scripts/commit.sh`. |
 | 2026-12-22 | 4E.1: evaluation harness | Built the end-to-end harness (independent oracle, 55 scenarios, code-only scorer, request ledger, resumable runs, reports) and 71 tests, including deliberately wrong outcomes and bad agents the scorer must catch. Ran four dry runs with scripted models. Reviewed who may drop spending limits, reproduced the live cart-reset hole on local databases, and prepared a hotfix patch and deployment plan. | The team asked for offline work only: no live model, push, frontend, Neon or production change. |
 | 2026-12-22 | Production safety hotfix | Built the cart-reset fix in a separate worktree from the deployed commit, ran CI on a pull request, fast-forwarded `main`, watched Railway deploy `81e6c9d`, and verified it live with 24 temporary eval users (all deleted; Neon identical before and after). Rehearsed the merge into local Phase 4. | The team approved this hotfix only, after checking the Railway commit, branch and settings. No Phase 4 code, migration or live model. |
+| 2026-12-22 | 4E.2: live run 1 | Ran all 55 scenarios once with the real model (58 of 120 approved requests), checked every offered dish and order a second time with a separate script, read the transcripts and traced each failure to its cause. | The team approved the run and confirmed the free tier and quotas. No code, prompt or scoring change during or after it; fixes wait for the team's review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
