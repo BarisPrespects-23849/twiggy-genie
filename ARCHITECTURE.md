@@ -988,6 +988,24 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 - **Trade-off:** more needless questions if a model invents allergies, in exchange for fewer lost ones.
 - **Nothing moved out of the server.** It still enforces diet, allergens and limits for every client. This layer only decides what Genie passes on.
 
+## Genie: a second provider (Phase 4E.3)
+
+Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app still uses Gemini only. Choosing between providers automatically is Phase 4E.4, after a live comparison.
+
+| Part | What it does |
+|---|---|
+| `providers/groq.py` | Everything specific to Groq: strict schemas, tool-call ids, reasoning settings, error classes, rate-limit headers |
+| `providers/dispatch.py` | Sends a request to the provider that serves its model. Never picks the model |
+| `deadline.py` | A time limit that several requests can share, and that can be cancelled |
+| `health.py` | Per model: outcomes, latency, tokens, list-price cost, and an open, probing or closed circuit. It observes; nothing routes on it yet |
+| `models.py` | Provider, limits, prices and reasoning defaults of each model |
+
+- **Two layers check an answer.** Groq's strict mode is a convenience. The same local validation runs on every provider's answer, and `_check_intent` then weighs it against the user's words. A tool call with broken arguments, or for a tool that was not offered, is a `malformed` error and never reaches the guard.
+- **A late answer can't act.** A worker thread can't be killed, so `LLMClient` checks the deadline again when the answer arrives. If the turn has moved on, the tokens are counted and the answer is discarded as `late`. The abandoned request itself ends at the provider timeout, not at once.
+- **Nothing is repeated.** SDK retries are off for both providers. Failing over repeats a reading or a lookup, never a cart change.
+- **Nothing private gets out.** Groq's error messages can quote the organisation id or the model's output, so errors keep only the status and code. Reasoning is not requested, and dropped if it arrives. The SDK's debug logging and base-URL variables are overridden.
+- **Limits belong to the account.** They are settings (`GROQ_RPM`, `GROQ_RPD`, `GROQ_TPM`, `GROQ_TPD`). For Groq we also reserve the longest possible answer against the token limits, so we wait rather than get refused.
+
 ## Evaluation harness (Phases 4E.1, 4E.2B and 4E.2D)
 
 `backend/scripts/eval_genie.py` and `backend/scripts/genie_eval/`. Live run 1 is recorded; design and safeguards are in [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
