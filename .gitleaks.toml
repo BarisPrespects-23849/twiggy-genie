@@ -34,3 +34,10 @@ keywords = ["npg_"]
 description = "Deliberately fake secret in tests/test_config.py"
 regexTarget = "secret"
 regexes = ['''^npg_s3cr3tValue$''']
+
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key (gsk_ prefix). The default rules find it only next to a name such as API_KEY."
+regex = '''\b(gsk_[A-Za-z0-9]{20,})\b'''
+secretGroup = 1
+keywords = ["gsk_"]

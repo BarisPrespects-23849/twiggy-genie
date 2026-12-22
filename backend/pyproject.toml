@@ -9,6 +9,7 @@ dependencies = [
     "email-validator>=2.2",
     "fastapi>=0.115",
     "google-genai==3.12.0",
+    "groq==1.7.0",
     "jsonschema==4.26.0",
     "mcp==2.4.0",
     "psycopg[binary]>=3.2",

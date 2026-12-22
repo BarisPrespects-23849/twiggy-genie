@@ -6,19 +6,20 @@ requests/minute, tokens/minute and requests/day under the account's quotas by wa
 or refusing; it never sends a request it expects to be rejected for quota.
 
 Requests/day is approximated as a rolling 24 hours (Google resets at midnight Pacific), which is
-stricter, never looser. Tokens are estimated from request size before sending (chars / 3).
+stricter, never looser. Tokens are estimated from request size before sending (chars / 3). Where a quota may
+count the answer too (`counts_output`), its longest possible length is reserved as well.
 """
 
 import json
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from app.genie.llm import LLMRequest, ProviderError
-from app.genie.models import ModelSpec
+from app.genie.models import ModelSpec, Quota, output_limit
 
 
 @dataclass(frozen=True)
@@ -78,25 +79,28 @@ class Pacer:
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
         max_wait_s: float = 65.0,
+        quotas: Mapping[str, Quota] | None = None,  # per model, instead of the registry's
     ):
+        self.quotas = dict(quotas or {})
         self.ledger, self.clock, self.sleep, self.max_wait_s = ledger, clock, sleep, max_wait_s
 
     def wait_needed(self, spec: ModelSpec, est_tokens: int) -> float:
-        now = self.clock()
+        now, quota = self.clock(), self.quotas.get(spec.id, spec.quota)
         mine = [a for a in self.ledger.attempts if a.model == spec.id]
-        if sum(1 for a in mine if a.ts > now - 86_400) >= spec.quota.rpd:
-            raise ProviderError(
-                "quota_exhausted", f"{spec.id}: requests/day quota of {spec.quota.rpd} reached"
-            )
-        if est_tokens > spec.quota.tpm:
+        today = [a for a in mine if a.ts > now - 86_400]
+        if len(today) >= quota.rpd:
+            raise ProviderError("quota_exhausted", f"{spec.id}: requests/day quota of {quota.rpd} reached")
+        if quota.tpd is not None and sum(a.est_tokens for a in today) + est_tokens > quota.tpd:
+            raise ProviderError("quota_exhausted", f"{spec.id}: tokens/day quota of {quota.tpd} reached")
+        if est_tokens > quota.tpm:
             raise ProviderError(
                 "capability", f"{spec.id}: request (~{est_tokens} tokens) exceeds tokens/minute quota"
             )
         minute = [a for a in mine if a.ts > now - 60]
         waits = [0.0]
-        if len(minute) >= spec.quota.rpm:
-            waits.append(minute[-spec.quota.rpm].ts + 60 - now)
-        used, budget = sum(a.est_tokens for a in minute), spec.quota.tpm - est_tokens
+        if len(minute) >= quota.rpm:
+            waits.append(minute[-quota.rpm].ts + 60 - now)
+        used, budget = sum(a.est_tokens for a in minute), quota.tpm - est_tokens
         for a in minute:  # tokens free up as old attempts leave the window
             if used <= budget:
                 break
@@ -106,7 +110,11 @@ class Pacer:
 
     def acquire(self, spec: ModelSpec, request: LLMRequest, purpose: str) -> None:
         est = estimate_tokens(request)
+        if self.quotas.get(spec.id, spec.quota).counts_output:
+            est += output_limit(spec, request)
         wait = self.wait_needed(spec, est)
+        if request.deadline is not None and wait >= request.deadline.remaining():
+            raise ProviderError("rate_limited", f"{spec.id}: no slot before the deadline", retry_after=wait)
         if wait > self.max_wait_s:
             raise ProviderError(
                 "rate_limited", f"{spec.id}: next slot in {wait:.0f}s, above the {self.max_wait_s:.0f}s bound"

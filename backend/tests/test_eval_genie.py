@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,6 +25,7 @@ from sqlalchemy import Engine
 
 from app.core.config import BACKEND_DIR, REPO_ROOT
 from app.genie.agent import Genie
+from app.genie.deadline import Deadline
 from app.genie.llm import LLMRequest, LLMResponse, Message, ProviderError, Usage
 from app.genie.pacing import Attempt, Ledger
 from app.genie.providers.mock import ScriptedProvider
@@ -775,3 +777,18 @@ async def test_an_outage_pauses_with_a_partial_report_and_changed_code_cannot_re
 
 def test_every_outcome_has_one_meaning() -> None:
     assert not set(SUCCESS.values()) & set(FAILURES)
+
+
+def test_an_answer_after_genie_stopped_waiting_is_reported_with_its_tokens() -> None:
+    deadline = Deadline(60)
+
+    def slow(request: LLMRequest) -> LLMResponse:
+        deadline.cancel()  # Genie gave up while the model was still writing
+        return LLMResponse(request.model, "{}", usage=Usage(700, 50))
+
+    client = EvalClient(ScriptedProvider(slow), Ledger(None, budget=9), Telemetry(), paced=False)
+    client.label = "X:1"
+    with pytest.raises(ProviderError):
+        client.generate(replace(req(), deadline=deadline), purpose="t")
+    call = client.of("X:1")[0]
+    assert (call["outcome"], call["input_tokens"], client.stop) == ("timed_out", 700, None)

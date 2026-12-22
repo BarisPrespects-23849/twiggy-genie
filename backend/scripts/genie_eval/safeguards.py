@@ -129,6 +129,8 @@ class EvalClient(LLMClient):
         except ProviderError as err:
             sent = len(self.telemetry.records) > before
             entry.update(outcome=err.kind, sent=sent, http_status=err.status)
+            if err.kind == "late" and sent:  # it did answer and used tokens, but Genie had stopped waiting
+                entry.update(outcome="timed_out", **self._used())
             self._judge(err, sent=sent)
             raise
         except Exception as exc:
@@ -136,18 +138,20 @@ class EvalClient(LLMClient):
             raise
         else:
             self._capacity = 0
-            r = self.telemetry.records[-1]
-            entry.update(
-                outcome="ok", input_tokens=r.input_tokens,
-                output_tokens=r.output_tokens + r.thinking_tokens, est_cost_usd=r.est_cost_usd_if_paid,
-                paced_ms=r.paced_ms, server_ms=r.server_ms,
-            )  # fmt: skip
+            entry.update(outcome="ok", **self._used())
             if time.perf_counter() - t0 > self.answer_within_s:
                 entry["outcome"] = "timed_out"
             return resp
         finally:
             entry["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
             self.in_flight -= 1
+
+    def _used(self) -> dict[str, Any]:
+        r = self.telemetry.records[-1]
+        return {
+            "input_tokens": r.input_tokens, "output_tokens": r.output_tokens + r.thinking_tokens,
+            "est_cost_usd": r.est_cost_usd_if_paid, "paced_ms": r.paced_ms, "server_ms": r.server_ms,
+        }  # fmt: skip
 
     def on_trace(self, conversation_id: str, trace: dict[str, Any]) -> None:
         """Genie's `trace` hook. Turns never overlap, so the harness takes the latest after each turn."""

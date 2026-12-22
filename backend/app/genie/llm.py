@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from app.genie.deadline import Deadline
+
 Role = Literal["user", "model", "tool"]
 ToolMode = Literal["auto", "any", "none"]
 ErrorKind = Literal[
@@ -13,6 +15,8 @@ ErrorKind = Literal[
     "auth",  # missing or rejected key: do not retry
     "blocked",  # safety block or empty candidate
     "capability",  # the request needs something the model does not support
+    "malformed",  # the model's own output is unusable: broken JSON or a tool that was not offered
+    "late",  # answered after its deadline, or when nobody waited any more: never used
 ]
 
 
@@ -54,6 +58,7 @@ class LLMRequest:
     thinking_level: str | None = None
     max_output_tokens: int = 1024
     temperature: float | None = None
+    deadline: Deadline | None = field(default=None, compare=False, repr=False)  # shared time limit
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,16 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class RateLimits:
+    """What the provider's own headers say about the account, if it sends them."""
+
+    requests_day: int | None = None
+    remaining_requests_day: int | None = None
+    tokens_minute: int | None = None
+    remaining_tokens_minute: int | None = None
+
+
+@dataclass(frozen=True)
 class LLMResponse:
     model: str
     text: str = ""
@@ -73,6 +88,7 @@ class LLMResponse:
     finish_reason: str | None = None
     latency_ms: float = 0.0
     server_ms: float | None = None  # processing time the provider reports itself, if it does
+    limits: RateLimits | None = None
 
 
 class ProviderError(Exception):

@@ -15,7 +15,7 @@ class CallRecord:
     purpose: str
     model: str
     attempt: int
-    outcome: str  # "ok" or an error kind
+    outcome: str  # "ok", "late" or an error kind
     latency_ms: float
     input_tokens: int = 0
     output_tokens: int = 0
@@ -33,24 +33,32 @@ class Telemetry:
         self.path = path
         self.records: list[CallRecord] = []
 
-    def _write(self, rec: CallRecord) -> None:
+    def _write(self, rec: CallRecord) -> CallRecord:
         self.records.append(rec)
         if self.path:
             with self.path.open("a") as f:
                 f.write(json.dumps(asdict(rec)) + "\n")
+        return rec
 
     def ok(
-        self, spec: ModelSpec, purpose: str, attempt: int, resp: LLMResponse, *, paced_ms: float = 0.0
-    ) -> None:
+        self,
+        spec: ModelSpec,
+        purpose: str,
+        attempt: int,
+        resp: LLMResponse,
+        *,
+        paced_ms: float = 0.0,
+        late: bool = False,  # answered, and used up tokens, but too late to be used
+    ) -> CallRecord:
         u = resp.usage
         cost = estimated_cost_usd(spec, u.input_tokens, u.output_tokens + u.thinking_tokens)
-        self._write(
+        return self._write(
             CallRecord(
                 time.time(),
                 purpose,
                 spec.id,
                 attempt,
-                "ok",
+                "late" if late else "ok",
                 round(resp.latency_ms, 1),
                 u.input_tokens,
                 u.output_tokens,

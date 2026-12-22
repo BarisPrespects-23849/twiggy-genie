@@ -5,6 +5,10 @@ gemma.ai/deployment/gemini-api/ for Gemma), read 2026-12-21. Quotas are ACCOUNT-
 values the team read in Google AI Studio for this project on 2026-12-21; Google publishes none for these
 models and says limits are not guaranteed. Prices are the paid Standard tier, used only to report what a
 run would have cost; we run on the free tier.
+
+Groq models: console.groq.com/docs (model, reasoning, structured-outputs, rate-limits), read 2026-12-22. The
+quotas are the free-plan values the team read in its Groq dashboard, the same as on Groq's rate-limit page.
+They can be overridden (GROQ_RPM, ...), because they belong to the account, not to the model.
 """
 
 from dataclasses import dataclass
@@ -17,6 +21,8 @@ class Quota:
     rpm: int
     tpm: int
     rpd: int
+    tpd: int | None = None  # tokens per day
+    counts_output: bool = False  # reserve room for the longest possible answer in the token limits
 
 
 @dataclass(frozen=True)
@@ -41,8 +47,27 @@ class ModelSpec:
     # Gemini 3 rejects (HTTP 400) a function call in the history without the signature its own response
     # carried. Measured in benchmark run 2: a hand-written prior call cost two requests.
     requires_thought_signatures: bool = False
+    provider: str = "google"  # which adapter in app/genie/providers serves it
+    default_thinking: str | None = None  # sent when the request names no level
+    # Reasoning is counted inside the output limit, so a reasoning model needs this much more room.
+    thinking_room: int = 0
+    hides_reasoning_with: str | None = None  # the Groq parameter that keeps reasoning out of the answer
 
 
+_GROQ_QUOTA = Quota(rpm=10, tpm=8_000, rpd=100, tpd=200_000, counts_output=True)
+_GPT_OSS = {
+    "function_calling": True,
+    "structured_output": True,
+    "system_instruction": True,
+    "thinking_levels": frozenset({"low", "medium", "high"}),
+    "input_token_limit": 131_072,
+    "output_token_limit": 65_536,
+    "quota": _GROQ_QUOTA,
+    "provider": "groq",
+    "default_thinking": "low",
+    "thinking_room": 400,
+    "hides_reasoning_with": "include_reasoning",
+}
 _FLASH_LIMITS = {"input_token_limit": 1_048_576, "output_token_limit": 65_536}
 
 REGISTRY: dict[str, ModelSpec] = {
@@ -111,6 +136,26 @@ REGISTRY: dict[str, ModelSpec] = {
                 "limit is not published (8,192 is our own cap). Thinking: minimal = off, high = on."
             ),
         ),
+        ModelSpec("openai/gpt-oss-120b", **_GPT_OSS, price=Price(0.33, 0.71, "verbatim")),
+        ModelSpec("openai/gpt-oss-20b", **_GPT_OSS, price=Price(0.17, 0.36, "verbatim")),
+        ModelSpec(
+            "qwen/qwen3.8-27b",
+            True,
+            True,
+            True,
+            frozenset({"none", "low", "medium", "high"}),
+            input_token_limit=131_072,
+            output_token_limit=16_384,
+            quota=_GROQ_QUOTA,
+            price=Price(0.80, 4.00, "verbatim"),
+            notes=(
+                "Preview: Groq says not for production, may be withdrawn at short notice. Strict structured "
+                "output: listed as supported on the docs page, but left out of its comparison table."
+            ),
+            provider="groq",
+            default_thinking="none",
+            hides_reasoning_with="reasoning_format",
+        ),
     ]
 }
 
@@ -150,6 +195,13 @@ def validate(request: LLMRequest) -> ModelSpec:
             "own call, never a hand-written one"
         )
     return spec
+
+
+def output_limit(spec: ModelSpec, request: LLMRequest) -> int:
+    """The most tokens the model may write: the answer, plus room to think if it does."""
+    thinks = (request.thinking_level or spec.default_thinking) != "none"
+    room = spec.thinking_room if thinks else 0
+    return min(request.max_output_tokens + room, spec.output_token_limit)
 
 
 def estimated_cost_usd(spec: ModelSpec, input_tokens: int, output_tokens: int) -> float | None:

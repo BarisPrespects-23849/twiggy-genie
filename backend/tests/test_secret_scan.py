@@ -37,6 +37,10 @@ def postgres_url() -> str:
     return "postgresql" + "://app:" + _random(20) + "@db.example.net/neondb"  # the repo's own rule
 
 
+def groq_key() -> str:
+    return "seen: gs" + "k_" + _random(52)  # no KEY= beside it: only the repo's own rule finds it
+
+
 def _env(**extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS_"))}
     env.update(
@@ -84,7 +88,7 @@ def test_clean_staged_changes_pass(repo: Path) -> None:
 
 
 @needs_gitleaks
-@pytest.mark.parametrize("make", [github_token, postgres_url])
+@pytest.mark.parametrize("make", [github_token, postgres_url, groq_key])
 def test_a_synthetic_secret_fails_the_scan_and_blocks_the_commit(repo: Path, make) -> None:  # type: ignore[no-untyped-def]
     _stage(repo, "config.py", f"TOKEN = '{make()}'\n")
     scan = _run([str(SCAN)], repo)
