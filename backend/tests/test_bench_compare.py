@@ -141,6 +141,7 @@ def live(tmp_path: Any, monkeypatch: pytest.MonkeyPatch, *argv: str, key: str | 
     settings.groq_api_key = SecretStr(key) if key else None
     monkeypatch.setattr(bc, "get_genie_settings", lambda: settings)
     monkeypatch.setattr(bc, "LEDGER", tmp_path / "groq-ledger.json")
+    monkeypatch.setattr(bc, "RESULTS", tmp_path)  # not the real reports: they expect the real ledger
     monkeypatch.setattr(bc, "GroqProvider", lambda *a, **k: pytest.fail("a live provider was built"))
     return bc.main(["--live", *argv])
 
