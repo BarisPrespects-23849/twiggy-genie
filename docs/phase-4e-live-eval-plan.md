@@ -4,6 +4,10 @@ Status (2026-12-22): **run 1 is complete** (4E.2): 27/40 official, 14/15 supplem
 the 120 approved requests used. See `evals/results/2026-12-22-phase4e-run1-analysis.md`. The 62 requests left belong
 to the same approval; a second run needs the team's agreement.
 
+Phase 4E.2B (corrections after run 1) is checked offline only. It adds the scripted modes `hesitant` and
+`confused`, 38 unseen requests (`--set generalisation`), traces, a time split and safety coverage. Scoring rules,
+expected outcomes and the 40 intents are unchanged.
+
 ## As built: where this differs from the proposal below
 
 The rest of this document is the original proposal. Where it differs, this section is right.

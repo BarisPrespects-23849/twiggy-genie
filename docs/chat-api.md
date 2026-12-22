@@ -116,7 +116,7 @@ until the end or replayed as fake progress: a reconnect gets the stored events f
 | `results.restaurants` | `RestaurantResults` | Restaurant cards with dish cards; `no_match` shows the diagnosis and the closest safe dishes |
 | `results.dishes` | `MenuResults` | One restaurant's safe menu; `hidden_for_safety` counts what was filtered |
 | `results.comparison` | `ComparisonResult` | Numbered options to choose from, with `cheapest`, `fastest` and `mildest` badges |
-| `clarification.requested` | `{question, kind, prompt_id}` | Highlights that Genie is asking, not acting |
+| `clarification.requested` | `{question, kind, prompt_id}` | Highlights that Genie is asking, not acting. `kind: "raise_limit"`: a plain yes with this `prompt_id` raises the user's spending limit; nothing else in the chat can |
 | `cart.updated` | `CartSnapshot` | The live cart panel (animate the change). `problems` on a line block checkout |
 | `checkout.preview` | `CheckoutSummary` | Order summary card. It never carries the confirmation id |
 | `confirmation.requested` | `ConfirmationAction` | Yes / No buttons |

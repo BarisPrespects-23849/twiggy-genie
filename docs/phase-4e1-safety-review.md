@@ -1,7 +1,7 @@
 # Phase 4E.1: safety review of constraint resets, and the deployment plan
 
 Status (2026-12-22): **the hole in section 1 is fixed on the live server** by hotfix `81e6c9d` (section 5).
-The decisions in sections 2 and 3 are recorded and deliberately not implemented yet. Phase 4D is not deployed, and Neon's schema is unchanged.
+The decisions in sections 2 and 3 are implemented locally in Phase 4E.2B, awaiting review and not deployed. Phase 4D is not deployed, and Neon's schema is unchanged.
 
 ## 1. The live problem: a reset drops a stated allergy
 
@@ -62,13 +62,12 @@ What it means for the later implementation:
 The competition contract allows this: it names the 8 tools, the eval-token endpoint and the confirmation id, and
 none of them mentions resetting a limit. The default-budget and ₹2,000 gates stay as they are.
 
-To settle when it is built:
+**Built in Phase 4E.2B** as the table says, for all four credentials (`tests/test_constraint_release.py`, `tests/test_chat.py`). The open points were settled like this:
 
-- **How long a limit lasts.** Today it outlives a placed order, which would leave eval and MCP users stuck with an
-  old limit. Ending it when the order it applied to is placed is the natural rule. Emptying the cart must
-  **not** end it, or an agent could empty the cart to get around the limit.
-- **Delivery-time and spice limits.** The decision covers spending. The default is that agents may still release
-  these two.
+- **How long a limit lasts.** It ends when an order is placed. Emptying the cart does **not** end it, or an agent
+  could empty the cart to get around the limit. An eval user who wants a higher limit before ordering has no way
+  to approve it.
+- **Delivery-time and spice limits.** Agents may still release these two, and they do not end with the order.
 - **What stays impossible.** The server cannot enforce a limit that an agent never passes on.
 
 ## 3. Backward compatibility of `reset_limits`
@@ -92,7 +91,7 @@ limits".
 ### Decision (team, 2026-12-22)
 
 **Keep legacy reset requests working wherever that is safe, and never let one remove a protected restriction.**
-Also deferred until run 1 is recorded, and required before Phase 4D is deployed.
+**Built in Phase 4E.2B**, as required before Phase 4D is deployed.
 
 - Accept `reset_limits: true`, `reset_limits: false` and a bare `DELETE /api/cart/constraints` again, while
   publishing only the list form.
@@ -136,7 +135,7 @@ the hole reopens.
 
 ### Step B: Phase 4D (later, separate approval)
 
-1. After live run 1, implement the decisions in sections 2 and 3.
+1. Review and commit Phase 4E.2B, which implements sections 2 and 3.
 2. Review the rendered SQL of `d1b8069b199c`, apply it to Neon as the owner, and re-apply
    `deploy/app_role_grants.sql`.
 3. Deploy soon afterwards. In a local check the old code ran correctly on the new schema, but its `/ready`

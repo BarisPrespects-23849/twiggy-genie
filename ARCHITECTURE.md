@@ -248,7 +248,7 @@ What the user says during the conversation ("under ₹700", "nothing too spicy",
 
 - Constraints only tighten. The stricter diet wins, allergens are unioned, and the lower limit wins. A looser value is ignored (`changed: false`).
 - `max_total` keeps the number the user said, and `max_total_exclusive` records the wording. "Up to ₹700" means total ≤ 700, and "under ₹700" means total < 700. Money is whole rupees, so the effective cap is exact (699 for "under 700"). When two limits are merged, the lower effective cap wins; on a tie, the existing wording is kept.
-- The only way to loosen them is an explicit release that names what to remove (`DELETE /api/cart/constraints?limit=…&diet=…&allergen=…`), recorded in the reply. Each item is independent, and removing a diet or allergen needs a signed-in session (see "Constraint releases and who may weaken what" under Phase 4D). Clearing the cart with `reset_constraints=true` drops only the spending, delivery-time and spice limits. The profile itself changes only in the signed-in app.
+- The only way to loosen them is an explicit release that names what to remove (`DELETE /api/cart/constraints?limit=…&diet=…&allergen=…`), recorded in the reply. Each item is independent, and removing a diet or allergen needs a signed-in session (see "Constraint releases and who may weaken what" under Phase 4D). A spending limit also needs the session. Clearing the cart with `reset_constraints=true` drops the delivery-time and spice limits, and the spending limit only for a session. The profile itself changes only in the signed-in app.
 - Tightening below what the cart already holds never removes items. They are flagged and block checkout until the user decides.
 
 ### Money and the three spending gates
@@ -281,6 +281,7 @@ A cart holds dishes from one restaurant, which is one kitchen, one ETA and one d
 
 - `last` is the most recently added line; a replacement keeps its predecessor's place.
 - Replacement candidates must pass the full policy and fit the spending limit. They rank by shared name words, then the strategy's own criterion, then rating, then id; there are no weights.
+- `less_spicy`, `cheaper` and `faster` are strict: lower spice level, lower price, lower delivery time for the whole cart. `also` adds a second comparison. The same check runs on a dish the caller picks (`COMPARISON_NOT_MET`), and if nothing qualifies the swap is refused (`NO_SUITABLE_REPLACEMENT`). It never falls back to `similar`.
 - `less_spicy` excludes other sizes of the same dish, while `cheaper` allows them. A swap is atomic: a test forces a failure halfway through and checks that nothing changed.
 - Whether to ask or act (for example, "make it two" with three items in the cart) is the agent's decision. These operations make every action, once chosen, exact.
 
@@ -703,6 +704,7 @@ The phases are `idle`, `clarifying`, `choosing` (options shown), `awaiting_confi
 - **Act** when the user named a dish and a search result matches their words. Genie adds it and previews immediately: the preview *is* the check-back, so no extra question is asked.
 - **Offer options** when the request is open ("something spicy under 300"): 3 options, one per restaurant first, and the user picks.
 - **Offer alternatives, add nothing** when the named dish cannot be ordered safely (the Lemon Rice case: all 7 in Bengaluru contain peanut). Genie never substitutes silently, and the guard enforces this: `add_to_cart` is refused for a dish that the user neither named nor chose (`SUBSTITUTION_BLOCKED`).
+- **Search on any single constraint.** The model's `needs_clarification` is advice; `_signals` decides. The user's words, read by `reading.py`, override the model's report, and what they never said is dropped.
 - **Ask one question** when nothing is actionable ("something nice", "make it two" with an empty cart). Genie asks exactly one question and makes no cart calls.
 
 ### The tool-call guard
@@ -716,7 +718,7 @@ Every call has an origin: `planner` (code), `model` (the assist loop) or `consen
    - **`get_menu`:** only for restaurants Genie has seen in results; session allergens and diet are injected (4C.1).
    - **`set_cart_limits`:** the session's restrictions and limits replace whatever was proposed (4C.1).
    - **`add_to_cart`:** only for dishes Genie has seen, and only if the user named or chose them. The session limits replace any proposed limits.
-   - **`replace_existing_restaurant` and `reset_limits`:** need a confirmed pending action from a later turn.
+   - **`replace_existing_restaurant`:** needs a confirmed pending action from a later turn. **`reset_limits`** is always refused.
    - **`cancel_order`:** only for this conversation's last order.
    - **`place_order`:** needs the pending preview's id, a yes in a later turn than the preview, and approval tokens approved in this turn.
 
@@ -914,7 +916,8 @@ Credentials, checked separately (tests in `tests/test_constraint_release.py`, `t
 | Action | Session (signed-in app) | Eval token | Personal MCP token | Per-turn `genie` token |
 |---|---|---|---|---|
 | Tighten anything (cart limits, `set_cart_limits`, add with limits) | ✅ | ✅ | ✅ | ✅ via MCP only |
-| Release spending / delivery-time / spice limits (REST release, `DELETE /api/cart?reset_constraints=true`, MCP `clear_cart(reset_limits=[…])`) | ✅ | ✅ | ✅ | MCP only, and Genie's guard needs the user's yes |
+| Release delivery-time / spice limits (REST release, `DELETE /api/cart?reset_constraints=true`, MCP `clear_cart(reset_limits=[…])`) | ✅ | ✅ | ✅ | ❌ Genie's guard always refuses it |
+| Raise or remove a stated spending limit | ✅ | ❌ 403 `SPENDING_LIMIT_REQUIRES_SIGN_IN`, nothing changed | ❌ 403, nothing changed | ❌; the chat host does it after the signed-in user's own yes |
 | Release a requested diet or allergen (REST release) | ✅ | ❌ 403 `SAFETY_RESET_REQUIRES_SIGN_IN`, nothing changed | ❌ 403, nothing changed | ❌ (no REST; MCP has no tool for it) |
 | Clear chat restrictions (`DELETE /api/chat/restrictions`) | ✅ | ❌ 403 `SESSION_REQUIRED` | ❌ 403 | ❌ 401 |
 | Change the profile, addresses, mint MCP tokens | ✅ | ❌ 403 | ❌ 403 | ❌ 401 |
@@ -922,7 +925,12 @@ Credentials, checked separately (tests in `tests/test_constraint_release.py`, `t
 | Approve a spending gate through `place_order`'s `ack_` token | ✅ | ✅ | ✅ | ✅ only after a yes in a later turn (Genie's guard) |
 | Any REST route | ✅ | ✅ (non-session routes) | ✅ (non-session routes) | ❌ 401 everywhere |
 
-Why agents may drop request limits but not safety: the brief's graders drive their own agent with an eval token, and users change their minds about money and time ("actually up to ₹600 is fine"). A dropped limit never bypasses the server's spending policy: the default-budget and above-₹2,000 gates are enforced at `place_order` regardless of request limits. Safety is different: a dropped allergy cannot be caught later, so removing one needs the signed-in user, as the profile does. The MCP schema makes the boundary structural: `reset_limits` is a list of the three limit names, so an agent cannot even express a safety reset.
+Why agents may drop time and spice limits but not money or safety (team decision, 2026-12-22): a stated limit such as "under ₹300" is a promise to the user, and an agent that can lift it can order at ₹343 without anyone being asked, because the budget and ₹2,000 gates are not reached. A dropped allergy can't be caught later either.
+
+- **How a user raises a limit in chat.** Genie asks, and the user answers. `limit_approved` in `app/chat/runner.py` then checks the question stored before the turn, the amount, the reply's question id and that the message is a plain yes. Only then does the host, which accepts session tokens only, call `approve_spending_limit`. Genie's own MCP token can't. This records a yes sent from a signed-in session; it does not prove who typed it.
+- **When a limit ends.** A successful `place_order` ends the spending limit. Emptying the cart, a refused placement or a replayed one does not.
+- **Older reset requests** (`reset_limits: true`, a bare `DELETE /api/cart/constraints`) are accepted and mean "what this credential may release". The reply lists what is still in force.
+- **Limits of this design.** The server can't enforce a limit that an agent never passes on. An eval user has no session, so they can't raise a limit until an order is placed. Delivery-time and spice limits don't end with the order.
 
 ### Bounded context
 
@@ -969,9 +977,9 @@ On Neon from Singapore each statement costs a few milliseconds; real model laten
 - The live deployment has neither the 4D migration nor the code. Deploying needs the reviewed migration on Neon, the grants re-applied and a redeploy.
 - No live model has been measured through the API (`GENIE_LLM_ENABLED` is off by default; without a model, Genie runs its deterministic path only).
 
-## Evaluation harness (Phase 4E.1)
+## Evaluation harness (Phases 4E.1 and 4E.2B)
 
-`backend/scripts/eval_genie.py` and `backend/scripts/genie_eval/`. Dry-run only so far; design and safeguards are in [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
+`backend/scripts/eval_genie.py` and `backend/scripts/genie_eval/`. Live run 1 is recorded; design and safeguards are in [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
 
 ```
 raw dataset ─► oracle (no app imports) ─► expected outcome ──┐
@@ -986,7 +994,10 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 - **The scorer is a pure function of the evidence**, so a run can be re-scored without new model requests. A safety violation outranks every other outcome, and a check that never came up is "not exercised", never a pass.
 - **Trade-off:** replies are judged partly by wording (does a refusal say so plainly?). That is brittle, but it keeps a model out of the grading; every failure is listed with its text.
 - **Committed reports never quote the dataset.** Raw evidence stays local; the summary and Markdown hide dish and restaurant names, and a test checks it.
-- **Decided, deferred until after live run 1:** loosening a stated spending limit will need the signed-in user's approval, and legacy reset requests stay accepted without ever removing a protected restriction. Details are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
+- **Wrong models on purpose.** Beside `ideal`, `careless`, `flaky` and `down`, the scripted model can be `hesitant` (always asks) or `confused` (invents details). `--set generalisation` plays 38 unseen wordings, never added to the official score.
+- **Zero violations is reported with exposure.** `coverage.py` counts the scenarios in which each rule could really have been broken.
+- **Traces.** Evaluation runs store what the model reported, what was dropped, the decision and its reason, and each tool call with the guard's verdict. No model prose, credentials or profile data. Time is split into provider, quota pacing, tools, Genie's code and delivery.
+- **Safety decisions behind the limits** are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
 
 ## Trade-offs and decisions
 
@@ -1052,4 +1063,4 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | Secrets in a separate column, dropped if missing | one JSON blob | Transcripts, events and the detail API can never carry a confirmation id; a half-restored preview is never trusted |
 | Undo multi-dish adds by delta | restore previous quantities | Restoring a snapshot overwrites another device's newer edit; a delta takes back only this request's adds |
 | Chat restrictions per user, cleared explicitly | per conversation | An allergy stated once must not disappear when the user opens a new chat |
-| Each constraint released on its own; safety releases need a session | one "reset all" for any credential | Dropping a budget must never drop an allergy; an agent can drop money and time limits (the spending gates still apply) but never a safety restriction |
+| Each constraint released on its own; safety releases need a session | one "reset all" for any credential | Dropping a budget must never drop an allergy; an agent can drop time and spice limits, but never a spending limit or a safety restriction |

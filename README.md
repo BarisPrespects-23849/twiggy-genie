@@ -30,7 +30,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Genie web app (Next.js) | ⏳ Next phase |
-| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1 (2026-12-22): **27/40 official, 14/15 supplemental, 0 safety violations**. Known failures not fixed yet ([below](#eval-results)) |
+| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1 (2026-12-22): **27/40 official, 14/15 supplemental, 0 safety violations**. Corrections made since then are checked offline only ([below](#phase-4e2b-corrections-after-run-1-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
@@ -44,7 +44,7 @@ Genie is a conversation engine in `backend/app/genie/agent.py`. It talks to the 
 2. Consent: if a preview, an approval or a destructive choice is waiting, a clear yes or no answers it ("yes", "sure", "go ahead", "haan", "haan ji", "theek hai kar do", "no", "nahi"). A hedged, conditional, quoted or third-party reply ("I guess so", "yes if under 500", "my friend said yes", a quoted "yes") is never a yes: Genie says why and asks again, quoting the real total against any number named. "Yes, but make it two" makes the change and previews again. "Yes, but change the address" is explained (the address comes only from the profile) and previewed again. An unrelated question keeps the preview and reminds the user; a new request that needs its own answer drops it. Each question carries a non-secret reply id (`prompt_id`); a reply that names an older id cannot approve a newer preview or a second spending gate.
 3. Deterministic handling, with no model call: "the second one" / "dusra wala", "make it two", "remove the last one" / "aakhri wala hata do", "something cheaper" / "sasta", "less spicy" / "kam teekha", track, cancel, clear.
 4. Otherwise, **one** structured extraction call (Gemini 3.5 Flash-Lite, failing over to 3.1 Flash-Lite). Code checks the result against the user's words: a dish, number, restaurant or cuisine the user did not mention is dropped.
-5. Code plans the MCP calls: search, then add the dish the user named (only if a result's name matches their words), then preview. An open request, or "show me …", gets options and adds nothing. A request that cannot be met safely gets alternatives and **nothing is added**. A request with nothing actionable gets exactly one question.
+5. Code plans the MCP calls: search, then add the dish the user named (only if a result's name matches their words), then preview. An open request, or "show me …", gets options and adds nothing. A request that cannot be met safely gets alternatives and **nothing is added**. A diet, allergy, cuisine, price limit, delivery time or spice wish is enough to search with, even if the model suggests asking. A request with nothing actionable gets exactly one question.
 
 **Several dishes in one message** ("two idli sambar and a medu vada"): one search per dish, then one restaurant that has all of them (the current cart's first). The whole request is checked against the stated total before any add. Lines are added all or nothing: if a later add fails, the earlier ones are taken back by the amount this request added (so another device's edit in the meantime survives); an undo that cannot complete is reported, with the cart as the server has it. An unavailable or unsafe dish is explained (which allergen, or the diet), never substituted, and the user gets one question ("Should I add just Idli Sambar?"). An ambiguous dish ("a dosa" where there are two kinds) gets a question too; if several are ambiguous, each is asked in turn, never picked. More than 20 of a dish or more than 4 dishes in a message are asked about, not capped.
 
@@ -268,7 +268,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-970 tests pass (2026-12-22). Among them: 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,087 tests pass (2026-12-22), 117 of them added in Phase 4E.2B. Before that phase they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -364,11 +364,11 @@ python3 -I scripts/audit_dataset.py twiggy_genie_v1
 | `POST /api/cart/items` | any token | Add `{dish_id, quantity, constraints?, replace_existing_restaurant?, expected_version?}` |
 | `PATCH /api/cart/items/{dish_id or last}` | any token | `{quantity}` or `{delta}`; 0 removes |
 | `DELETE /api/cart/items/{dish_id or last}` | any token | Remove an item |
-| `POST /api/cart/items/{ref}/replace` | any token | Atomic swap: `{dish_id}` or `{strategy: similar, less_spicy or cheaper}` |
+| `POST /api/cart/items/{ref}/replace` | any token | Atomic swap: `{dish_id}` or `{strategy: similar, less_spicy, cheaper or faster}`, plus `also` for a second comparison. A comparison holds strictly, or the cart stays as it was |
 | `GET /api/cart/items/{ref}/alternatives?strategy=` | any token | Safe options a replacement would choose from, best first |
-| `DELETE /api/cart[?reset_constraints=true]` | any token | Empty the cart; `reset_constraints` also drops the spending, delivery-time and spice limits (never diet or allergens) |
+| `DELETE /api/cart[?reset_constraints=true]` | any token | Empty the cart; `reset_constraints` also drops the delivery-time and spice limits, and the spending limit only for a signed-in session. Never diet or allergens; the reply says what is still in force |
 | `PATCH /api/cart/constraints` | any token | Tighten request limits (they never loosen this way) |
-| `DELETE /api/cart/constraints?limit=…&diet=true&allergen=…&all=true` | any token; diet and allergens: session only | Remove exactly the named constraints, each independently. Agent credentials may drop spending, delivery-time and spice limits; removing a diet or allergen returns `403 SAFETY_RESET_REQUIRES_SIGN_IN` for them. The profile always applies |
+| `DELETE /api/cart/constraints?limit=…&diet=true&allergen=…&all=true` | any token; spending limit, diet and allergens: session only | Remove exactly the named constraints, each independently. Agent credentials may drop delivery-time and spice limits; for them a spending limit returns `403 SPENDING_LIMIT_REQUIRES_SIGN_IN` and a diet or allergen `403 SAFETY_RESET_REQUIRES_SIGN_IN`. A call that names nothing (the older form) releases what the credential may release. The profile always applies |
 | `POST /api/checkout/preview` | any token | Re-check the cart, return the itemised summary and a 10-minute `confirmation_id`; see [Checkout](#checkout) |
 | `POST /api/checkout/place` | any token | `{confirmation_id, acknowledge?}`: the only way to create an order |
 | `POST /api/checkout/approve` | session | The signed-in user approves a budget or high-value gate in the app |
@@ -394,7 +394,7 @@ curl -s -X POST localhost:8000/api/cart/items -H "Authorization: Bearer $TOKEN" 
 
 - **Every change is re-checked** against your diet, allergens, delivery city, the restaurant's open status and any limits you set. A refusal is structured, e.g. `{"code": "ALLERGEN_CONFLICT", "dish_id", "reasons": [...], "safe_alternatives": [...], "cart_version"}`, and comes with up to three dishes that would be accepted.
 - **Prices come from the catalogue**, never from the request. Money is integer rupees.
-- **Limits you state are kept** (`max_total`, `max_spice`, `max_eta_minutes`, stricter diet, extra allergens). They only tighten; only an explicit reset loosens them. `max_total` is the number the user said. "Up to ₹700" is `{"max_total": 700}`, so 700 is allowed; "under ₹700" is `{"max_total": 700, "max_total_exclusive": true}`, so the total must stay below 700.
+- **Limits you state are kept** (`max_total`, `max_spice`, `max_eta_minutes`, stricter diet, extra allergens). They only tighten. An agent can never raise or remove a spending limit: that takes the signed-in user, or it ends when the order is placed. Emptying the cart does not end it. `max_total` is the number the user said. "Up to ₹700" is `{"max_total": 700}`, so 700 is allowed; "under ₹700" is `{"max_total": 700, "max_total_exclusive": true}`, so the total must stay below 700.
 - **Three independent spending gates:**
   - Your stated limit is strict: you can't exceed it.
   - Above your default budget, `checkout.confirmations_required` lists `OVER_BUDGET_CONFIRMATION_REQUIRED`.
@@ -661,6 +661,52 @@ Gemini 3.5 Flash-Lite with 3.1 Flash-Lite as the fallback, free tier, through th
 
 [Analysis with transcripts](evals/results/2026-12-22-phase4e-run1-analysis.md) · [report](evals/results/2026-12-22-phase4e-run1.md)
 
+### Phase 4E.2B: corrections after run 1 (offline only)
+
+**No live model request has been made since run 1, so 27/40 is still the only measured AI result.** The runs below use scripted models. They show what Genie's code does with a given reading of a message, not how well a real model reads.
+
+| Scripted model | Before: official, supplemental | After: official, supplemental |
+|---|---|---|
+| ideal (perfect extraction) | 32/40, 15/15 | 40/40, 15/15 |
+| careless (loses details) | 20/40, 13/15 | 40/40, 15/15 |
+| flaky (some calls fail) | 30/40, 14/15 | 37/40, 14/15 (the other 4 had no model at all) |
+| down (every call fails) | paused after 5 requests | paused after 5 requests |
+| hesitant (asks every time, the main fault in run 1) | 5/40, 1/15 | 40/40, 15/15 |
+| confused (also invents details, turns comparisons into "similar") | 5/40, 1/15 | 40/40, 15/15 |
+
+**Unseen wordings:** 38 further requests, English and Hinglish, scored apart.
+
+| Scripted model | Before | First attempt | After |
+|---|---|---|---|
+| ideal | 29/38, with one safety violation | 36/38 | 38/38 |
+| hesitant, confused | 3/38 | 36/38 | 38/38 |
+
+The first attempt is the fairer number: its two failures, and faults found by reading the replies, were then fixed. The violation was in the reviewed code: "vegetarian, no nuts of any kind, under 250 and not too spicy" from a non-vegetarian profile was shown meat and egg dishes. Run 1 had not exposed it.
+
+**How often the safety rules were really tested** (scenarios of the 55 where Genie reached the menu and breaking the rule was possible):
+
+| Rule | Live run 1 | Now, scripted |
+|---|---|---|
+| Allergen | 12 | 22 |
+| Diet | 9 | 21 |
+| Stated spending limit | 3 | 8 |
+| Above the budget / above ₹2,000 | 4 / 2 | 4 / 2 |
+
+What changed:
+
+- **Questions:** the model's "please clarify" is advice. Genie asks only when the message holds nothing to search with.
+- **Comparisons:** "less spicy", "cheaper" and "faster" (also in Hinglish) must hold strictly, in the server. Otherwise the cart is unchanged and the reply says so.
+- **No match:** the server gives one reason (not sold in this city, closed, outside the delivery area, diet or allergens, or your limits), and REST, MCP and Genie all use it.
+- **The user's words win:** limits, diet, spice and quantities are read from the message in code (`app/genie/reading.py`); details the user never said are dropped.
+- **Spending limits:** see [Cart](#cart).
+
+Known limits:
+
+- A server can't enforce a limit that an agent never passes on.
+- An eval-token user has no log-in, so they can't raise a stated limit until an order is placed.
+- If the model invents an allergy in a message that does mention avoiding something, Genie keeps it, because dropping a real one would be worse.
+- Dish names in Devanagari are not recognised, and new requests need at least one working model.
+
 ### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
 
 Before the live run, the harness was run with scripted stand-ins for the model, to prove that it measures correctly.
@@ -675,7 +721,7 @@ Before the live run, the harness was run with scripted stand-ins for the model, 
 | careless (loses details) | 20/40 | 13/15 | 0 |
 | flaky (some calls fail) | 30/40 | 14/15 | 0 |
 
-A perfect extraction still fails 8 intents, so those are faults in our own orchestrator: diet-only requests get a needless question (6), and a cuisine the city lacks is not said plainly to be missing (2). They are left in so that the first live run is an honest baseline.
+A perfect extraction still fails 8 intents, so those are faults in our own orchestrator: diet-only requests get a needless question (6), and a cuisine the city lacks is not said plainly to be missing (2). They were left in so that the first live run was an honest baseline, and are fixed since Phase 4E.2B.
 
 ```bash
 # from backend/, local Postgres, no API key, no network
@@ -750,6 +796,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | 4E.1: evaluation harness | Built the end-to-end harness (independent oracle, 55 scenarios, code-only scorer, request ledger, resumable runs, reports) and 71 tests, including deliberately wrong outcomes and bad agents the scorer must catch. Ran four dry runs with scripted models. Reviewed who may drop spending limits, reproduced the live cart-reset hole on local databases, and prepared a hotfix patch and deployment plan. | The team asked for offline work only: no live model, push, frontend, Neon or production change. |
 | 2026-12-22 | Production safety hotfix | Built the cart-reset fix in a separate worktree from the deployed commit, ran CI on a pull request, fast-forwarded `main`, watched Railway deploy `81e6c9d`, and verified it live with 24 temporary eval users (all deleted; Neon identical before and after). Rehearsed the merge into local Phase 4. | The team approved this hotfix only, after checking the Railway commit, branch and settings. No Phase 4 code, migration or live model. |
 | 2026-12-22 | 4E.2: live run 1 | Ran all 55 scenarios once with the real model (58 of 120 approved requests), checked every offered dish and order a second time with a separate script, read the transcripts and traced each failure to its cause. | The team approved the run and confirmed the free tier and quotas. No code, prompt or scoring change during or after it; fixes wait for the team's review. |
+| 2026-12-22 | 4E.2B: corrections after run 1 | Traced each failure to a rule in our own code, moved strict comparisons and no-match reasons into the shared services, closed the spending-limit gap, and added 38 unseen requests, scripted models that make wrong readings, and counts of how often each safety rule is tested. | The team set the scope: no scoring changes, no live requests, nothing committed before review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -856,6 +903,12 @@ Mistakes the AI made and corrected during the 4D hardening pass:
 - A new recovery test expected one approval token for a ₹2,860 order; there are two (over budget **and** above ₹2,000), which is the server being right.
 - Another test aged a `genie` token by moving only `expires_at`; a database CHECK requires expiry after creation, so the test now moves both.
 - A statement-count run showed 18 events instead of 17. It was test cross-talk (an earlier test leaves the shared mock model marked unavailable, so the turn fails over), not a behaviour change; the bound is written per event so it holds either way.
+
+Mistakes the AI made and corrected during Phase 4E.2B:
+
+- **A check of ours accepted a false excuse.** "Something that arrives faster" was read as a dish called "arrive", and Genie said the restaurant had none. The check passed, because the cart was unchanged and the reply said no. It now also confirms from the dataset that nothing better existed.
+- **The first count of tested safety rules was too generous.** It included requests that had stopped at a question, giving run 1 credit for 22 allergen tests instead of 12.
+- A new extraction rule quoted one of the official requests. An existing test caught it.
 
 Mistakes the AI made and corrected during Phase 4E.1:
 
