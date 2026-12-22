@@ -24,6 +24,8 @@ class CallRecord:
     est_cost_usd_if_paid: float | None = None
     finish_reason: str | None = None
     http_status: int | None = None
+    paced_ms: float = 0.0  # waited for our own quota before sending; not part of latency_ms
+    server_ms: float | None = None  # the provider's own processing time, if it reports one
 
 
 class Telemetry:
@@ -37,7 +39,9 @@ class Telemetry:
             with self.path.open("a") as f:
                 f.write(json.dumps(asdict(rec)) + "\n")
 
-    def ok(self, spec: ModelSpec, purpose: str, attempt: int, resp: LLMResponse) -> None:
+    def ok(
+        self, spec: ModelSpec, purpose: str, attempt: int, resp: LLMResponse, *, paced_ms: float = 0.0
+    ) -> None:
         u = resp.usage
         cost = estimated_cost_usd(spec, u.input_tokens, u.output_tokens + u.thinking_tokens)
         self._write(
@@ -54,6 +58,8 @@ class Telemetry:
                 u.cached_tokens,
                 cost,
                 resp.finish_reason,
+                paced_ms=round(paced_ms, 1),
+                server_ms=resp.server_ms,
             )
         )
 

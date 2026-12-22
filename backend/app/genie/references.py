@@ -1,7 +1,6 @@
 """Deterministic reading of references and the dish-name match behind the substitution guard.
 
 - "the second one", "option 2", "dusra wala" -> an index into the options Genie last showed;
-- "something cheaper", "kuch sasta", "less spicy" -> a refinement of those options or the cart;
 - "remove the last one" -> the most recently added cart line;
 - `matches_request` decides whether a dish is what the user asked for, by name. Genie adds a dish only
   when it matches the user's own words or the user picked it, so an unavailable or allergen-blocked
@@ -11,6 +10,7 @@ Anything these patterns do not fully recognise returns None and goes to the mode
 """
 
 import re
+from difflib import get_close_matches
 
 from app.genie.fastpath import normalise
 
@@ -28,16 +28,6 @@ _FILLER = (
 )
 _SELECT = re.compile(rf"^{_FILLER}(?P<n>[a-z0-9]+)(?:\s+(?:one|wala|wali|wale|vala|option|please|pls|"
                      rf"de do|dedo|chahiye|kar do|karo|lunga|lungi))*$")  # fmt: skip
-_CHEAPER = re.compile(
-    r"^(?:(?:show me|give me|find|anything|any|something|kuch|koi|a|ek)\s+)*"
-    r"(?:cheaper|less expensive|budget|sasta|sasti|saste|kam (?:daam|price|paise) (?:wala|ka|ki))"
-    r"(?:\s+(?:one|option|wala|wali|please|pls|hai|dikhao|batao|do|chahiye))*$"
-)
-_MILDER = re.compile(
-    r"^(?:(?:show me|give me|find|anything|any|something|kuch|koi|a|ek)\s+)*"
-    r"(?:less spicy|milder|not so spicy|kam (?:teekha|tikha|spicy)|mild)"
-    r"(?:\s+(?:one|option|wala|wali|please|pls|hai|dikhao|batao|do|chahiye))*$"
-)
 _REMOVE_LAST = re.compile(
     r"^(?:please\s+)?(?:remove|delete|drop|hata do|hatao|nikal do)\s+(?:the\s+)?(?:last|aakhri|akhri)"
     r"(?:\s+(?:one|item|dish|wala|wali))?(?:\s+(?:please|hata do|hatao))?$"
@@ -58,14 +48,6 @@ def resolve_selection(message: str, count: int) -> int | None:
         return None
     index = count - 1 if n == -1 else n - 1
     return index if 0 <= index < count else None
-
-
-def wants_cheaper(message: str) -> bool:
-    return bool(_CHEAPER.match(normalise(message)))
-
-
-def wants_milder(message: str) -> bool:
-    return bool(_MILDER.match(normalise(message)))
 
 
 def is_remove_last(message: str) -> bool:
@@ -105,6 +87,13 @@ def mentioned_in(text: str, phrase: str) -> bool:
     return any(w in said for w in _words(phrase))
 
 
+def all_mentioned(text: str, phrase: str) -> bool:
+    """Every content word of `phrase` is in the user's text, allowing for spelling ("biriyani"). A dish that
+    is only partly theirs may be shown to them but is never added for them."""
+    said = _words(text)
+    return all(w in said or get_close_matches(w, said, n=1, cutoff=0.8) for w in _words(phrase))
+
+
 _VARIANT = re.compile(r"\s*\([^)]*\)\s*$")
 
 
@@ -132,7 +121,9 @@ _STRONG_HINGLISH = _HINGLISH - {"se", "ke", "ki", "ka", "ek", "hai", "aur", "bhi
 
 
 def looks_hinglish(message: str) -> bool | None:
-    """True for Hinglish, False for plain English, None when the message is too short to tell."""
+    """True for Hinglish (or Hindi script), False for plain English, None when too short to tell."""
+    if re.search(r"[\u0900-\u097f]", message):
+        return True
     words = re.findall(r"[a-z]+", message.lower())
     hits = [w for w in words if w in _HINGLISH]
     if any(w in _STRONG_HINGLISH for w in hits) or len(hits) >= 2:
@@ -156,6 +147,7 @@ _STATEMENT_FILLER = {
     "allergic", "allergy", "allergies", "intolerant", "to", "a", "an", "the", "have", "got", "severe",
     "mujhe", "se", "hai", "bhi", "aur", "no", "avoid", "without", "nothing", "with", "dont", "don't",
     "can't", "cant", "eat", "any", "it", "that", "remember", "note", "oh", "btw", "by", "way", "just",
+    "main", "mai", "hum", "hu", "hun", "hoon", "only", "strictly", "we", "person", "diet",
     "so", "okay", "ok", "wait", "actually", "sorry", "forgot", "say", "said", "tell", "you", "now",
 }  # fmt: skip
 

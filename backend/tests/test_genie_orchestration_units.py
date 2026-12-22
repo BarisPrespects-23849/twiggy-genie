@@ -6,6 +6,7 @@ import json
 import pytest
 
 from app.core.config import BACKEND_DIR
+from app.genie import reading
 from app.genie import references as refs
 from app.genie.events import HIDDEN, Emitter, redact
 from app.genie.guard import MODEL_TOOLS, GuardRejected, ToolGuard
@@ -104,8 +105,10 @@ def test_destructive_flags_need_a_yes_in_this_turn():
     c.action = PendingAction("switch_restaurant", {}, asked_turn=3, confirmed_turn=3)  # same turn: no
     with pytest.raises(GuardRejected):
         G.check("add_to_cart", {"dish_id": "D1", "replace_existing_restaurant": True}, "planner", c)
-    with pytest.raises(GuardRejected, match="limits"):
-        G.check("clear_cart", {"reset_limits": ["max_total"]}, "planner", conv())
+    c.action = PendingAction("raise_limit", {}, asked_turn=2, confirmed_turn=3)  # not even after a yes
+    for names in (["max_total"], ["max_spice"]):
+        with pytest.raises(GuardRejected, match="limits"):
+            G.check("clear_cart", {"reset_limits": names}, "planner", c)
     assert G.check("clear_cart", {}, "planner", conv())
 
 
@@ -183,10 +186,12 @@ def test_resolve_selection(text, index):
 
 def test_refinements_and_remove_last():
     for yes in ("something cheaper", "kuch sasta dikhao", "cheaper one please", "less expensive"):
-        assert refs.wants_cheaper(yes), yes
+        assert reading.only_comparison(yes) == ("cheaper",), yes
     for yes in ("less spicy", "kuch kam teekha", "something milder"):
-        assert refs.wants_milder(yes), yes
-    assert not refs.wants_cheaper("is the cheaper one veg?")
+        assert reading.only_comparison(yes) == ("less_spicy",), yes
+    assert reading.only_comparison("kuch jaldi aane wala dikhao") == ("faster",)
+    assert reading.only_comparison("something cheaper and less spicy") == ("less_spicy", "cheaper")
+    assert not reading.only_comparison("is the cheaper one veg?")
     for yes in ("remove the last one", "last wala hata do", "aakhri wala hata do", "delete the last item"):
         assert refs.is_remove_last(yes), yes
     assert not refs.is_remove_last("remove the naan")

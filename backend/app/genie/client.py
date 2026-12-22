@@ -35,7 +35,9 @@ class LLMClient:
     def generate(self, request: LLMRequest, *, purpose: str) -> LLMResponse:
         spec = validate(request)
         for attempt in range(self.max_retries + 1):
+            waiting = time.perf_counter()
             self.pacer.acquire(spec, request, purpose)
+            paced_ms = (time.perf_counter() - waiting) * 1000
             t0 = time.perf_counter()
             try:
                 resp = self.provider.generate(request)
@@ -48,6 +50,6 @@ class LLMClient:
                     raise
                 self.pacer.sleep(wait)
                 continue
-            self.telemetry.ok(spec, purpose, attempt, resp)
+            self.telemetry.ok(spec, purpose, attempt, resp, paced_ms=paced_ms)
             return resp
         raise AssertionError("unreachable")

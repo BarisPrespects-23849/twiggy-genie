@@ -70,6 +70,15 @@ def to_config(r: LLMRequest) -> types.GenerateContentConfig:
     return types.GenerateContentConfig(**cfg)
 
 
+def _server_ms(resp: types.GenerateContentResponse) -> float | None:
+    """Google's own `server-timing` header ("gfet4t7; dur=1234"): its processing time, without the network.
+    None when the header or the SDK's copy of the headers is missing."""
+    headers = getattr(getattr(resp, "sdk_http_response", None), "headers", None) or {}
+    value = next((v for k, v in dict(headers).items() if k.lower() == "server-timing"), "")
+    m = re.search(r"\bdur=(\d+(?:\.\d+)?)", str(value))
+    return float(m.group(1)) if m else None
+
+
 def from_response(model: str, resp: types.GenerateContentResponse, latency_ms: float) -> LLMResponse:
     u = resp.usage_metadata
     usage = Usage(
@@ -96,7 +105,7 @@ def from_response(model: str, resp: types.GenerateContentResponse, latency_ms: f
         elif part.text and not part.thought:
             texts.append(part.text)
     return LLMResponse(model=model, text="".join(texts), tool_calls=tuple(calls), usage=usage,
-                       finish_reason=finish, latency_ms=latency_ms)  # fmt: skip
+                       finish_reason=finish, latency_ms=latency_ms, server_ms=_server_ms(resp))  # fmt: skip
 
 
 def _retry_after(details: Any) -> float | None:

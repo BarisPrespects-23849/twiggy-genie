@@ -17,6 +17,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -25,6 +26,7 @@ import uvicorn
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
+from app.chat.runner import limit_approved
 from app.core.clock import ManualClock
 from app.genie.gateway import ToolResult
 from app.genie.llm import ProviderError
@@ -986,3 +988,78 @@ def _leaves(exc: BaseException) -> list[str]:
     if isinstance(exc, BaseExceptionGroup):
         return [x for e in exc.exceptions for x in _leaves(e)]
     return [f"{type(exc).__name__}: {exc}"]
+
+
+# ---------------------------------------------------------------- raising a spending limit (Phase 4E.2B)
+
+
+async def test_only_the_users_own_yes_to_that_question_raises_a_spending_limit(
+    server: Server, switch: Switch
+) -> None:
+    """The limit is the user's: Genie's credential can't raise it, so the chat host does, and only when the
+    signed-in user answered this very question with a yes."""
+    more = "up to 900 is fine now"
+    switch.brain = Brain(
+        {
+            "one masala dosa under 450": I(
+                items=[{"dish": "masala dosa", "quantity": 1}], max_total=450, max_total_exclusive=True
+            ),
+            more: I(intent="unclear", max_total=900, max_total_exclusive=False, needs_clarification=True),
+            "hmm maybe, what do you think": I(intent="unclear"),
+        }
+    )
+    u = User(server, signup(server.base))
+
+    async def limit() -> int | None:
+        return (await u.http.get("/api/cart")).json()["constraints"]["max_total"]
+
+    async def prompt(events: list[dict[str, Any]]) -> str:
+        return events[-1]["data"]["prompt_id"]
+
+    try:
+        cid = await u.new()
+        await u.send(cid, "one masala dosa under 450")
+        assert await limit() == 450
+        first = await prompt(await u.send(cid, more))
+        assert await limit() == 450  # asking changes nothing
+        await u.send(cid, "yes")  # a yes that names no question
+        assert await limit() == 450
+        second = await prompt(await u.send(cid, more))
+        assert second != first
+        await u.send(cid, "yes", reply=first)  # a yes to the earlier question
+        assert await limit() == 450
+        third = await prompt(await u.send(cid, more))
+        said = await u.send(cid, "yes", reply=third)
+        assert await limit() == 900
+        assert "900" in next(e for e in said if e["type"] == "assistant.message")["data"]["text"]
+        assert (await u.http.get("/api/cart")).json()["items"]  # the cart is kept
+        assert (await u.http.get("/api/orders")).json()["orders"] == []  # and nothing was ordered
+    finally:
+        await u.close()
+
+
+@pytest.mark.parametrize(
+    ("change", "approved"),
+    [
+        ({}, True),
+        ({"text": "yes if it stays cheap"}, False),
+        ({"reply": "other"}, False),
+        ({"kind": "cancel_order"}, False),
+        ({"amount": 901}, False),
+        ({"exclusive": True}, False),
+        ({"resync": True}, False),
+        ({"prompt": None, "reply": None}, False),
+    ],
+)
+def test_a_limit_change_is_checked_against_what_was_stored(change: dict[str, Any], approved: bool) -> None:
+    c = {"text": "yes", "reply": "p1", "prompt": "p1", "kind": "raise_limit", "resync": False,
+         "amount": 900, "exclusive": False} | change  # fmt: skip
+    claim = SimpleNamespace(
+        resync=c["resync"],
+        state={
+            "prompt_id": c["prompt"],
+            "action": {"kind": c["kind"], "data": {"max_total": 900, "max_total_exclusive": False}},
+        },
+        turn=SimpleNamespace(in_reply_to=c["reply"], user_text=c["text"]),
+    )
+    assert limit_approved(claim, c["amount"], c["exclusive"]) is approved  # type: ignore[arg-type]

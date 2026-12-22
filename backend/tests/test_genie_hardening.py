@@ -770,7 +770,7 @@ async def test_hinglish_refusal_alternatives_summary_and_decline(server: SimpleN
         assert tools(r) == ["get_profile"] and "koi option nahi dikhaya" in r.reply
         r = await chat.say(said)
         assert "Maine kuch add nahi kiya" in r.reply and "add_to_cart" not in tools(r)
-        assert "Sabse kareeb safe options" in r.reply and chat.conv.phase == "choosing"
+        assert "milte-julte options" in r.reply and "safe" not in r.reply and chat.conv.phase == "choosing"
         r = await chat.say("dusra wala")
         assert tools(r) == ["add_to_cart", "preview_order"]
         assert "se cart mein daala" in r.reply and "Total ₹" in r.reply and "'haan' bolo" in r.reply

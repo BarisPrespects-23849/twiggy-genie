@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.chat.translate import Translator, validate
 from app.core.clock import Clock
 from app.core.errors import AppError
+from app.genie import consent
 from app.genie.agent import Genie, TurnResult
 from app.genie.events import Event
 from app.genie.gateway import McpGateway, ToolGateway
@@ -41,6 +42,7 @@ from app.genie.state import Conversation
 from app.models import ConversationEvent
 from app.schemas.chat import EVENT_VERSION
 from app.services import auth as auth_svc
+from app.services import cart as cart_svc
 from app.services import conversations as store
 
 log = logging.getLogger(__name__)
@@ -75,6 +77,24 @@ class Published:
     turn_id: str
     type: str
     frame: str
+
+
+def limit_approved(claim: store.Claim, max_total: int, exclusive: bool) -> bool:
+    """Whether this message is the signed-in user's own yes to exactly this spending limit. Decided here
+    from what was stored before the turn and what the user sent, not from what Genie says: the chat API
+    accepts only session tokens, and no agent credential can make this change."""
+    action = claim.state.get("action") or {}
+    asked = action.get("data") or {}
+    prompt = claim.state.get("prompt_id")
+    return (
+        not claim.resync
+        and action.get("kind") == "raise_limit"
+        and asked.get("max_total") == max_total
+        and bool(asked.get("max_total_exclusive")) == exclusive
+        and bool(prompt)
+        and claim.turn.in_reply_to == prompt
+        and consent.read(claim.turn.user_text)[0] == "yes"
+    )
 
 
 class TurnRunner:
@@ -156,6 +176,15 @@ class TurnRunner:
             for type_, summary, data in translator(e, prompt_id=conv.prompt_id):
                 await self._publish(cid, turn.id, type_, summary, data)
 
+        async def approve_limit(max_total: int, exclusive: bool) -> bool:
+            if not limit_approved(claim, max_total, exclusive):
+                log.warning("a spending-limit change without a matching yes was refused")
+                return False
+            await self._db(
+                lambda db: cart_svc.approve_spending_limit(db, user_id, max_total, exclusive=exclusive)
+            )
+            return True
+
         try:
             raw, token_id = await self._db(lambda db: auth_svc.mint_genie_token(db, user_id))
             async with self.connect(raw) as gw:
@@ -167,6 +196,7 @@ class TurnRunner:
                     message_id=turn.client_message_id,
                     in_reply_to=turn.in_reply_to,
                     sink=sink,
+                    approve_limit=approve_limit,
                 )
             codes = [e.data.get("code") for e in result.events if e.type == "error"]
             failed = [c for c in codes if c in FAILED_CODES]

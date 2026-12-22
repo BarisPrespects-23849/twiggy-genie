@@ -1,13 +1,22 @@
 """Gemini provider mapping (offline: SDK types only, a fake client, no network) and intent extraction."""
 
 import json
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from google.genai import errors, types
 
 from app.genie.extraction import INTENT_SCHEMA, Context, ExtractionError, build_request, parse
 from app.genie.llm import LLMRequest, Message, ProviderError, ToolCall, ToolSpec
-from app.genie.providers.gemini import GeminiProvider, classify, from_response, to_config, to_contents
+from app.genie.providers.gemini import (
+    GeminiProvider,
+    _server_ms,
+    classify,
+    from_response,
+    to_config,
+    to_contents,
+)
 
 CTX = Context(diet="veg", allergens=("peanut",), city="Bengaluru", budget=500, cart=("1 x Masala Dosa",))
 
@@ -177,3 +186,16 @@ def test_the_intent_has_no_field_that_could_grant_consent():
     props = set(INTENT_SCHEMA["properties"])
     assert "claims_preapproval" in props
     assert not props & {"confirmed", "approved", "confirmation", "place_order", "skip_confirmation"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "ms"),
+    [
+        ({"Server-Timing": "gfet4t7; dur=1234"}, 1234.0),
+        ({"server-timing": "gfet4t7; dur=87.5"}, 87.5),
+        ({"content-type": "application/json"}, None),
+        (None, None),
+    ],
+)
+def test_the_providers_own_time_is_read_or_reported_missing(headers: Any, ms: float | None) -> None:
+    assert _server_ms(SimpleNamespace(sdk_http_response=SimpleNamespace(headers=headers))) == ms  # type: ignore[arg-type]

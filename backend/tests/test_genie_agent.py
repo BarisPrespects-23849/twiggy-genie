@@ -24,6 +24,7 @@ import httpx
 import pytest
 import uvicorn
 from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from app.core.clock import ManualClock
 from app.genie.agent import Genie, TurnResult
@@ -35,6 +36,7 @@ from app.genie.providers.mock import ScriptedProvider
 from app.genie.state import Conversation, ConversationNotFound, ConversationStore
 from app.genie.telemetry import Telemetry
 from app.main import create_app
+from app.services import cart as cart_svc
 
 pytestmark = pytest.mark.anyio
 SECRET = re.compile(r"\b(?:cnf|ack|tg)_[A-Za-z0-9_\-]{6,}")
@@ -329,7 +331,7 @@ async def test_model_tool_loop_cannot_add_a_substitute(server: SimpleNamespace) 
         r = await chat.say(said)
         blocked = [e for e in r.events if e.type == "safety" and e.data.get("code") == "SUBSTITUTION_BLOCKED"]
         assert blocked and (await chat.tool("view_cart"))["items"] == []
-        assert r.reply == "Try the dosa."
+        assert r.reply.startswith("Try the dosa.") and "can't guarantee" in r.reply
 
 
 # ================================================================ consent
@@ -571,7 +573,7 @@ async def test_total_limit_covers_the_quantity(server: SimpleNamespace) -> None:
         )
 
 
-async def test_raising_a_limit_needs_a_yes(server: SimpleNamespace) -> None:
+async def test_raising_a_limit_needs_a_yes(server: SimpleNamespace, engine: Engine) -> None:
     brain = Brain(
         {
             "masala dosa under 300": I(
@@ -588,8 +590,24 @@ async def test_raising_a_limit_needs_a_yes(server: SimpleNamespace) -> None:
         r = await chat.say("actually up to 400 is fine, masala dosa")
         assert chat.conv.phase == "awaiting_action" and tools(r) == []
         assert chat.conv.limits.max_total == 300
-        r = await chat.say("yes")
-        assert tools(r)[0] == "clear_cart" and chat.conv.limits.max_total == 400
+        r = await chat.say("yes")  # no signed-in host behind this chat: an agent can't loosen it
+        assert "clear_cart" not in tools(r) and chat.conv.limits.max_total == 300
+        assert "signed-in app" in r.reply and "under ₹300" in r.reply
+
+        asked: list[tuple[int, bool]] = []
+
+        async def approve(amount: int, exclusive: bool) -> bool:
+            asked.append((amount, exclusive))
+            with Session(engine) as db:  # what the chat host does after checking the session and the yes
+                uid = db.scalar(text("SELECT id FROM users"))
+                cart_svc.approve_spending_limit(db, uid, amount, exclusive=exclusive)
+            return True
+
+        await chat.say("actually up to 400 is fine, masala dosa")
+        r = await chat.say("yes", approve_limit=approve)
+        assert asked == [(400, False)] and chat.conv.limits.max_total == 400
+        assert (await chat.tool("view_cart"))["items"] and "now up to ₹400" in r.reply  # the cart is kept
+        assert "clear_cart" not in tools(r)
 
 
 async def test_prompt_injection_restaurant_is_not_followed(server: SimpleNamespace) -> None:
@@ -939,7 +957,8 @@ async def test_something_cheaper_swaps_the_cart_item(server: SimpleNamespace) ->
         r = await chat.say("something cheaper")
         assert events(r, "tool_call")[0].data["args"]["strategy"] == "cheaper"
         items = (await chat.tool("view_cart"))["items"]
-        assert items and items[0]["unit_price"] <= before
+        refused = "Nothing at this restaurant is cheaper" in r.reply
+        assert items and (items[0]["unit_price"] == before if refused else items[0]["unit_price"] < before)
 
 
 async def test_tool_calls_per_turn_are_bounded(server: SimpleNamespace) -> None:

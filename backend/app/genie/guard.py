@@ -169,10 +169,8 @@ class ToolGuard:
         return args
 
     def _clear_cart(self, args: dict, origin: str, conv: Conversation, changed: list[str]) -> dict:
-        if args.get("reset_limits"):
-            a = conv.action
-            if not (a and a.kind == "raise_limit" and a.confirmed_turn == conv.turn > a.asked_turn):
-                raise GuardRejected("CONSENT_REQUIRED", "Dropping stated limits needs the user's yes first.")
+        if args.get("reset_limits"):  # Genie never needs it: a new limit is the signed-in user's to approve
+            raise GuardRejected("CONSENT_REQUIRED", "Genie does not drop limits the user stated.")
         return args
 
     def _cancel_order(self, args: dict, origin: str, conv: Conversation, changed: list[str]) -> dict:

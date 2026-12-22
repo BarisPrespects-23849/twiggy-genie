@@ -72,6 +72,7 @@ class LLMResponse:
     usage: Usage = field(default_factory=Usage)
     finish_reason: str | None = None
     latency_ms: float = 0.0
+    server_ms: float | None = None  # processing time the provider reports itself, if it does
 
 
 class ProviderError(Exception):
