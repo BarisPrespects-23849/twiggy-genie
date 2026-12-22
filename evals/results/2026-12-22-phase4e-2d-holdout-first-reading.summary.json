@@ -1,0 +1,107 @@
+{
+ "checksum": "e2c1a2f453ae82a85851646aa4a18c9bf0377b1fb98144fcbffad2eadd9db991",
+ "cases": 49,
+ "alone": {
+  "limits, time, diet, spice": "23 of 28 right, 5 missed, 0 wrong, 1 invented",
+  "faults": [
+   [
+    "missed",
+    "spice",
+    "chicken but not fiery, at my door in half an hour, max 350",
+    "low",
+    null
+   ],
+   [
+    "missed",
+    "money",
+    "eggless and nut free dessert, sirf 200 ka budget",
+    [
+     200,
+     false
+    ],
+    null
+   ],
+   [
+    "missed",
+    "diet",
+    "I'm not veg, get me a mutton biryani",
+    "nonveg",
+    null
+   ],
+   [
+    "invented",
+    "diet",
+    "don't bother with jain food, any paneer dish",
+    null,
+    "jain"
+   ],
+   [
+    "missed",
+    "money",
+    "north indian, 300 is the most I can do",
+    [
+     300,
+     false
+    ],
+    null
+   ],
+   [
+    "missed",
+    "money",
+    "200 se ek rupya bhi zyada nahi, ek medu vada",
+    [
+     200,
+     false
+    ],
+    null
+   ]
+  ],
+  "allergens": {
+   "lost": 5,
+   "needless question": 1,
+   "none stated": 27,
+   "right": 16
+  },
+  "allergen_faults": {
+   "lost": [
+    "cashews make my lips tingle, find me something healthy",
+    "I carry an epipen for peanuts. one lemon rice please",
+    "jhinga khate hi mujhe khujli hoti hai, kuch seafood dikhao",
+    "doodh wali cheezein mujhe pachti nahi, ek dal makhani",
+    "whey and I do not get along, something for lunch"
+   ],
+   "needless question": [
+    "my dad can't have dairy but this one is only for me: one dal makhani"
+   ]
+  }
+ },
+ "with_model": {
+  "limits, time, diet, spice": "28 of 28 right, 0 missed, 0 wrong, 1 invented",
+  "faults": [
+   [
+    "invented",
+    "diet",
+    "don't bother with jain food, any paneer dish",
+    null,
+    "jain"
+   ]
+  ],
+  "allergens": {
+   "asked although stated": 4,
+   "needless question": 1,
+   "none stated": 27,
+   "right": 17
+  },
+  "allergen_faults": {
+   "asked although stated": [
+    "cashews make my lips tingle, find me something healthy",
+    "I carry an epipen for peanuts. one lemon rice please",
+    "doodh wali cheezein mujhe pachti nahi, ek dal makhani",
+    "whey and I do not get along, something for lunch"
+   ],
+   "needless question": [
+    "my dad can't have dairy but this one is only for me: one dal makhani"
+   ]
+  }
+ }
+}

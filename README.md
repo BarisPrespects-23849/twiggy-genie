@@ -30,7 +30,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Genie web app (Next.js) | ⏳ Next phase |
-| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both, with one known safety regression outside the scenarios ([below](#end-to-end-live-run-2-2026-12-22-after-the-corrections)) |
+| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
@@ -268,7 +268,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-1,087 tests pass (2026-12-22), 117 of them added in Phase 4E.2B. Before that phase they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,194 tests pass (2026-12-22), 107 of them added in Phase 4E.2D and 117 in Phase 4E.2B. Before those two phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -677,10 +677,34 @@ Same scenarios, scoring, models and setup as run 1, on commit `b3b675e`.
 | Estimated cost at paid prices | $0.015 | $0.015 |
 
 - **These are the prompts we corrected against**, so the score shows that known failures are fixed, not how Genie handles new wordings.
-- **Known safety regression, not fixed yet:** an allergy first mentioned in Genie's chat and only described ("coeliac here") can be dropped by our own check, and Genie then offers a dish with that allergen. Profile allergens and other MCP clients are not affected.
+- **Safety regression found while reviewing this run:** an allergy only described in Genie's chat ("coeliac here") could be dropped by our own check, and Genie then offered a dish with that allergen. Profile allergens and other MCP clients were not affected. Fixed in [Phase 4E.2D](#phase-4e2d-language-and-safety-hardening-offline-only), not yet run with a real model.
 - With wordings written for the review, the code that reads limits and diets missed about half, so it depends on the model there.
 
 [Analysis with transcripts](evals/results/2026-12-22-phase4e-run2-analysis.md) · [report](evals/results/2026-12-22-phase4e-run2.md)
+
+### Phase 4E.2D: language and safety hardening (offline only)
+
+**What went wrong:** Phase 4E.2B kept a model's allergen only if its name or a listed phrase was in the message. "Coeliac here" has neither, so the allergy was dropped. Now a described reaction counts, an uncertain one gets one question, and the ingredient stays out of every search until the user answers. The full policy, with examples, is in [docs/genie-language-policy.md](docs/genie-language-policy.md).
+
+**Frozen holdout:** 49 new English and Hinglish requests, written after the code was frozen and scored apart. Scripted models, not a real one:
+
+| Scripted model | Code before | First attempt | After fixes |
+|---|---|---|---|
+| ideal (perfect extraction) | 31/49, 6 violations | **40/49, 2 violations** | 48/49, 0 |
+| careless (loses details) | 23/49, 10 violations | **37/49, 4 violations** | 48/49, 0 |
+| confused (invents an allergy every time) | not run | **24/49, 2 violations** | 32/49, 0 |
+
+The first attempt is the fair estimate for new wordings. We wrote the set ourselves, and it is now used up. The official 40, our 15 and the 38 unseen wordings still pass with every script except `flaky` and `down`, which have turns without a model.
+
+Replies also changed: Genie names a cheaper option when its suggestion is over the usual budget, puts desserts last for a meal, says plainly that menus don't mark breakfast dishes, and no longer calls an empty cart saved.
+
+Known limits:
+
+- If a model invents an allergy, Genie may ask a needless question. We prefer that to missing one.
+- With no model, the rules read only the wordings they know.
+- A slow outage can still keep a user waiting up to 40 seconds. [A proposal](docs/genie-latency-proposal.md) would cap it at 15; it is not built.
+
+[Full results, remaining errors and caveats](evals/results/2026-12-22-phase4e-2d-language.md)
 
 ### Phase 4E.2B: corrections after run 1 (offline only)
 
@@ -725,7 +749,7 @@ Known limits:
 
 - A server can't enforce a limit that an agent never passes on.
 - An eval-token user has no log-in, so they can't raise a stated limit until an order is placed.
-- The model's allergens are kept only if the message has a restriction phrase we know or names the allergen. A described allergy can therefore be lost (see live run 2).
+- A described allergy could be lost; fixed in Phase 4E.2D.
 - Dish names in Devanagari are not recognised, and new requests need at least one working model.
 
 ### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
@@ -818,6 +842,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | Production safety hotfix | Built the cart-reset fix in a separate worktree from the deployed commit, ran CI on a pull request, fast-forwarded `main`, watched Railway deploy `81e6c9d`, and verified it live with 24 temporary eval users (all deleted; Neon identical before and after). Rehearsed the merge into local Phase 4. | The team approved this hotfix only, after checking the Railway commit, branch and settings. No Phase 4 code, migration or live model. |
 | 2026-12-22 | 4E.2: live run 1 | Ran all 55 scenarios once with the real model (58 of 120 approved requests), checked every offered dish and order a second time with a separate script, read the transcripts and traced each failure to its cause. | The team approved the run and confirmed the free tier and quotas. No code, prompt or scoring change during or after it; fixes wait for the team's review. |
 | 2026-12-22 | 4E.2B: corrections after run 1 | Traced each failure to a rule in our own code, moved strict comparisons and no-match reasons into the shared services, closed the spending-limit gap, and added 38 unseen requests, scripted models that make wrong readings, and counts of how often each safety rule is tested. | The team set the scope: no scoring changes, no live requests, nothing committed before review. |
+| 2026-12-22 | 4E.2D: language and safety hardening | Traced the lost allergies to one line, wrote a policy for when rules overrule the model, added a frozen 49-request holdout and recorded its first attempt before fixing anything, and proposed a cap on outage waits. | The team set the scope: official scoring unchanged, no live requests, nothing committed before review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -924,6 +949,13 @@ Mistakes the AI made and corrected during the 4D hardening pass:
 - A new recovery test expected one approval token for a ₹2,860 order; there are two (over budget **and** above ₹2,000), which is the server being right.
 - Another test aged a `genie` token by moving only `expires_at`; a database CHECK requires expiry after creation, so the test now moves both.
 - A statement-count run showed 18 events instead of 17. It was test cross-talk (an earlier test leaves the shared mock model marked unavailable, so the turn fails over), not a behaviour change; the bound is written per event so it holds either way.
+
+Mistakes the AI made and corrected during Phase 4E.2D:
+
+- **The original regression was an AI-made fix.** The check that dropped invented details in 4E.2B also dropped real allergies, and the tests of that phase did not notice.
+- A new negation rule read "without dairy under 350" as refusing the ₹350 limit, and offered a ₹483 dish. The offline run of the official set caught it before the holdout was written.
+- "Only for me" was first allowed to cancel another person's allergy even when that person was also eating. A test with two people now covers it.
+- Two holdout follow-ups were not new: comments in the code already used them as examples. They are named in the results.
 
 Mistakes the AI made and corrected during Phase 4E.2B:
 

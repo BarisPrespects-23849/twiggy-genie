@@ -1,0 +1,30 @@
+{
+ "checksum": "e2c1a2f453ae82a85851646aa4a18c9bf0377b1fb98144fcbffad2eadd9db991",
+ "cases": 49,
+ "alone": {
+  "limits, time, diet, spice": "27 of 28 right, 1 missed, 0 wrong, 0 invented",
+  "faults": [
+   [
+    "missed",
+    "diet",
+    "I'm not veg, get me a mutton biryani",
+    "nonveg",
+    null
+   ]
+  ],
+  "allergens": {
+   "none stated": 28,
+   "right": 21
+  },
+  "allergen_faults": {}
+ },
+ "with_model": {
+  "limits, time, diet, spice": "28 of 28 right, 0 missed, 0 wrong, 0 invented",
+  "faults": [],
+  "allergens": {
+   "none stated": 28,
+   "right": 21
+  },
+  "allergen_faults": {}
+ }
+}

@@ -977,7 +977,18 @@ On Neon from Singapore each statement costs a few milliseconds; real model laten
 - The live deployment has neither the 4D migration nor the code. Deploying needs the reviewed migration on Neon, the grants re-applied and a redeploy.
 - No live model has been measured through the API (`GENIE_LLM_ENABLED` is off by default; without a model, Genie runs its deterministic path only).
 
-## Evaluation harness (Phases 4E.1 and 4E.2B)
+## Genie: rules versus model (Phase 4E.2D)
+
+The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-language-policy.md). In short:
+
+- **Three modules, all pure.** `evidence.py` removes quotations, other people, the past and withdrawn words. `reading.py` reads limits, times, diet, spice and swaps from what is left. `safety.py` reads allergens.
+- **"No opinion" is not "no".** A reader that finds nothing leaves the model's reading in place. Only a clear statement or a clear denial overrules it.
+- **An allergen only the model saw is weighed**, not dropped: accepted, asked about, or dropped when every word of the message is explained.
+- **Open safety questions are state.** `Conversation.unconfirmed` is excluded from every search until the user answers; `pending_request` then resumes the request without another model call. Both are in the stored conversation, with no schema change.
+- **Trade-off:** more needless questions if a model invents allergies, in exchange for fewer lost ones.
+- **Nothing moved out of the server.** It still enforces diet, allergens and limits for every client. This layer only decides what Genie passes on.
+
+## Evaluation harness (Phases 4E.1, 4E.2B and 4E.2D)
 
 `backend/scripts/eval_genie.py` and `backend/scripts/genie_eval/`. Live run 1 is recorded; design and safeguards are in [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
 
@@ -994,7 +1005,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 - **The scorer is a pure function of the evidence**, so a run can be re-scored without new model requests. A safety violation outranks every other outcome, and a check that never came up is "not exercised", never a pass.
 - **Trade-off:** replies are judged partly by wording (does a refusal say so plainly?). That is brittle, but it keeps a model out of the grading; every failure is listed with its text.
 - **Committed reports never quote the dataset.** Raw evidence stays local; the summary and Markdown hide dish and restaurant names, and a test checks it.
-- **Wrong models on purpose.** Beside `ideal`, `careless`, `flaky` and `down`, the scripted model can be `hesitant` (always asks) or `confused` (invents details). `--set generalisation` plays 38 unseen wordings, never added to the official score.
+- **Wrong models on purpose.** Beside `ideal`, `careless`, `flaky` and `down`, the scripted model can be `hesitant` (always asks) or `confused` (invents details). `--set generalisation` plays 38 unseen wordings and `--set holdout` a frozen set of 49 (a test pins its checksum); neither is added to the official score.
 - **Zero violations is reported with exposure.** `coverage.py` counts the scenarios in which each rule could really have been broken.
 - **Traces.** Evaluation runs store what the model reported, what was dropped, the decision and its reason, and each tool call with the guard's verdict. No model prose, credentials or profile data. Time is split into provider, quota pacing, tools, Genie's code and delivery.
 - **Safety decisions behind the limits** are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
