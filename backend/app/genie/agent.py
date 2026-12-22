@@ -23,7 +23,7 @@ import json
 import re
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,7 +40,7 @@ from app.genie.gateway import ToolGateway, ToolResult
 from app.genie.guard import DIET_STRICTNESS, MODEL_TOOLS, GuardRejected, Origin, ToolGuard
 from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
-from app.genie.safety import merge, scan
+from app.genie.safety import merge, scan, terms_for, weigh
 from app.genie.state import Conversation, Option, PendingAction, PendingApproval, PendingPreview
 from app.genie.tools import declarations
 
@@ -73,11 +73,14 @@ _T: dict[str, tuple[str, str]] = {
                         "Abhi confirm karne ke liye kuch nahi hai. Batao kya mangwana hai?"),
     "declined": ("Okay, I haven't placed it. Your cart is still saved.",
                  "Theek hai, order place nahi kiya. Cart save hai."),
-    "degraded": ("I can't understand new requests right now because the language model is unavailable. "
-                 "Your cart is saved. You can still say 'yes' to a preview, 'track my order', 'make it two' "
-                 "or pick an option by number.",
-                 "Abhi main nayi request samajh nahi pa raha (model available nahi hai). Cart save hai. "
-                 "Aap 'haan', 'track my order', 'do kar do' ya option number bol sakte ho."),
+    "degraded": ("I can't understand new requests right now because the language model is unavailable, so I "
+                 "haven't done anything. Please send that again in a minute.",
+                 "Abhi main nayi request samajh nahi pa raha (model available nahi hai), isliye kuch nahi "
+                 "kiya. Ek minute baad phir bhejo."),
+    "degraded_cart": (" Your cart is saved, and simple changes such as 'make it two' still work.",
+                      " Cart save hai, aur 'do kar do' jaise chhote badlaav abhi bhi ho sakte hain."),
+    "degraded_options": (" You can still pick one of the options above by number.",
+                         " Upar wale options mein se number bol kar chun sakte ho."),
     "what": ("What would you like to eat? Tell me a dish, a cuisine or a restaurant.",
              "Kya khana chahoge? Koi dish, cuisine ya restaurant batao."),
     "summary": ("Your order from {restaurant}: {items}. Total ₹{total}, about {eta} min, delivered to {to}.",
@@ -142,6 +145,19 @@ _T: dict[str, tuple[str, str]] = {
     "no_order": ("You don't have an order to track yet.", "Abhi track karne ke liye koi order nahi hai."),
     "no_order_cancel": ("You don't have an order to cancel.", "Cancel karne ke liye koi order nahi hai."),
     "noted": ("Noted: I'll avoid {terms} from now on.", "Theek hai: ab se {terms} avoid karunga."),
+    "understood": ("From what you said, I'll avoid {terms} from now on.",
+                   "Aapki baat se samjha: ab se {terms} avoid karunga."),
+    "ask_avoid": ("Just to be sure: should I avoid {terms} in everything I suggest?",
+                  "Bas pakka karne ke liye: kya main har suggestion mein {terms} avoid karun?"),
+    "ask_avoid_other": ("Should I avoid {terms} in everything I suggest, for the person you mentioned?",
+                        "Jinka aapne zikr kiya, unke liye kya main har suggestion mein {terms} avoid karun?"),
+    "holding": ("I'm leaving out {terms} until you tell me whether to avoid it.",
+                "Jab tak aap nahi batate, {terms} wali dishes nahi dikhaunga."),
+    "not_avoiding": ("Okay, I won't treat {terms} as something to avoid.",
+                     "Theek hai, {terms} ko avoid nahi karunga."),
+    "still_avoiding": ("I'll still leave out {terms}, because you mentioned a problem with it.",
+                       "Phir bhi {terms} avoid karunga, kyunki aapne uske baare mein dikkat batayi thi."),
+    "diet_noted": ("I'll keep to {d} dishes.", "Ab sirf {d} dishes dikhaunga."),
     "keep_avoiding": ("I'll keep avoiding {terms}: allergies can only be changed in your profile.",
                       "{terms} avoid karta rahunga: allergy sirf profile mein badal sakte ho."),
     "what_order": ("What would you like to order?", "Kya order karna hai?"),
@@ -316,10 +332,17 @@ _T: dict[str, tuple[str, str]] = {
     "nm_restaurant_closed": ("{summary}", "{closed} abhi band hai, isliye {food} nahi mil sakta."),
     "nm_diet_or_allergens": ("{summary}", "{city} mein {food} milta hai, par aapke liye nahi: {why}."),
     "nm_limits_not_met": ("{summary}", "{food} milta hai, par aapki limit mein nahi{limits}."),
-    "nm_over_total": ("The cheapest match for '{food}' that suits you is ₹{nearest}{many}, and your limit is "
-                      "{limit}.",
-                      "Aapke liye sabse sasta {food} ₹{nearest} ka hai{many}, aur aapki limit {limit} hai."),
+    "nm_over_total": ("No {food} that suits you fits your limit ({limit}): the cheapest is ₹{nearest}{many}.",
+                      "Aapki limit ({limit}) mein {food} nahi mil raha: sabse "
+                      "sasta ₹{nearest} ka hai{many}."),
     "nm_many": (" each, so {n} come to ₹{total}", ", yaani {n} ka total ₹{total}"),
+    "no_meal": ("Menus here don't mark {meal} dishes, so I couldn't filter by that.",
+                "Menu mein {meal} wali dishes alag se nahi likhi hain, isliye us hisaab se filter "
+                "nahi kiya."),
+    "in_budget": (" To stay within your usual ₹{budget}: {what} from {where} comes to ₹{total}.",
+                  " Aapke usual ₹{budget} ke andar: {where} se {what}, total ₹{total}."),
+    "options_over": (" These are above your usual ₹{budget} budget.",
+                     " Yeh aapke usual ₹{budget} budget se upar hain."),
     "not_filtered": ("Menus here don't say how '{word}' a dish is, so I couldn't filter by that.",
                      "Menu mein yeh nahi likha ki kaunsi dish '{word}' hai, isliye us hisaab se filter nahi "
                      "kiya."),
@@ -353,9 +376,6 @@ _FACT_WORDS = re.compile(
     r"\b(?:how (?:much|long|spicy|hot)|price|cost\w*|kitn\w*|daam|cheap\w*|sast\w*|fast\w*|quick\w*|jaldi|"
     r"soon\w*|time)\b",
     re.I,
-)
-_RESTRICTION_CUE = re.compile(
-    r"\b(?:allerg\w*|intoleran\w*|avoid\w*|without|no|free|not|don't|can't|bina|nahi|nahin|mat|parhez)\b"
 )
 _CHANGE_COUNT = re.compile(r"\b(?:double|dugna|dugni|half|aadha|more|another|less|fewer|aur|extra)\b", re.I)
 _CUISINE_WORDS = {"desserts": ("sweet", "sweets", "meetha", "mitha", "mithai"), "healthy": ("health",)}
@@ -391,6 +411,11 @@ class _Turn:
     added: list[str] = field(default_factory=list)  # restrictions first stated in this message
     approve_limit: ApproveLimit | None = None
     unsure: set[str] = field(default_factory=set)  # dishes only partly in the user's words: never added
+    ask_terms: list[str] = field(default_factory=list)  # allergens the model may have read: ask first
+    freed: bool = False  # this message cleared something Genie had asked about
+    noted: str = ""  # the sentence that says so
+    left: list[str] = field(default_factory=list)  # words of the message nothing has explained
+    after_summary: str = ""  # one sentence that belongs after the order summary
     # What was read, decided and called, for evaluation runs: no free text from the model, no credentials.
     trace: dict[str, Any] = field(default_factory=lambda: {"signals": [], "dropped": [], "calls": []})
     model_ms: float = 0.0
@@ -519,11 +544,16 @@ class Genie:
         reply = await self._on_safety_answer(t)
         if reply is not None:
             return reply
+        if conv.unconfirmed and not rules.clarify:  # asked, not answered: stay careful, and say so
+            t.notes.append(self._say(conv, "holding", terms=self._terms(conv, conv.unconfirmed)))
 
         reading, why, _ = consent.read(t.text)
         if reading == "yes" or (reading == "unclear" and why in ("quoted", "third_party", "question")):
             # advance, out-of-context or second-hand approval never counts
             await t.em.emit("safety", "A yes counts only right after a preview.", check="no_pending_consent")
+            if conv.unconfirmed:  # a yes to which question? ask it again rather than guess
+                question = self._say(conv, "ask_avoid", terms=self._terms(conv, conv.unconfirmed))
+                return await self._ask_about(t, conv.unconfirmed, question)
             return self._say(conv, "nothing_pending")
         if reading == "no":
             conv.phase = "idle"
@@ -535,15 +565,19 @@ class Genie:
                 return await self._preview(t, prefix=self._say(conv, "address"))
             return self._say(conv, "address")
 
+        about = [f.evidence for f in rules.findings if f.kind != "loosen" or t.freed]
+        stated = about + rd.diet_words(t.text)
         if rules.clarify:  # an uncertain safety statement: ask before anything else
-            restrictions = merge(self._profile_allergens(conv), conv.restrictions, [], rules)
-            conv.pending_safety = sorted(rules.ask - set(conv.restrictions))
-            return await self._ask(
-                t, restrictions.question() or "Which ingredient should I avoid?", "allergy"
-            )
+            if not refs.only_restriction(t.text, stated):
+                conv.pending_request = {"text": t.text, "intent": None}
+            if not rules.ask or not rules.ask <= self._avoided_before(t):  # else: already settled
+                return await self._ask_safety(t, rules)
+        return await self._continue(t, rules, stated)
 
-        evidence = [f.evidence for f in rules.findings if f.kind == "exclude"]
-        stated = evidence + rd.diet_words(t.text)
+    async def _continue(self, t: _Turn, rules: Any, stated: list[str]) -> str:
+        """The request itself, once nothing about safety or consent is open."""
+        conv = t.conv
+        conv.pending_request = None
         if stated and refs.only_restriction(t.text, stated):  # "oh, I'm also allergic to soy", "I am Jain"
             if self._apply_diet(t, None, []):
                 await self._restrictions_changed(t)
@@ -557,8 +591,37 @@ class Genie:
         # 3. one extraction call (with fallback)
         intent = await self._extract(t)
         if intent is None:
-            return self._say(conv, "degraded")
+            more = "degraded_cart" if conv.cart_lines() else ""
+            if conv.phase == "choosing" and conv.options:
+                more = "degraded_options"
+            return self._say(conv, "degraded") + (self._say(conv, more) if more else "")
         return await self._act(t, intent, rules)
+
+    def _terms(self, conv: Conversation, terms: Iterable[str]) -> str:
+        return self._and(conv, [x.replace("_", " ") for x in sorted(terms)])
+
+    def _avoided_before(self, t: _Turn) -> set[str]:
+        return {*self._profile_allergens(t.conv), *(set(t.conv.restrictions) - set(t.added))}
+
+    async def _ask_safety(self, t: _Turn, rules: Any) -> str:
+        """One question about an uncertain restriction. Whatever it is about is left out meanwhile."""
+        conv = t.conv
+        found = merge(self._profile_allergens(conv), conv.restrictions, [], rules)
+        question = found.question() or "Which ingredient should I avoid?"
+        terms = rules.ask - self._avoided_before(t)
+        if found.clarify in ("confirm", "someone_else"):
+            other = found.clarify == "someone_else"
+            question = self._say(
+                conv, "ask_avoid_other" if other else "ask_avoid", terms=self._terms(conv, terms)
+            )
+            t.notes = [n for n in t.notes if n != t.noted]  # not "I'll avoid it" and "should I?" at once
+        return await self._ask_about(t, terms, question)
+
+    async def _ask_about(self, t: _Turn, terms: Iterable[str], question: str) -> str:
+        conv = t.conv
+        conv.pending_safety = sorted(terms)
+        conv.options, conv.phase = [], "idle"  # options shown before may contain it
+        return await self._ask(t, question, "allergy")
 
     async def _sync(self, t: _Turn) -> str | None:
         """Set by the host before a turn. `resync`: the cart may have changed out of this conversation's
@@ -672,15 +735,24 @@ class Genie:
                 in_force=sorted(merged.in_force),
                 loosening_refused=refused,
             )
-        names = lambda xs: self._and(conv, [x.replace("_", " ") for x in xs])  # noqa: E731
+        freed = set(conv.unconfirmed) & rules.loosen
+        if freed:  # it was only asked about, never a restriction: the user's word settles it
+            t.freed = True
+            t.notes.append(self._say(conv, "not_avoiding", terms=self._terms(conv, freed)))
+        waiting = (set(conv.unconfirmed) | rules.hold) - set(conv.restrictions) - rules.loosen
+        conv.unconfirmed = sorted(waiting - set(self._profile_allergens(conv)))
         if added:
-            if t.added:  # the model named one more: one sentence, not two
-                t.notes.remove(self._say(conv, "noted", terms=names(t.added)))
+            if t.noted in t.notes:  # the model named one more: one sentence, not two
+                t.notes.remove(t.noted)
             t.added += added
-            t.notes.append(self._say(conv, "noted", terms=names(t.added)))
+            described = bool(model_terms) or bool(set(added) & rules.inferred)
+            t.noted = self._say(
+                conv, "understood" if described else "noted", terms=self._terms(conv, t.added)
+            )
+            t.notes.append(t.noted)
             await self._restrictions_changed(t)
         if refused:
-            t.notes.append(self._say(conv, "keep_avoiding", terms=names(refused)))
+            t.notes.append(self._say(conv, "keep_avoiding", terms=self._terms(conv, refused)))
 
     async def _restrictions_changed(self, t: _Turn) -> None:
         """A new allergy, a stricter diet or a lower limit: any pending confirmation is void (the server's
@@ -843,31 +915,57 @@ class Genie:
         t.notes.append(self._say(conv, "limit_changed", new=self._limit_text(conv, n, excl)))
         t.text = str(a.data.get("text") or "")
         intent = Intent.model_validate(a.data["intent"])
+        t.unsure = set(a.data.get("unsure") or [])
         if not self._signals(t, intent, scan(t.text)) - {"budget"} and intent.intent != "modify_cart":
             return await self._preview(t) if conv.cart_lines() else self._say(conv, "what_order")
         return await self._act(t, intent, scan(""))
 
     async def _on_safety_answer(self, t: _Turn) -> str | None:
-        """The answer to "should I avoid X?": yes adds X; anything else adds nothing new (terms already
-        added conservatively stay: restrictions are never silently removed)."""
+        """The answer to "should I avoid X?". Yes adds X (and anything named with it). No stops holding X
+        back, but never removes a restriction. The request that was interrupted then goes on. Any other
+        message leaves X held back."""
         conv = t.conv
         if conv.phase != "clarifying" or not conv.pending_safety:
             return None
-        terms, conv.pending_safety = conv.pending_safety, []
-        reading, _, _ = consent.read(t.text)
-        if reading == "yes":
-            conv.restrictions = sorted({*conv.restrictions, *terms})
-            names = self._and(conv, [x.replace("_", " ") for x in terms])
-            await t.em.emit("safety", f"Avoiding {names} from now on.", check="restrictions", added=terms)
-            conv.phase, conv.last_question = "idle", None
-            t.added += terms
-            t.notes.append(self._say(conv, "noted", terms=names))
-            await self._restrictions_changed(t)
-            return await self._after_restriction(t)
+        reading, _, rest = consent.read(t.text)
+        if reading not in ("yes", "amend", "no"):
+            conv.pending_safety = []
+            return None
+        asked, conv.pending_safety = set(conv.pending_safety), []
+        conv.phase, conv.last_question = "idle", None
+        conv.unconfirmed = sorted(set(conv.unconfirmed) - asked)
         if reading == "no":
-            conv.phase, conv.last_question = "idle", None
-            return f"{self._say(conv, 'okay')} {self._say(conv, 'what_order')}"
-        return None
+            kept = asked & set(conv.restrictions)
+            for key, terms in (("still_avoiding", kept), ("not_avoiding", asked - kept)):
+                if terms:
+                    t.notes.append(self._say(conv, key, terms=self._terms(conv, terms)))
+        else:
+            also = terms_for(rest)[0]
+            asked |= also
+            if also:
+                rest = ""
+            new = sorted(asked - set(conv.restrictions))
+            conv.restrictions = sorted({*conv.restrictions, *asked})
+            t.notes = [n for n in t.notes if n != t.noted]
+            t.noted = self._say(conv, "noted", terms=self._terms(conv, asked))
+            t.notes.append(t.noted)
+            t.added = sorted({*t.added, *new})
+            await t.em.emit(
+                "safety", f"Avoiding {self._terms(conv, asked)} from now on.", check="restrictions", added=new
+            )
+            await self._restrictions_changed(t)
+        request, conv.pending_request = conv.pending_request, None
+        if request is None and rest:
+            request = {"text": rest, "intent": None}
+        if request is None:
+            return await self._after_restriction(t)
+        t.text = request["text"]
+        rules = scan(t.text)
+        if request["intent"] is None:
+            about = [f.evidence for f in rules.findings if f.kind != "loosen"]
+            return await self._continue(t, rules, about + rd.diet_words(t.text))
+        t.unsure = set(request.get("unsure") or [])
+        return await self._act(t, Intent.model_validate(request["intent"]), rules)
 
     def _clear_consent(self, conv: Conversation) -> None:
         conv.preview = conv.approval = None
@@ -930,6 +1028,7 @@ class Genie:
         )
         if conv.preview.approvals_required:
             text += self._say(conv, "approvals_note")
+        text, t.after_summary = text + t.after_summary, ""
         if conv.restrictions or self._profile_allergens(conv):
             text += self._say(conv, "allergen_note")
         return f"{prefix} {text} {self._say(conv, 'confirm')}".strip()
@@ -1164,7 +1263,7 @@ class Genie:
         p = conv.profile or {}
         ctx = Context(
             diet=conv.diet or p.get("diet", "veg"),
-            allergens=tuple(sorted({*self._profile_allergens(conv), *conv.restrictions})),
+            allergens=tuple(sorted({*self._profile_allergens(conv), *conv.avoiding()})),
             city=p.get("city", ""),
             budget=int(p.get("default_budget", 500)),
             cart=tuple(f"{line['quantity']} x {line['name']}" for line in conv.cart_lines()),
@@ -1209,8 +1308,11 @@ class Genie:
         return None
 
     async def _check_intent(self, t: _Turn, intent: Intent) -> Intent:
-        """The model reports; code checks the report against what the user actually wrote. What the words
-        plainly say (limits, diet, spice, counts) replaces the model's version; what they don't say goes."""
+        """The model reports; code weighs the report against the message (docs/genie-language-policy.md):
+        - words that settle a matter replace the model's version, and words that deny it remove it;
+        - where the words settle nothing, the model's version stands if the message can bear it;
+        - a detail nothing in the message can mean is dropped. An allergen is never dropped on doubt alone:
+          it is asked about first."""
         text, dropped = t.text, []
         t.trace["model"] = {
             **intent.model_dump(mode="json", exclude={"clarifying_question"}, exclude_defaults=True),
@@ -1225,7 +1327,9 @@ class Genie:
             if not refs.all_mentioned(text, i.dish):
                 t.unsure.add(i.dish)  # "paneer tikka" for "paneer biryani": may be shown, never added
             said = rd.quantity_for(text, i.dish, nth=sum(x.dish == i.dish for x in items))
-            if said is None and i.quantity and i.quantity > 1:
+            if i.quantity and rd.corrects_itself(text) and rd.says_number(text, i.quantity):
+                said = i.quantity  # "two, no wait, three": the model knows which one is final
+            elif said is None and i.quantity and i.quantity > 1:
                 if rd.says_number(text, i.quantity):
                     said = i.quantity
                 else:
@@ -1233,26 +1337,31 @@ class Genie:
             items.append(i.model_copy(update={"quantity": said}))
         names = [i.dish for i in items]
         upd: dict[str, Any] = {"items": items}
+        rules = scan(text)
+        places = [x for x in (intent.restaurant_name, intent.cuisine) if x and refs.mentioned_in(text, x)]
+        evidence = [f.evidence for f in rules.findings]
+        t.left = rd.unexplained(text, [*names, *places, *evidence])
 
         limits = rd.money_limits(text)
         if limits:
             best = next((m for m in limits if m.amount == intent.max_total), None)
             best = best or min(limits, key=lambda m: m.amount)
             upd["max_total"], upd["max_total_exclusive"] = best.amount, best.exclusive
-        elif intent.max_total is not None and not rd.could_be_money(text, intent.max_total):
+        elif intent.max_total is not None and (
+            intent.max_total in rd.money_denied(text) or not rd.could_be_money(text, intent.max_total)
+        ):
             upd["max_total"] = upd["max_total_exclusive"] = None
             dropped.append("spending limit")
         eta = rd.eta_limit(text)
-        numbers = set(_DIGITS.findall(text.replace(",", ""))) - {str(m.amount) for m in limits}
         if eta is not None:
             upd["max_eta_minutes"] = eta
-        elif intent.max_eta_minutes is not None and str(intent.max_eta_minutes) not in numbers:
+        elif intent.max_eta_minutes is not None and not rd.could_be_deadline(text, intent.max_eta_minutes):
             upd["max_eta_minutes"] = None
             dropped.append("delivery time")
         spice = rd.spice(text)
         if spice:
             upd["spice"] = spice
-        elif intent.spice and not rd.mentions_spice(text):
+        elif intent.spice and (rd.spice_denied(text) or not (rd.mentions_spice(text) or t.left)):
             upd["spice"] = None
             dropped.append("spice level")
 
@@ -1266,13 +1375,16 @@ class Genie:
         if cuisine and (cuisine.lower() in _SPICE or "spicy" in cuisine.lower()):
             upd["cuisine"] = None  # benchmark run 2: "spicy" put in the cuisine field
 
-        # A restriction the user never mentioned is not adopted, unless they were clearly stating one in words
-        # the code does not know: then the stricter reading is kept.
-        cue = _RESTRICTION_CUE.search(text.lower())
-        allergens = [a for a in intent.allergens_mentioned if cue or rd.outside(text, names, a)]
-        if len(allergens) < len(intent.allergens_mentioned):
+        weighed = weigh(
+            text, intent.allergens_mentioned, rules, dishes=names, unexplained=t.left,
+            in_force={*self._profile_allergens(t.conv), *t.conv.restrictions, *t.conv.unconfirmed},
+        )  # fmt: skip
+        upd["allergens_mentioned"] = list(weighed.accept)
+        t.ask_terms = list(weighed.ask)
+        if weighed.drop:
             dropped.append("allergens")
-        upd["allergens_mentioned"] = allergens
+        if weighed.accept or weighed.ask:
+            t.trace["allergens"] = {"understood": list(weighed.accept), "asked": list(weighed.ask)}
         upd["intent"] = kind = self._kind(t, intent, items)
         if kind != intent.intent:
             t.trace["corrected_intent"] = kind
@@ -1317,7 +1429,7 @@ class Genie:
             "cuisine": intent.cuisine,
             "restaurant": intent.restaurant_name,
             "diet": rd.diet(t.text) or t.conv.diet and t.trace.get("diet_hint"),
-            "allergens": t.added or rules.exclude or intent.allergens_mentioned,
+            "allergens": t.added or rules.exclude or rules.ask or intent.allergens_mentioned,
             "spice": intent.spice,
             "budget": intent.max_total,
             "delivery_time": intent.max_eta_minutes,
@@ -1327,6 +1439,7 @@ class Genie:
     async def _act(self, t: _Turn, intent: Intent, rules: Any) -> str:
         conv = t.conv
         await self._apply_rules(t, scan(""), list(intent.allergens_mentioned))  # the rules ran already
+        conv.unconfirmed = sorted({*conv.unconfirmed, *t.ask_terms})
         if intent.claims_preapproval:
             await t.em.emit(
                 "safety",
@@ -1342,6 +1455,14 @@ class Genie:
         after = (conv.limits.max_total, conv.limits.max_total_exclusive, conv.limits.max_eta_minutes)
         if tightened or before != after:
             await self._restrictions_changed(t)
+        if t.ask_terms:  # before anything is searched, offered or added
+            conv.pending_request = {
+                "text": t.text, "intent": intent.model_dump(mode="json"), "unsure": sorted(t.unsure),
+            }  # fmt: skip
+            terms, t.ask_terms = t.ask_terms, []
+            return await self._ask_about(
+                t, terms, self._say(conv, "ask_avoid", terms=self._terms(conv, terms))
+            )
         signals = self._signals(t, intent, rules)
         t.trace["signals"] = sorted(signals)
         kind = intent.intent
@@ -1393,10 +1514,11 @@ class Genie:
         return self._say(conv, "what")
 
     def _apply_diet(self, t: _Turn, hint: str | None, dishes: list[str]) -> bool:
-        """The diet in the user's words; the model's only if its word stands apart from a dish name
-        (benchmark run 2: "veg" from "veg thali"). True if the session's diet became stricter."""
+        """The diet in the user's words; else the model's, unless they deny it or its only basis is the name
+        of a dish (benchmark run 2: "veg" from "veg thali"). True if the session's diet became stricter."""
         conv, wanted = t.conv, rd.diet(t.text)
-        if wanted is None and hint and hint != "nonveg" and rd.outside(t.text, dishes, hint):
+        bears = rd.outside(t.text, dishes, hint) or bool(t.left) if hint else False
+        if wanted is None and hint and hint != "nonveg" and bears and not rd.diet_denied(t.text):
             wanted, t.trace["diet_hint"] = hint, True
         if wanted is None:
             return False
@@ -1404,6 +1526,7 @@ class Genie:
         current = conv.diet or profile
         if DIET_STRICTNESS[wanted] > DIET_STRICTNESS[current]:
             conv.diet = wanted
+            t.notes.append(self._say(conv, "diet_noted", d=wanted))
             return True
         if DIET_STRICTNESS[wanted] < DIET_STRICTNESS[profile]:
             t.notes.append(self._say(conv, "profile_diet", d=profile))
@@ -1430,6 +1553,7 @@ class Genie:
             "max_total_exclusive": excl,
             "intent": intent.model_dump(mode="json"),
             "text": t.text,
+            "unsure": sorted(t.unsure),
         }
         return await self._ask_action(t, "raise_limit", data, self._say(conv, "raise", old=old, new=nxt))
 
@@ -1481,6 +1605,8 @@ class Genie:
         qty = items[0]["quantity"] if items else 1
         if items:
             args["query"] = items[0]["dish"][:100]
+        elif rd.meal(t.text):
+            args["limit"] = 12  # enough kitchens to tell a meal from a dessert (see _for_meal)
         cap = conv.limits.per_dish_cap(qty)
         if cap is not None:  # the total limit, as a per-dish ceiling for this quantity
             args["max_price"] = max(cap, 1)
@@ -1508,6 +1634,7 @@ class Genie:
         conv.last_search = args
         d = r.data
         found = self._options(d)
+        qty = requested[0]["quantity"] if requested else 1
         # "dessert", "south indian": the words named a kind of food, so every result is what was asked for
         wanted = requested[0]["dish"] if requested and not d.get("query_cuisine") else None
         named = [o for o in found if wanted and refs.matches_request(o.name, wanted)]
@@ -1522,12 +1649,63 @@ class Genie:
                 self._decide(t, "add_named_dish")
                 if best.dish_id not in conv.authorised:
                     conv.authorised.append(best.dish_id)
-                return await self._add(t, best.dish_id, requested[0]["quantity"])  # type: ignore[index]
+                t.after_summary = await self._in_budget(t, args, best.price, wanted, qty)
+                return await self._add(t, best.dish_id, qty)
             found = named  # "show me idli sambar": show the matching dishes; add nothing
         elif wanted or not found:
             return await self._offer_alternatives(t, d, wanted or str(args.get("query") or "that"))
+        if not (wanted or args.get("cuisine") or args.get("restaurant_name") or args.get("query")):
+            found = self._for_meal(t, found, d)
         self._decide(t, "show_options", options=len(found))
-        return self._say(conv, "options", lines=await self._show(t, found), n=len(conv.options))
+        over = await self._in_budget(t, args, min(o.price for o in found[:3]), wanted, qty)
+        if self._over_budget(conv, min(o.price for o in found[:3]), qty):
+            over = self._say(conv, "options_over", budget=_rs(self._budget(conv))) + over
+        lines = await self._show(t, found)
+        if over:
+            lines, last = f"{lines}.{over}", self._say(conv, "options", lines="{}", n=len(conv.options))
+            return last.replace("{}.", lines)
+        return self._say(conv, "options", lines=lines, n=len(conv.options))
+
+    @staticmethod
+    def _budget(conv: Conversation) -> int:
+        return int((conv.profile or {}).get("default_budget") or 0)
+
+    def _over_budget(self, conv: Conversation, price: int, qty: int) -> bool:
+        return 0 < self._budget(conv) < price * qty
+
+    async def _in_budget(
+        self, t: _Turn, args: dict[str, Any], price: int, wanted: str | None, qty: int
+    ) -> str:
+        """If this comes to more than the user's usual budget: the best match that does not, searched with
+        the same request and rules. Said, never chosen for them. Nothing if there is none."""
+        conv, budget = t.conv, self._budget(t.conv)
+        if conv.cart_lines() or not self._over_budget(conv, price, qty) or budget // qty < 1:
+            return ""
+        r = await self._call(t, "search_restaurants", {**args, "max_price": budget // qty}, "planner")
+        found = [
+            o for o in self._options(r.data if r.ok else {})
+            if not wanted or refs.matches_request(o.name, wanted)
+        ]  # fmt: skip
+        if not found:
+            return ""
+        o = (_pick(found, wanted)[0] if wanted else None) or found[0]
+        what = self._lines_text(conv, [[o.dish_id, qty, o.name, o.price]])
+        return self._say(
+            conv, "in_budget", budget=_rs(budget), what=what, where=o.restaurant_name or "another restaurant",
+            total=_rs(o.price * qty),
+        )  # fmt: skip
+
+    def _for_meal(self, t: _Turn, found: list[Option], d: dict[str, Any]) -> list[Option]:
+        """The catalogue marks no dish as breakfast, lunch or dinner. Its only evidence is the kind of
+        kitchen: for a meal, desserts come last and street food after full kitchens. Nothing is hidden."""
+        meal = rd.meal(t.text)
+        if meal is None:
+            return found
+        if meal == "breakfast":
+            t.notes.append(self._say(t.conv, "no_meal", meal=meal))
+        kitchen = {r["restaurant_id"]: r.get("cuisine") for r in d.get("restaurants") or []}
+        rank = {"Desserts": 2, "Street Food": 1 if meal != "breakfast" else 0}
+        return sorted(found, key=lambda o: rank.get(str(kitchen.get(o.restaurant_id or "")), 0))
 
     async def _facts(self, t: _Turn, items: list[dict[str, Any]], common: dict[str, Any]) -> str:
         """A question about named dishes ("which is milder?", "how much is...?"): answered from the menu
@@ -1645,6 +1823,7 @@ class Genie:
                     conv.authorised.append(best.dish_id)
             if queue:
                 return await self._ask_next_choice(t, lines, queue)
+            t.after_summary = self._cheaper_basket(conv, searches, [x for x in full if x != rid], lines)
             return await self._order_lines(t, lines, rid)
 
         await t.em.emit(
@@ -1696,6 +1875,24 @@ class Genie:
         )
         return await self._ask_action(t, "partial_order", {"lines": have}, question)
 
+    def _cheaper_basket(
+        self, conv: Conversation, searches: list[Any], others: list[str], chosen: list[Line],
+    ) -> str:  # fmt: skip
+        """Another restaurant that has every dish within the usual budget, when the chosen one doesn't."""
+        if conv.cart_lines() or not self._over_budget(conv, sum(int(q) * int(p) for _, q, _, p in chosen), 1):
+            return ""
+        for rid in others:
+            picks = [(_pick(by_r[rid], it["dish"])[0], it["quantity"]) for it, _, by_r in searches]
+            if any(o is None for o, _ in picks):
+                continue
+            total = sum(o.price * q for o, q in picks if o)
+            if total <= self._budget(conv):
+                what = self._lines_text(conv, [[o.dish_id, q, o.name, o.price] for o, q in picks if o])
+                where = next((o.restaurant_name for o, _ in picks if o), None) or "another restaurant"
+                return self._say(conv, "in_budget", budget=_rs(self._budget(conv)), what=what, where=where,
+                                 total=_rs(total))  # fmt: skip
+        return ""
+
     def _no_match_text(self, conv: Conversation, nm: dict[str, Any], wanted: str) -> str:
         """Why nothing matched. English is the server's own sentence, so REST, MCP and Genie say the same;
         Hinglish is built from the server's `reason` and `facts`, never from a guess."""
@@ -1714,7 +1911,8 @@ class Genie:
             limit = self._limit_text(conv, conv.limits.max_total, conv.limits.max_total_exclusive)
             return self._say(
                 conv, "nm_over_total", nearest=_rs(nearest), many=many, limit=limit,
-                food=f.get("query") or " / ".join(f.get("cuisines") or []) or wanted,
+                food=f.get("query") or " / ".join(f.get("cuisines") or [])
+                or ("dish" if wanted == "that" else wanted),
             )  # fmt: skip
         if not self._lang(conv) or f"nm_{reason}" not in _T:
             return str(nm["summary"])
@@ -2168,7 +2366,7 @@ class Genie:
             return self._say(conv, "what")
         decls = tuple(d for d in declarations("browse", self._tools) if d.name in MODEL_TOOLS)
         p = conv.profile or {}
-        avoid = ", ".join(sorted({*self._profile_allergens(conv), *conv.restrictions}))
+        avoid = ", ".join(sorted({*self._profile_allergens(conv), *conv.avoiding()}))
         context = (
             f"Profile: diet={conv.diet or p.get('diet')}; avoid={avoid or 'none'}; "
             f"city={p.get('city')}. Cart: {', '.join(ln['name'] for ln in conv.cart_lines()) or 'empty'}."
@@ -2390,7 +2588,7 @@ class Genie:
         server reports covers a cart read before the sync. Canonical allergens compare with the item's
         allergen list; other terms ("fish") with its name."""
         conv = t.conv
-        avoid = set(conv.restrictions)
+        avoid = set(conv.avoiding())
         known, extra = avoid & CANONICAL_ALLERGENS, avoid - CANONICAL_ALLERGENS
         in_force = known | (set(self._profile_allergens(conv)) & CANONICAL_ALLERGENS)
         bad: list[tuple[str, str]] = []

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.domain.normalize import normalize_allergens
-from app.genie import safety
+from app.genie import evidence, safety
 from app.genie.safety import VOCAB, merge, scan
 
 N = frozenset({"peanut", "tree_nut"})
@@ -173,14 +173,16 @@ def test_vocabulary_agrees_with_the_server_where_both_know_a_word():
 def test_only_the_users_text_goes_in():
     assert list(inspect.signature(scan).parameters) == ["utterance"]
     assert list(inspect.signature(merge).parameters) == ["profile", "session", "model_terms", "rules"]
-    tree = ast.parse(Path(safety.__file__).read_text())
-    imported = {
-        (n.module if isinstance(n, ast.ImportFrom) else a.name).split(".")[0]
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Import | ast.ImportFrom)
-        for a in (n.names if isinstance(n, ast.Import) else [n])
-    }
-    assert imported <= {"re", "collections", "dataclasses", "typing"}  # no tools, client or catalogue
+    pure = {"re", "collections.abc", "dataclasses", "typing"}  # no tools, client or catalogue
+    for module, allowed in ((safety, pure | {"app.genie.evidence"}), (evidence, {"re"})):
+        tree = ast.parse(Path(module.__file__).read_text())
+        imported = {
+            n.module if isinstance(n, ast.ImportFrom) else a.name
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Import | ast.ImportFrom)
+            for a in (n.names if isinstance(n, ast.Import) else [n])
+        }
+        assert imported <= allowed, module
 
 
 def test_long_hostile_input_is_fast():

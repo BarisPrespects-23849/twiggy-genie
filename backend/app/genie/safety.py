@@ -11,18 +11,26 @@ Rules:
   allergies change only in the signed-in profile.
 - `merge` is a union: profile, earlier session restrictions, the model's terms and the rules' terms.
   Nothing in force is ever dropped.
-- Uncertain wording (hedges, concern, a question about an ingredient, an allergy with no ingredient,
-  a conflict) adds the restriction where it can and asks one question.
+- A restriction may be stated ("no peanuts", "allergic to milk"), or described: a reaction ("prawns give me
+  hives") or a condition with a fixed meaning ("coeliac here"). A described one is reported as `inferred`,
+  so Genie can say what it understood. Nothing here names or guesses at a medical condition.
+- Uncertain wording about the user (hedges, concern, a conflict) adds the restriction and asks one question.
+- Wording about someone else ("my son is allergic to nuts") or the past ("prawns gave me hives once") is
+  only asked about. Until it is answered the terms are held (`hold`): left out of what Genie offers, but
+  not recorded as a restriction.
+- `weigh` decides what a term reported only by the model is worth: see its docstring.
 
 Output terms are words the server's allergen normaliser accepts: its seven canonical allergens, or an
 extra name-matched term such as "fish". The server stays the only place that maps terms to dishes.
-Known limitation: Devanagari script is not recognised; the model's extraction covers it.
+Known limitation: the patterns don't read Devanagari. The model does, and `weigh` keeps what it reports.
 """
 
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
+
+from app.genie.evidence import PAST, about_other, only_for_me
 
 # User words -> terms the server accepts. Plurals are explicit; matching is whole-word.
 _GROUPS: dict[tuple[str, ...], tuple[str, ...]] = {
@@ -48,6 +56,28 @@ _GROUPS: dict[tuple[str, ...], tuple[str, ...]] = {
     ),
     ("shellfish", "fish"): ("seafood", "sea food"),
     ("fish",): ("fish", "machli", "machhli", "machhi", "macchi", "machi"),
+}  # fmt: skip
+# Foods that contain an allergen. They count only in a described reaction ("curd doesn't suit me"): "no paneer
+# please" is about paneer, and its own name is what the server then matches.
+_MADE_OF: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("dairy",): (
+        "paneer", "cheese", "curd", "dahi", "yogurt", "yoghurt", "butter", "makhan", "ghee", "cream", "malai",
+        "lassi", "khoya", "mawa", "chaas", "buttermilk", "raita", "ice cream", "whey",
+    ),
+    ("gluten",): (
+        "bread", "breads", "roti", "rotis", "naan", "naans", "chapati", "chapatis", "pasta", "pav", "paratha",
+        "parathas", "sooji", "suji", "rava", "semolina", "barley", "rye", "flour",
+    ),
+    ("soy",): ("soy sauce", "edamame", "miso"),
+    ("egg",): ("omelette", "omelettes", "omelet", "mayo", "mayonnaise"),
+    ("shellfish",): ("clams", "mussels", "oysters", "scallops"),
+    ("peanut",): ("chikki", "satay"),
+}  # fmt: skip
+MADE_OF: dict[str, tuple[str, ...]] = {w: terms for terms, words in _MADE_OF.items() for w in words}
+# Words that mean "this ingredient is out" by definition. Only the ingredient is used or repeated.
+_CONDITION: dict[str, tuple[str, ...]] = {
+    "coeliac": ("gluten",), "celiac": ("gluten",), "coeliacs": ("gluten",), "celiacs": ("gluten",),
+    "vegan": ("dairy", "egg"), "vegans": ("dairy", "egg"),
 }  # fmt: skip
 VOCAB: dict[str, tuple[str, ...]] = {w: terms for terms, words in _GROUPS.items() for w in words}
 
@@ -80,7 +110,63 @@ _ITEM_ANY = f"(?:{_TERM}|{_WORD})"
 _LIST_ANY = f"{_DET}{_ITEM_ANY}(?:{_CONJ}{_DET}{_ITEM_ANY})*"
 _NAHI = r"(?:nahi|nahin|nai|nhi)"
 
+_FOOD = (
+    _B
+    + "(?:"
+    + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in sorted([*VOCAB, *MADE_OF], key=len, reverse=True))
+    + ")"
+    + _E
+)
+_FOODS = f"{_DET}{_FOOD}(?:{_CONJ}{_DET}{_FOOD})*"
+_WHOM = r"(?:me|us|him|her|them|(?:my|his|her|our)\s+\w+)"
+_BAD = (  # how a body reacts
+    r"(?:sick|ill|hives|rash\w*|itch\w*|swell\w*|swollen|tingl\w*|numb\w*|"
+    r"bloat\w*|nause\w*|queasy|vomit\w*|throw(?:ing)? up|"
+    r"puk\w+|cramp\w*|wheez\w*|breath\w*|sneez\w*|headaches?|migraines?|diarrh\w*|loose motions?|reactions?|"
+    r"react\w*|anaphyla\w*|hospital|emergency|unwell|break(?:ing)? out|gas|acidity|"
+    r"heartburn|stomach[ -]?aches?|"
+    r"tummy|pain|aches?|trouble|terrible|awful|worse|suffer\w*|regret|runs?|flare\w*|clos\w+ up|tight\w*)"
+)
+_BAD_HI = (
+    r"(?:dikkat|takleef|pareshani|problem|ulti\w*|khujli|sujan|soojan|dard|gas|acidity|kharab|bimar|beemar|"
+    r"reaction|rash\w*|bigad\w*|phool\w*|allergy|jalan|chakkar)"
+)
+_OFTEN = r"(?:(?:always|usually|really|often|sometimes|just|only|still|tends? to|will|can|both|all)\s+)*"
+_DESCRIBED = [
+    rf"{_B}(?:whenever|when|if|every\s+time|after|once)\s+(?:(?:i|we|he|she|they)\s+)?(?:eat|eats|have|has|drink|"
+    rf"eating|having|drinking|touch)\s+(?P<list>{_FOODS})\s*,?\s+(?:[\w']+\s+){{0,4}}?{_BAD}{_E}",
+    rf"(?P<list>{_FOODS})\s+{_OFTEN}(?:gives?|gave|giving|makes?|made|making|leaves?|left|sends?|sent|gets?|got|"
+    rf"puts?|landed)\s+{_WHOM}\s+(?:[\w']+\s+){{0,4}}?{_BAD}",
+    rf"(?P<list>{_FOODS})\s+{_OFTEN}(?:upsets?|irritates?|bothers?|triggers?|disagrees?\s+with|hurts?|kills?|"
+    rf"messe?s?\s+(?:up|with)|aggravates?|wrecks?|causes?|(?:don't|dont|doesn't|doesnt|do\s+not|does\s+not|never)"
+    rf"\s+(?:agrees?\s+with|suits?|sits?\s+(?:well|right)\s+with|(?:go|goes)\s+(?:down\s+)?well\s+with))\s+{_WHOM}",
+    rf"{_B}{_BAD}{_E}\s+(?:[\w']+\s+){{0,4}}?(?:with|from|after|to|if|when|whenever|every\s+time|because\s+of|over)\s+"
+    rf"(?:(?:i|we|he|she|they|you)\s+)?(?:(?:eat|eats|have|has|had|touch|drink|eating|having|drinking)\s+)?"
+    rf"(?P<list>{_FOODS})",
+    rf"(?P<list>{_FOODS})\s+(?:khane\s+|khaane\s+|peene\s+|kha\s+)?(?:se|ke|kar|khake|khaake|khakar)\s+"
+    rf"(?:[\w']+\s+){{0,4}}?{_BAD_HI}{_E}(?!\s+{_NAHI})",
+    rf"(?P<list>{_FOODS})\s+(?:[\w']+\s+){{0,3}}?(?:suit|hazam|digest|pach\w*|raas|sahan|bardasht)\s+(?:hi\s+)?{_NAHI}",
+    rf"(?P<list>{_FOODS})\s+(?:[\w']+\s+)?{_NAHI}\s+(?:pach\w*|hazam)",
+    rf"(?P<list>{_FOODS})\s+(?:and|aur|&)\s+(?:i|me|my\s+\w+)\s+(?:don't|dont|do\s+not|never)\s+"
+    rf"(?:get\s+(?:along|on)|agree|mix)",
+    rf"{_B}(?:epi-?\s?pens?|auto-?\s?injectors?|antihistamines?)\s+(?:for|because\s+of|in\s+case\s+of)\s+"
+    rf"(?P<list>{_FOODS})",
+    rf"(?P<list>{_FOODS})\s+(?:kha\w*|pee\w*)\s+(?:hi|par|pe|ke\s+baad)\s+(?:[\w']+\s+){{0,4}}?{_BAD_HI}{_E}"
+    rf"(?!\s+{_NAHI})",
+    rf"{_B}(?:can't|cannot|cant|not\s+able\s+to|unable\s+to|struggle\s+to|have\s+trouble)\s+(?:digest\w*|"
+    rf"tolerate|process|stomach|go\s+near)\s+(?P<list>{_FOODS})",
+]
 _LOOSEN = [
+    rf"{_B}(?:nobody|no\s+one|none\s+of\s+us)\s+(?:[\w']+\s+){{0,3}}?(?:allergic|intolerant|sensitive)\s+(?:to|of)\s+"
+    rf"(?P<list>{_LIST})",
+    # "don't skip the egg", "can't live without cheese", "milk doesn't upset me", "no nut allergy"
+    rf"{_B}(?:don't|dont|do\s+not|never|no\s+need\s+to|needn't)\s+(?:skip|exclude|leave\s+out|remove|hold|omit)\s+"
+    rf"(?P<list>{_LIST})",
+    rf"{_B}(?:can't|cannot|cant|won't|never)\s+(?:live|do|go|survive|eat)\s+without\s+(?P<list>{_LIST})",
+    rf"(?P<list>{_LIST})\s+(?:never|(?:don't|dont|doesn't|doesnt|do\s+not|does\s+not))\s+(?:upset|bother|make|give|"
+    rf"hurt|affect|cause|trigger)\w*",
+    rf"{_B}(?:no|not\s+a|don't\s+have\s+(?:a|an|any)|have\s+no|nobody\s+\w+\s+has\s+an?)\s+(?P<list>{_LIST})\s+"
+    rf"(?:allergy|allergies|intolerance)",
     rf"\b(?:not|no longer|never|isn't|am not|i'm not|im not|not really)\s+(?:been\s+)?(?:allergic|intolerant|sensitive)\s*(?:to|of)?\s+(?P<list>{_LIST})",  # noqa: E501
     rf"(?P<list>{_TERM}(?:\s+(?:and|aur|or|ya)\s+{_TERM})?)\s+(?:is\s+|are\s+|bhi\s+|to\s+)?(?:fine|ok|okay|alright|all right|allowed|no problem|not a problem|chalega|chalegi|chalenge|chalta hai|chalti hai|chal jayega|theek hai|thik hai|theek h|thik h){_E}",  # noqa: E501
     rf"\b(?:i\s+)?can\s+(?:eat|have|take)\s+(?P<list>{_LIST})",
@@ -97,7 +183,7 @@ _EXCLUDE_ANY = [  # an explicit allergy preposition may name any ingredient
 _EXCLUDE = [
     rf"\b(?:allergic|allergy|allergies|intolerant|intolerance)\s+(?:hai\s+|h\s+)?(?P<list>{_LIST})",
     rf"(?P<list>{_LIST})\s*-?\s*(?:se\s+|ka\s+|ki\s+|ke\s+|ko\s+)?(?:bhi\s+)?(?:allergy|allergies|allergic|intolerance|intolerant)",  # noqa: E501
-    rf"\b(?:no|without|avoid|avoiding|skip|exclude|excluding|minus|zero|nothing with|nothing containing|free of|free from|hold the|keep away|leave out)\s+(?P<list>{_LIST})",  # noqa: E501
+    rf"\b(?:no|without|avoid|avoiding|skip|exclude|excluding|minus|zero|nothing with|nothing containing|free of|free from|hold the|keep away from|keep away|stay away from|stay off|steer clear of|leave out)\s+(?:anything\s+(?:with|containing|made with|that has)\s+)?(?P<list>{_LIST})",  # noqa: E501
     rf"\b(?:can't|cannot|can not|cant|don't|dont|do not|won't|wont|shouldn't|must not|never|doesn't|does not)\s+(?:eat|have|take|want|add|put|use|include|digest|tolerate|handle|consume|like)\s+(?P<list>{_LIST})",  # noqa: E501
     rf"(?P<list>{_LIST})\s*-?\s*free{_E}",
     rf"{_B}(?P<list>eggs?)less{_E}",
@@ -108,25 +194,41 @@ _EXCLUDE = [
     rf"(?P<list>{_LIST})\s+se\s+(?:door|dur|parhez|parhej|bachna|bachke)",
     rf"(?P<list>{_LIST})\s+(?:is|are)\s+(?:not\s+(?:ok|okay|fine|allowed|good)|a\s+no|off[\s\-]limits|banned|forbidden){_E}",  # noqa: E501
 ]
+_STATEMENTS = (0, 1, 3)  # of _EXCLUDE: about a person. The rest say what the food must be, whoever eats it.
+_FREE_QUESTION = re.compile(  # "is it gluten free?" asks; "gluten free food?" is a request
+    rf"{_B}(?:is|are|was)\s+(?:it|this|that|they|these|those|the\s+[a-z ]{{2,30}}?|your\s+[a-z ]{{2,30}}?)\s+"
+    rf"(?P<list>{_TERM})\s*-?\s*free{_E}"
+)
 _PRESENCE = [  # a question about an ingredient: ask, do not add
     rf"\b(?:does|do|will|is there|are there)\s+(?:it|this|that|they|these|those|the\s+[a-z]+|any)?\s*(?:have|has|contain|contains|include|includes|come with)\s+(?:any\s+)?(?P<list>{_LIST})",  # noqa: E501
     rf"\b(?:isme|is me|ismein|ismein|usme|usmein|is mein)\s+(?:koi\s+)?(?P<list>{_LIST})\s+(?:hai|h|to nahi|nahi hai)",  # noqa: E501
     rf"(?P<list>{_LIST})\s+(?:hai|to nahi hai)\s+kya{_E}",
 ]
-_HEDGE = re.compile(
-    r"\b(?:maybe|might|may be|i think|not sure|kind of|kinda|sort of|slightly|a bit|a little|thoda|thodi|"
-    r"shayad|possibly|probably|mild|mildly)\b"
+_HEDGE = re.compile(r"\b(?:maybe|might|may be|i think|not sure|shayad|possibly|probably)\b")
+# These hedge an allergy only right beside it: "no nuts, a bit spicy" is not a hedge.
+_WEAK_HEDGE = re.compile(
+    r"\b(?:kind of|kinda|sort of|slightly|a bit|a little|thoda|thodi|mild|mildly)\b(?:\s+[\w']+){0,2}\s*$"
 )
 _CONCERN = re.compile(
     r"\b(?:careful|dhyan|sensitive|sensitivity|reaction|react|reacts|issue|issues|problem|problems|"
     r"trouble|dikkat|takleef|upset)\b"
 )
 _ALLERGY_WORD = re.compile(r"\b(?:allerg\w*|intoleran\w*)")
+_NO_ALLERGY = re.compile(
+    r"\b(?:no|not|never|zero|without|don't have|dont have|haven't|nobody|"
+    r"koi)\b[^.;,]{0,25}\b(?:allerg\w*|intoleran\w*)"
+    rf"|\b(?:allergy|allergies)\s+{_NAHI}\b"
+)
+_ONCE = re.compile(r"\b(?:was|were|used to be|had)\s+(?:\w+\s+){0,2}$")
+_ONCE_AFTER = re.compile(r"^\s*(?:as a (?:kid|child|baby)|any\s?more|once|in childhood|when i was)\b")
 _PRECEDING_EXCLUSION = re.compile(r"\b(?:no|without|avoid|avoiding|bina|skip)\s+$")
 _SPLIT = re.compile(r"[.;!?\n]+|\s(?:but|however|lekin|magar|par|although|though|except|whereas)\s")
 _CONTINUES = re.compile(r"^\s*(?:and|also|aur|plus|or|nor|bhi)\b")
 
 _L = [re.compile(p) for p in _LOOSEN]
+_D = [re.compile(p) for p in _DESCRIBED]
+_CONDITION_RE = re.compile(rf"{_B}(?:{'|'.join(_CONDITION)}){_E}")
+_FOOD_RE = re.compile(_FOOD)
 _XA = [re.compile(p) for p in _EXCLUDE_ANY]
 _X = [re.compile(p) for p in _EXCLUDE]
 _P = [re.compile(p) for p in _PRESENCE]
@@ -134,12 +236,14 @@ _TERM_RE = re.compile(_TERM)
 _CONJ_RE = re.compile(_CONJ)
 _DET_RE = re.compile(r"^" + _DET)
 
-Clarify = Literal["which_allergen", "confirm", "quoted", "conflict", "too_many", "unrecognised"]
+Clarify = Literal[
+    "which_allergen", "confirm", "quoted", "conflict", "someone_else", "too_many", "unrecognised"
+]
 
 
 @dataclass(frozen=True)
 class Finding:
-    kind: Literal["exclude", "loosen", "confirm", "question", "quoted", "which"]
+    kind: Literal["exclude", "inferred", "loosen", "confirm", "question", "quoted", "which", "other"]
     terms: tuple[str, ...]
     evidence: str  # the user's own words that triggered it
 
@@ -151,6 +255,10 @@ class SafetyScan:
     ask: frozenset[str]  # terms to confirm with the user
     clarify: Clarify | None
     findings: tuple[Finding, ...]
+    inferred: frozenset[str] = (
+        frozenset()
+    )  # the part of `exclude` that was described, not named as an allergy
+    hold: frozenset[str] = frozenset()  # the part of `ask` to leave out of every offer until it is answered
 
 
 @dataclass(frozen=True)
@@ -169,6 +277,7 @@ class Restrictions:
             None: None,
             "which_allergen": "Which ingredient are you allergic to, so I can avoid it?",
             "confirm": f"Just to be safe: should I avoid {names} in everything I suggest?",
+            "someone_else": f"Should I avoid {names} in everything I suggest, for the person you mentioned?",
             "quoted": f"The text you quoted mentions {names}. Should I avoid {names} for you?",
             "conflict": f"I heard both 'avoid' and 'fine' for {names}. Should I keep avoiding {names}?",
             "too_many": "That is a lot of ingredients to avoid. Which ones matter most?",
@@ -214,14 +323,46 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
     exclude: set[str] = set()
     loosen: set[str] = set()
     ask: set[str] = set()
+    inferred: set[str] = set()
+    hold: set[str] = set()
     clarify: list[Clarify] = []
     previous_excluded = False
+
+    def aside(work: str, m: re.Match[str]) -> Clarify | Literal["not_needed"] | None:
+        """Why a statement is not about this user now: it is someone else's, or it is in the past."""
+        if about_other(work[: m.end()]):
+            return "not_needed" if only_for_me(text) else "someone_else"
+        near = work[max(0, m.start() - 25) : m.start()]
+        if PAST.search(m.group(0)) or _ONCE.search(near) or _ONCE_AFTER.search(work[m.end() :]):
+            return "confirm"
+        return "confirm" if re.search(r"\b(?:gave|made|left|sent|got|landed)\b", m.group(0)) else None
+
+    work, hedged = "", False
+    seg_excluded: set[str] = set()
+
+    def take(m: re.Match[str], known: set[str], *, described: bool = False, person: bool = True) -> None:
+        nonlocal work, hedged
+        why = aside(work, m) if person else None
+        if why == "not_needed":  # the user says the food is not for that person
+            findings.append(Finding("other", tuple(sorted(known)), m.group(0)))
+        elif why is not None:
+            hold.update(known)
+            ask.update(known)
+            clarify.append(why)
+            findings.append(Finding("other", tuple(sorted(known)), m.group(0)))
+        else:
+            seg_excluded.update(known)
+            if described:
+                inferred.update(known)
+            hedged = hedged or bool(_WEAK_HEDGE.search(work[: m.start()]))
+            kind = "inferred" if described else "exclude"
+            findings.append(Finding(kind, tuple(sorted(known)), m.group(0)))  # type: ignore[arg-type]
+        work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
 
     for segment in _SPLIT.split(text):
         if not segment.strip():
             continue
-        work = segment
-        seg_excluded: set[str] = set()
+        work, hedged, seg_excluded = segment, False, set()
 
         for rx in _L:
             for m in rx.finditer(work):
@@ -236,25 +377,41 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
                     findings.append(Finding("loosen", tuple(sorted(known)), m.group(0)))
                 work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
 
+        for m in _FREE_QUESTION.finditer(work):
+            known, _ = terms_for(m.group("list"))
+            ask |= known
+            clarify.append("confirm")
+            findings.append(Finding("question", tuple(sorted(known)), m.group(0)))
+            work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
+
+        for m in _CONDITION_RE.finditer(work):
+            known = set(_CONDITION[m.group(0)])
+            if re.search(r"\b(?:not|isn't|no|non)\s+(?:a\s+|an\s+)?$", work[: m.start()]):
+                loosen |= known
+            else:
+                take(m, known, described=True)
+
+        for rx in _D:
+            for m in rx.finditer(work):
+                known = {t for f in _FOOD_RE.finditer(m.group("list")) for t in _made_of(f.group(0))}
+                take(m, known, described=True)
+
         for rx in _XA:
             for m in rx.finditer(work):
                 known, unknown = terms_for(m.group("any"))
                 vague = {w for w in unknown if set(w.split()) & _VAGUE or not _EXTRA_OK.match(w)}
                 extras = unknown - vague
-                seg_excluded |= known | extras
                 if vague and not (known or extras):
                     clarify.append("which_allergen")
                     findings.append(Finding("which", (), m.group(0)))
+                    work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
                 else:
-                    findings.append(Finding("exclude", tuple(sorted(known | extras)), m.group(0)))
-                work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
+                    take(m, known | extras)
 
-        for rx in _X:
+        for i, rx in enumerate(_X):
             for m in rx.finditer(work):
                 known, _ = terms_for(m.group("list"))
-                seg_excluded |= known
-                findings.append(Finding("exclude", tuple(sorted(known)), m.group(0)))
-                work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
+                take(m, known, person=i in _STATEMENTS)
 
         for rx in _P:
             for m in rx.finditer(work):
@@ -273,10 +430,14 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             ask |= leftover
             clarify.append("confirm")
             findings.append(Finding("confirm", tuple(sorted(leftover)), segment.strip()))
-        if seg_excluded and _HEDGE.search(segment):
+        if seg_excluded and (hedged or _HEDGE.search(segment)):
             ask |= seg_excluded  # "I might be allergic to nuts": add, and ask
             clarify.append("confirm")
-        if not seg_excluded and not loosen and _ALLERGY_WORD.search(work):
+        if (
+            not (seg_excluded or loosen or hold)
+            and _ALLERGY_WORD.search(work)
+            and not _NO_ALLERGY.search(work)
+        ):
             clarify.append("which_allergen")  # "I have a food allergy"
             findings.append(Finding("which", (), segment.strip()))
         exclude |= seg_excluded
@@ -294,9 +455,97 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             ask |= named - exclude
             clarify.append("quoted")
             findings.append(Finding("quoted", tuple(sorted(named)), q.strip()))
-    order: list[Clarify] = ["which_allergen", "conflict", "confirm", "quoted"]
+    hold -= exclude
+    order: list[Clarify] = ["which_allergen", "conflict", "someone_else", "confirm", "quoted"]
     chosen = next((c for c in order if c in clarify), None)
-    return SafetyScan(frozenset(exclude), frozenset(loosen), frozenset(ask), chosen, tuple(findings))
+    return SafetyScan(
+        frozenset(exclude), frozenset(loosen), frozenset(ask), chosen, tuple(findings),
+        frozenset(inferred & exclude), frozenset(hold),
+    )  # fmt: skip
+
+
+def _made_of(food: str) -> tuple[str, ...]:
+    food = " ".join(food.split())
+    return VOCAB.get(food) or MADE_OF[food]
+
+
+_REACTS = re.compile(rf"\b(?:allerg\w*|intoleran\w*)|{_B}{_BAD}{_E}|{_B}{_BAD_HI}{_E}|एलर्जी|एलर्जि|अलर्जी")
+_OUT = re.compile(
+    r"\b(?:no|not|don't|dont|can't|cant|cannot|won't|never|without|avoid\w*|free|skip|exclude|minus|stay|keep|"
+    r"off|bina|nahi|nahin|mat|parhez|hata\w*)\b|नहीं|बिना|मत"
+)
+_LIKES = re.compile(
+    r"\b(?:love|loves|like|likes|enjoy|crave|craving|extra|add|more|with|fan of|want|"
+    r"favou?rite|pasand|chahiye)\b"
+)
+
+
+@dataclass(frozen=True)
+class Weighed:
+    accept: tuple[str, ...] = ()  # the model's own words, to be avoided from now on
+    ask: tuple[str, ...] = ()  # server terms to ask about first; left out of every offer meanwhile
+    drop: tuple[str, ...] = ()  # nothing in the message can mean this
+
+
+def weigh(
+    utterance: str,
+    model_terms: Iterable[str],
+    rules: SafetyScan,
+    *,
+    dishes: Iterable[str] = (),
+    unexplained: Iterable[str] = (),
+    in_force: Iterable[str] = (),
+) -> Weighed:
+    """What to do with allergens only the model reports. The word itself being absent proves nothing
+    ("coeliac here"), so the question is whether anything in the message can mean it:
+
+    - accept: the message describes a reaction or an allergy no rule explains, or excludes that very food;
+    - ask: the ingredient is mentioned with no such sign, the sign is about someone else or the past, or the
+      message holds words nobody has explained. An unneeded question costs less than a missed allergy;
+    - drop: every word is accounted for (a dish, a limit, ordinary talk), or the user denies the allergy or
+      asks for the ingredient. A term in force, or one the rules already took or asked about, is left as is.
+    """
+    residual = _normalise(_strip_quotes(_normalise(utterance))[0])
+    for known in (*(f.evidence for f in rules.findings if f.kind != "quoted"), *dishes):
+        residual = residual.replace(_normalise(known), " . ")
+    settled = set(in_force) | rules.exclude | rules.ask
+    rest = list(unexplained)
+    accept: list[str] = []
+    ask: set[str] = set()
+    drop: list[str] = []
+    for raw in model_terms:
+        terms, bad = _known_or_extra(raw)
+        new = terms - settled - rules.loosen
+        if bad or not terms or (terms & rules.loosen and not new):
+            drop.append(raw)
+            continue
+        if not new:
+            continue
+        clauses = re.split(r"[.,;!?\n]+|\s(?:but|lekin|magar)\s", residual)
+        near = [c for c in clauses if _names(c, new, raw)]
+        signs = [c for c in clauses if _REACTS.search(c) and not _NO_ALLERGY.search(c)]
+        if signs:
+            sure = any(not about_other(c) and not PAST.search(c) for c in signs)
+            accept.append(raw) if sure else ask.update(new)
+        elif near:
+            if any(_OUT.search(c) for c in near) and _names(residual, set(), raw):
+                accept.append(raw)
+            elif any(_LIKES.search(c) and not _OUT.search(c) for c in near):
+                drop.append(raw)
+            else:
+                ask.update(new)
+        elif rest:
+            accept.append(raw) if "non-latin" in rest and _OUT.search(residual) else ask.update(new)
+        else:
+            drop.append(raw)
+    return Weighed(tuple(accept), tuple(sorted(ask)), tuple(drop))
+
+
+def _names(clause: str, terms: set[str], raw: str) -> bool:
+    """The clause mentions this ingredient: in the model's word, or any word that means or contains it."""
+    if re.search(rf"{_B}{re.escape(_normalise(raw).replace('_', ' '))}s?{_E}", clause):
+        return True
+    return any(set(_made_of(m.group(0))) & terms for m in _FOOD_RE.finditer(clause))
 
 
 def merge(

@@ -132,6 +132,12 @@ class Conversation:
     # "quantity": n} - the chosen option joins these lines (which were already resolved and checked).
     pending_order: dict[str, Any] | None = None
     pending_safety: list[str] = field(default_factory=list)  # terms asked about ("should I avoid egg?")
+    # Terms asked about and not answered yet: left out of every search and blocked at the preview, but not
+    # recorded as a restriction (never sent to the cart's limits or the user's other chats).
+    unconfirmed: list[str] = field(default_factory=list)
+    # The request that was interrupted by a safety question: {"text", "intent" | None}. It continues after
+    # the answer, so the user doesn't have to repeat it.
+    pending_request: dict[str, Any] | None = None
     last_order_id: str | None = None
     profile_at: float = 0.0  # when `profile` was read (epoch seconds); the host refreshes stale profiles
     # Set by the host before a turn (Phase 4D): the cart may have changed out of this chat's sight, so it
@@ -143,6 +149,10 @@ class Conversation:
 
     def cart_lines(self) -> list[dict[str, Any]]:
         return list((self.cart or {}).get("items") or [])
+
+    def avoiding(self) -> list[str]:
+        """What Genie leaves out of its offers: the restrictions, and what it has asked about."""
+        return sorted({*self.restrictions, *self.unconfirmed})
 
     def public(self) -> dict[str, Any]:
         """What a browser may see: no confirmation id, no tokens, no seen-id caches."""

@@ -83,7 +83,7 @@ class ToolGuard:
     @staticmethod
     def _inject_restrictions(args: dict, conv: Conversation, changed: list[str]) -> None:
         """Session allergens and a stricter session diet: on every search and every menu."""
-        avoid = sorted(set(args.get("exclude_allergens") or []) | set(conv.restrictions))
+        avoid = sorted(set(args.get("exclude_allergens") or []) | set(conv.avoiding()))
         if avoid != sorted(args.get("exclude_allergens") or []):
             changed.append("exclude_allergens")
         if avoid:

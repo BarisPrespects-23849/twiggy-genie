@@ -149,6 +149,11 @@ _STATEMENT_FILLER = {
     "can't", "cant", "eat", "any", "it", "that", "remember", "note", "oh", "btw", "by", "way", "just",
     "main", "mai", "hum", "hu", "hun", "hoon", "only", "strictly", "we", "person", "diet",
     "so", "okay", "ok", "wait", "actually", "sorry", "forgot", "say", "said", "tell", "you", "now",
+    # hedges, other people and the past: the statement is asked about, but it is still only a statement
+    "might", "be", "may", "maybe", "think", "possibly", "probably", "shayad", "not", "sure", "was", "used",
+    "once", "child", "kid", "kids", "son", "daughter", "wife", "husband", "friend", "mom", "mum", "dad",
+    "mother", "father", "brother", "sister", "partner", "baby", "he", "she", "they", "who", "has", "had",
+    "meri", "mera", "mere", "ko", "ki", "ka", "beta", "bete", "beti", "biwi", "dost", "here", "there",
 }  # fmt: skip
 
 
