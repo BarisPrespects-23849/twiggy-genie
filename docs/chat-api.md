@@ -1,0 +1,218 @@
+# Genie chat API: the frontend contract (v1)
+
+For the Next.js app. Everything here is served by the backend at `/api/conversations` and `/api/chat`. The
+payload models live in `backend/app/schemas/chat.py`. The OpenAPI page (`/docs`) lists the REST shapes; this
+document adds the event stream, which OpenAPI cannot describe. All examples below come from a real run against
+the local server with a scripted model.
+
+## Rules for the client
+
+- **Auth**: the signed-in user's **session** token, `Authorization: Bearer <session token>`. MCP, eval and
+  Genie tokens are refused (401 or 403). The browser never holds an MCP credential: Genie mints its own for
+  each turn, on the server.
+- **Streams are `text/event-stream` over `fetch`**, not `EventSource`. `EventSource` cannot send an
+  `Authorization` header or a POST body. Use a fetch-based reader, for example `@microsoft/fetch-event-source`,
+  and send `Last-Event-ID` yourself when you reconnect.
+- **Render from structured data, never by parsing prose.** Each event's `summary` is a one-line caption for a
+  trace row; `assistant.message.text` is the reply bubble; the cards come from `data`.
+- **Every message needs a fresh `client_message_id`** (8–64 characters, `[A-Za-z0-9_-]`, for example a UUID
+  without dashes). Resending the same id with the same text never runs a second turn.
+- **Reply ids**: when Genie asks something, the event carries a `prompt_id` (`q_…`). Send it back as
+  `in_reply_to` with the answer. Genie runs with strict replies, so a "yes" without the current `prompt_id`
+  **never places an order**. Buttons (`accept`, `decline`) tell you exactly what text to send.
+- Timestamps are UTC (`…Z`). Amounts are whole rupees.
+
+## Endpoints
+
+| Method and path | What it does | Success |
+|---|---|---|
+| `POST /api/conversations` | New conversation. Body `{"title": "optional, ≤80"}` | `201` `ConversationOut` |
+| `GET /api/conversations?limit=20&before=<updated_at>` | Most recent first. `next_before` pages | `200` `{conversations, next_before}` |
+| `GET /api/conversations/{id}` | Messages (≤200), public state, chat restrictions | `200` `ConversationDetail` |
+| `DELETE /api/conversations/{id}` | Deletes it, with any pending confirmation | `204` |
+| `POST /api/conversations/{id}/messages` | Sends a message; the response **is** the turn's event stream | `200` SSE, header `X-Turn-Id` |
+| `GET /api/conversations/{id}/events?after=<seq>` | Events after `seq` (or `Last-Event-ID`), then live until the running turn ends | `200` SSE |
+| `GET /api/chat/restrictions` | Allergens and diet stated in any chat | `200` |
+| `DELETE /api/chat/restrictions?allergen=…&diet=true&all=true` | Ends the named ones in every conversation and in the cart. Each part is independent; spending, delivery-time and spice limits are never touched. Name at least one (`422 NOTHING_TO_RELEASE`) | `200` `{allergens, diet}` (what remains) |
+
+`ConversationOut`:
+
+```json
+{"id": "b0bb44e0-…", "title": "one masala dosa please", "phase": "idle", "awaiting_reply_to": null,
+ "turn_count": 2, "last_seq": 25, "running_turn_id": null,
+ "created_at": "2026-12-21T18:38:45.929258Z", "updated_at": "2026-12-21T18:38:45.616321Z"}
+```
+
+`ConversationDetail` adds `messages` (`[{turn_id, number, role: "user"|"assistant", text, status, prompt_id, at}]`),
+`state` (phase, restrictions, diet, limits, options, cart, preview without its id, `pending_question`,
+`awaiting_reply_to`, `last_order_id`), `restrictions` and `diet`. To restore a page: load the detail, render
+the messages, and if `running_turn_id` is set, open `GET …/events?after=<last_seq you rendered>`.
+
+### Sending a message
+
+```http
+POST /api/conversations/b0bb44e0-…/messages
+Authorization: Bearer <session token>
+Content-Type: application/json
+
+{"client_message_id": "907891ccc52d4450820847892e1e8e7b", "text": "one masala dosa please", "in_reply_to": null}
+```
+
+`text` is 1–1,000 characters. To answer a question, send `in_reply_to` with its `prompt_id`:
+
+```json
+{"client_message_id": "65aa8414cab74c0aa7871aaaa419a652", "text": "yes", "in_reply_to": "q_32bGPXvi"}
+```
+
+### Errors (JSON, before any stream starts)
+
+The body is `{"error": {"code", "message"}}`.
+
+| Status | Code | Meaning and what to do |
+|---|---|---|
+| 401 / 403 | | Not signed in, or not a session token |
+| 404 | `NOT_FOUND` | Not this user's conversation (other users' ids look the same as missing ones) |
+| 409 | `TURN_IN_PROGRESS` | Genie is still answering, in **any** of this user's conversations. Attach to `GET …/events` instead of resending |
+| 409 | `IDEMPOTENCY_CONFLICT` | This `client_message_id` was used for different text. Make a new id |
+| 409 | `CONVERSATION_FULL` / `CONVERSATION_LIMIT` | 500 turns in a conversation, 100 conversations per user |
+| 409 | `TURN_IN_PROGRESS` (restrictions) | Clearing restrictions waits for a running turn |
+| 422 | | Validation (empty or long text, a bad id) |
+| 429 | `RATE_LIMITED` | Over `CHAT_MESSAGES_PER_MINUTE` (default 20) for this user |
+| 503 | `UNAVAILABLE` | Chat is not running (server shutting down) |
+
+## The event stream
+
+Each frame:
+
+```text
+id: 11
+event: cart.updated
+data: {"v":1,"seq":11,"type":"cart.updated","conversation_id":"…","turn_id":"…","at":"2026-12-21T18:38:46.095531Z","summary":"Added 1 × Masala Dosa (Large).","data":{…}}
+```
+
+- `seq` is gapless and increases within a conversation, across turns. It is the SSE `id`. Store the highest
+  one you rendered. To resume, send it as `Last-Event-ID` (or `?after=`). Drop any frame whose `seq` you
+  already have: that is the whole deduplication rule.
+- `v` is the contract version (1). New event types may be added within v1; **ignore types you don't know**.
+  A breaking change to a payload means `v: 2`.
+- Lines starting with `:` are keepalives (every 10 s). Ignore them.
+- One control frame has no `id` and is not stored: `stream.replay`, sent before the recorded events of a
+  message you sent twice, so you can tell a replay from a new turn.
+- A message's stream ends after its own `turn.completed`. The events stream ends when the running turn
+  completes, or immediately once caught up if nothing is running.
+
+Events are written to the database **as they happen** and then pushed to open streams. Nothing is buffered
+until the end or replayed as fake progress: a reconnect gets the stored events first, then the live ones.
+
+### Event types
+
+| `type` | `data` model | Render as |
+|---|---|---|
+| `message.received` | `{client_message_id, text, in_reply_to}` | The user's bubble (confirmed) |
+| `turn.started` | `{turn}` | Typing indicator |
+| `agent.activity` | `{kind: progress\|safety\|notice, check, details}` | Trace row. `safety` (allergen kept, pre-approval ignored, rollback) is shown visibly, never hidden |
+| `tool.started` | `{call_id, tool, label, args, origin}` | Tool chip, spinning. `args` are redacted (`confirmation_id: "[hidden]"`) |
+| `tool.completed` | `{call_id, tool, ok, code, uncertain, duration_ms}` | The same chip (paired by `call_id`, numbered from 1 per turn), done or failed |
+| `results.restaurants` | `RestaurantResults` | Restaurant cards with dish cards; `no_match` shows the diagnosis and the closest safe dishes |
+| `results.dishes` | `MenuResults` | One restaurant's safe menu; `hidden_for_safety` counts what was filtered |
+| `results.comparison` | `ComparisonResult` | Numbered options to choose from, with `cheapest`, `fastest` and `mildest` badges |
+| `clarification.requested` | `{question, kind, prompt_id}` | Highlights that Genie is asking, not acting |
+| `cart.updated` | `CartSnapshot` | The live cart panel (animate the change). `problems` on a line block checkout |
+| `checkout.preview` | `CheckoutSummary` | Order summary card. It never carries the confirmation id |
+| `confirmation.requested` | `ConfirmationAction` | Yes / No buttons |
+| `approval.requested` | `ApprovalRequest` | One spending gate (`step` of `of`), with the server's own question |
+| `order.placed` | `OrderTimeline` (`source: placed`) | Order card with a timeline |
+| `order.status` | `OrderTimeline` (`source: track\|cancel`) | Update the timeline |
+| `assistant.message` | `{text, prompt_id}` | The reply bubble |
+| `error` | `{code, message, recoverable}` | Inline error; `recoverable: true` means the user can simply try again |
+| `turn.completed` | `{status: completed\|failed\|interrupted, phase, prompt_id}` | End of the turn. Keep `prompt_id` for the next `in_reply_to` |
+
+Model trouble (overload, timeouts) arrives as an `agent.activity` notice, not an `error`: Genie degrades and
+the turn still completes.
+
+### A complete order, as streamed
+
+Turn 1 ("one masala dosa please"), `data` only, abridged:
+
+```jsonc
+// 1 message.received
+{"text": "one masala dosa please", "in_reply_to": null, "client_message_id": "9078…"}
+// 2 turn.started
+{"turn": 1}
+// 3 tool.started   (4: tool.completed {"call_id":1,"tool":"get_profile","ok":true,"duration_ms":10})
+{"call_id": 1, "tool": "get_profile", "label": "Reading your profile.", "args": {}, "origin": "planner"}
+// 5 agent.activity
+{"kind": "progress", "check": null, "details": {"stage": "understanding"}}
+// 6 tool.started   (7: tool.completed, 25 ms)
+{"call_id": 2, "tool": "search_restaurants", "label": "Searching for masala dosa.",
+ "args": {"limit": 5, "query": "masala dosa"}, "origin": "planner"}
+// 8 results.restaurants
+{"query": "masala dosa", "total_matches": 15, "restaurants": [
+  {"restaurant_id": "R085", "name": "Sweet Corner 85", "cuisine": "South Indian", "rating": 4.6,
+   "accepting_orders": true, "matching_dishes": 8, "note": null, "dishes": [
+     {"dish_id": "D2118", "name": "Masala Dosa (Large)", "price": 272, "veg_type": "veg", "spice": 2,
+      "rating": 4.8, "eta_minutes": 20, "allergens": [], "receipt": ["veg"]}]}]}
+// 9 tool.started add_to_cart {"dish_id": "D2118", "quantity": 1}   (10: tool.completed)
+// 11 cart.updated
+{"cart_version": 1, "restaurant_id": "R085", "restaurant_name": "Sweet Corner 85",
+ "items": [{"dish_id": "D2118", "name": "Masala Dosa (Large)", "quantity": 1, "unit_price": 272,
+            "line_total": 272, "veg_type": "veg", "spice": 2, "allergens": [], "problems": []}],
+ "total": 272, "eta_minutes": 20, "limits": null, "ready_for_checkout": true, "blocking": [],
+ "approvals_needed": [], "last_action": "…"}
+// 12 tool.started preview_order {}   (13: tool.completed)
+// 14 checkout.preview
+{"restaurant_id": "R085", "restaurant_name": "Sweet Corner 85",
+ "items": [{"dish_id": "D2118", "name": "Masala Dosa (Large)", "quantity": 1, "unit_price": 272, "line_total": 272}],
+ "total": 272, "eta_minutes": 20, "deliver_to": "Home: 1 Test Road, Bengaluru", "expires_in_seconds": 600,
+ "checks": {"diet": "ok", "delivery_area": "ok", …}, "approvals_required": [], "allergen_notice": "…"}
+// 15 confirmation.requested
+{"prompt_id": "q_32bGPXvi", "action": "place_order", "total": 272, "held": false,
+ "accept": {"label": "Yes, place it", "reply": "yes"}, "decline": {"label": "No", "reply": "no"}}
+// 16 assistant.message
+{"text": "Added to your cart from Sweet Corner 85: 1 × Masala Dosa (Large) (₹272). Total ₹272, about 20 min, delivered to Home: 1 Test Road, Bengaluru. Reply 'yes' to place this order, or tell me what to change.",
+ "prompt_id": "q_32bGPXvi"}
+// 17 turn.completed
+{"status": "completed", "phase": "awaiting_confirmation", "prompt_id": "q_32bGPXvi"}
+```
+
+Turn 2 ("yes", `in_reply_to: "q_32bGPXvi"`):
+
+```jsonc
+// 18 message.received, 19 turn.started
+// 20 agent.activity
+{"kind": "safety", "check": "consent", "details": {}}
+// 21 tool.started
+{"call_id": 1, "tool": "place_order", "label": "Placing your order.",
+ "args": {"confirmation_id": "[hidden]"}, "origin": "consent"}
+// 22 tool.completed (30 ms)
+// 23 order.placed
+{"source": "placed", "order_id": "c361e891-…", "status": "PLACED", "cancellable": true,
+ "restaurant_name": "Sweet Corner 85", "total": 272,
+ "placed_at": "2026-12-21T18:38:45.616321Z", "estimated_delivery_at": "2026-12-21T18:58:45.616321Z",
+ "steps": [{"status": "PLACED", "reached": true, "at": "2026-12-21T18:38:45.616321Z"},
+           {"status": "ACCEPTED", "reached": false, "at": null}, …]}
+// 24 assistant.message
+{"text": "Order placed with Sweet Corner 85: total ₹272. Estimated delivery around 00:28 IST. Say 'track my order' any time.", "prompt_id": null}
+// 25 turn.completed
+{"status": "completed", "phase": "idle", "prompt_id": null}
+```
+
+The same message sent again (same `client_message_id`) returns, before the recorded events:
+
+```text
+event: stream.replay
+data: {"v":1,"type":"stream.replay","data":{"reason":"duplicate_message","turn_id":"5d098406-…"}}
+```
+
+## Recovery recipes
+
+| Situation | What the client does | What the server guarantees |
+|---|---|---|
+| The tab lost its connection mid-turn | `GET …/events` with `Last-Event-ID: <last seq>` | The turn kept running; you get the missed events, then live ones, with no gap or repeat |
+| The user pressed send twice, or a retry fired | Nothing special | Same id and text → the first turn's events, with `stream.replay`; never a second add or order |
+| Page reload | `GET …/{id}`, then `…/events?after=<last_seq>` if `running_turn_id` is set | The preview is shown from saved state; its secret stays server-side |
+| `409 TURN_IN_PROGRESS` | Attach to the running conversation's events, then send | One running turn per user, across all conversations and devices |
+| Two devices both say "yes" | Nothing special | One order: one turn runs, the other gets 409 or its yes finds nothing pending |
+| Switching conversations | Nothing special | A yes in another conversation cannot approve this one's order. The next turn here re-reads the cart and asks again |
+| The server restarted mid-turn | Reload | The turn ends as `interrupted` (lease, ≤150 s). The next turn re-reads the cart and never trusts the old preview. An add that was in flight is read back, never resent |
+| `error` with `recoverable: true` | Show it and let the user retry | State is saved, apart from an interrupted turn, which keeps the state from before it |

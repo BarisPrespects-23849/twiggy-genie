@@ -1,6 +1,6 @@
 # Architecture
 
-This is a living document, updated each phase. Current state: Phase 2 complete (discovery, cart, checkout and the order lifecycle), migrated to Neon and smoke-tested there. Next: the MCP server.
+This is a living document, updated each phase. Current state: Phases 1–4D built. The API and MCP server are live (Phase 3C.2); Genie's orchestrator (4C, 4C.1) and its persistent, streamed chat API (4D) are local, tested with mock models. Next: the Next.js web app.
 
 ## System overview
 
@@ -8,12 +8,13 @@ This is a living document, updated each phase. Current state: Phase 2 complete (
 flowchart LR
     subgraph Clients
         EXT["External assistants<br/>(Claude, Cursor, MCP Inspector,<br/>graders' hidden-test agent)"]
-        WEB["Genie web app<br/>(Next.js, planned)"]
+        WEB["Genie web app<br/>(Next.js, next phase)"]
     end
     subgraph Backend["FastAPI process (one deployable)"]
         REST["REST API<br/>/api/*"]
         MCP["MCP server<br/>/mcp (Streamable HTTP)"]
-        AGENT["Genie agent<br/>(planned, MCP client of /mcp)"]
+        CHAT["Chat API<br/>/api/conversations (SSE)<br/>TurnRunner"]
+        AGENT["Genie agent<br/>(MCP client of /mcp)"]
         AUTH["Auth: resolve_token()<br/>one function for REST and MCP"]
         SVC["Service layer<br/>(all business rules and guardrails)"]
     end
@@ -21,8 +22,10 @@ flowchart LR
 
     EXT -- "Bearer token" --> MCP
     WEB -- "session token" --> REST
-    WEB -- "chat (SSE)" --> AGENT
-    AGENT -- "user's token" --> MCP
+    WEB -- "session token, chat (SSE)" --> CHAT
+    CHAT --> AGENT
+    AGENT -- "per-turn genie token<br/>(in-process HTTP)" --> MCP
+    CHAT -- "conversations, events" --> DB
     REST --> AUTH
     MCP --> AUTH
     REST --> SVC
@@ -46,7 +49,9 @@ backend/
     schemas/    Pydantic request/response models
     services/   business operations (auth, profile, catalogue, cart, checkout, orders); every query is scoped by user_id
     api/        FastAPI dependencies and routes
-    mcp/        MCP server: token verifier, 12 thin tools (server.py) and compact views (views.py)
+    mcp/        MCP server: token verifier, 13 thin tools (server.py) and compact views (views.py)
+    genie/      the agent: orchestrator, guard, consent, safety layer, providers (no commerce imports)
+    chat/       Phase 4D host: TurnRunner (turns as tasks, persisted events, live fan-out), translate.py (public events)
     seed/       idempotent catalogue seed (python -m app.seed)
   alembic/      migrations
   tests/        pytest against real Postgres
@@ -74,6 +79,11 @@ erDiagram
     checkout_previews ||--o| orders : "preview_id UK"
     orders ||--o{ order_items : "order_id (cascade)"
     orders ||--o{ order_events : "order_id (cascade)"
+    users ||--o{ conversations : "user_id (cascade)"
+    conversations ||--o{ conversation_turns : "conversation_id (cascade)"
+    conversations ||--o{ conversation_events : "conversation_id (cascade)"
+    conversation_turns ||--o{ conversation_events : "turn_id (cascade)"
+    users ||--o| chat_restrictions : "user_id PK (cascade)"
 
     cities { text name PK; float centre_lat; float centre_lng }
     restaurants { text id PK "R001..R120"; text description "sanitised"; text description_raw; bool description_flagged; text[] description_flag_reasons; bool is_open; text open_hours; jsonb source "original row" }
@@ -82,7 +92,7 @@ erDiagram
     users { uuid id PK; text email UK "nullable, lowercase"; text password_hash "argon2id"; bool is_eval }
     user_profiles { uuid user_id PK; text diet; text[] allergens; text[] extra_allergens; int default_budget }
     addresses { uuid id PK; uuid user_id; text city FK; float lat; float lng; bool is_default "one per user" }
-    auth_tokens { uuid id PK; uuid user_id; text token_hash UK "sha256"; text kind "session|mcp|eval"; timestamptz expires_at; timestamptz revoked_at }
+    auth_tokens { uuid id PK; uuid user_id; text token_hash UK "sha256"; text kind "session|mcp|eval|genie"; timestamptz expires_at; timestamptz revoked_at }
     carts { uuid id PK; uuid user_id UK; text restaurant_id; bigint version; text constraint_diet; text[] constraint_allergens; int max_total; smallint max_eta_minutes; smallint max_spice }
     cart_items { uuid cart_id PK; text dish_id PK; smallint quantity "1-20"; int position }
     cart_idempotency { uuid user_id PK; text key PK; text request_hash; jsonb response }
@@ -90,6 +100,10 @@ erDiagram
     orders { uuid id PK "uuid4"; uuid user_id; uuid preview_id UK; text restaurant_id; text restaurant_name; timestamptz placed_at; int total; smallint eta_minutes; int[] schedule_seconds; float sim_speed; text delivery_line1; text diet; text[] allergens; jsonb approvals; timestamptz cancelled_at }
     order_items { uuid order_id PK; smallint position PK; text dish_id; text name; int unit_price; smallint quantity; int line_total; text veg_type; text[] allergens }
     order_events { bigint id PK; uuid order_id; text status; timestamptz at "UK (order_id, status)" }
+    conversations { uuid id PK; uuid user_id; text title; jsonb state "no secrets"; jsonb secrets "confirmation id, ack tokens"; text phase; text awaiting_reply_to; int next_seq; int turn_count; timestamptz last_turn_at }
+    conversation_turns { uuid id PK; uuid conversation_id; uuid user_id; int number "UK per conversation"; text client_message_id "UK per conversation"; text user_text "<=1000"; text in_reply_to; text status "running|completed|failed|interrupted"; text assistant_text; timestamptz lease_expires_at }
+    conversation_events { bigint id PK; uuid conversation_id; uuid turn_id; int seq "UK per conversation"; text type; text summary; jsonb data "redacted v1 payload" }
+    chat_restrictions { uuid user_id PK; text[] allergens "<=40"; text diet }
 ```
 
 Integrity rules enforced **in the database**, not just in code:
@@ -234,7 +248,7 @@ What the user says during the conversation ("under ₹700", "nothing too spicy",
 
 - Constraints only tighten. The stricter diet wins, allergens are unioned, and the lower limit wins. A looser value is ignored (`changed: false`).
 - `max_total` keeps the number the user said, and `max_total_exclusive` records the wording. "Up to ₹700" means total ≤ 700, and "under ₹700" means total < 700. Money is whole rupees, so the effective cap is exact (699 for "under 700"). When two limits are merged, the lower effective cap wins; on a tie, the existing wording is kept.
-- The only way to loosen them is an explicit `DELETE /api/cart/constraints` (or clearing the cart with `reset_constraints=true`); the reply records it. The profile itself changes only in the signed-in app.
+- The only way to loosen them is an explicit release that names what to remove (`DELETE /api/cart/constraints?limit=…&diet=…&allergen=…`), recorded in the reply. Each item is independent, and removing a diet or allergen needs a signed-in session (see "Constraint releases and who may weaken what" under Phase 4D). Clearing the cart with `reset_constraints=true` drops only the spending, delivery-time and spice limits. The profile itself changes only in the signed-in app.
 - Tightening below what the cart already holds never removes items. They are flagged and block checkout until the user decides.
 
 ### Money and the three spending gates
@@ -745,12 +759,12 @@ The architecture is unchanged: deterministic first, code plans the calls, the gu
 
 1. Duplicates merge ("two idli sambar … and one more idli sambar" → 3).
 2. One search per dish (`limit` 20), with the session restrictions injected by the guard.
-3. Pick **one restaurant that has every dish**, preferring the current cart's restaurant. If a dish has several kinds there ("a dosa"), ask once which one.
+3. Pick **one restaurant that has every dish**, preferring the current cart's restaurant. If a dish has several kinds there ("a dosa"), ask which one. Since 4D, every ambiguous dish is queued and asked in turn ("After this I'll ask which puri"); none is ever picked for the user.
 4. If a dish is missing or unsafe everywhere, add **nothing**. Say which dish and why, using the server's `blocked_for_safety` ("contain peanut", "don't fit your diet"), and ask one question: "Should I add just Idli Sambar?" Nothing is substituted.
 5. Check the **whole request** against the stated total before any mutation (`_over_limit`). The server checks again on every add.
 6. If the cart holds another restaurant's food, ask before switching. The yes replays the same lines with `replace_existing_restaurant=true`.
 7. `_add_lines` adds the lines one by one:
-   - **Refused add:** every earlier add in this request is undone with `update_cart_item` to its previous quantity, and the user gets one question. Undo runs only for lines Genie itself changed in this turn.
+   - **Refused add:** every earlier add in this request is undone, and the user gets one question. Since 4D the undo is a **delta** (`update_cart_item` with `delta = -quantity`), not "set back to the old quantity", so an edit made meanwhile by another device or client survives. An undo the server refuses (the item was removed elsewhere) or that times out is not retried: the user is told which dishes could not be undone, with the cart read back from the server.
    - **Timed-out add:** never resent. `view_cart` decides whether it landed (`reconciled`), and a lost one is treated as refused.
    - **Concurrent change** (the cart changed outside this request, as seen in the server's cart after the adds): reported to the user and previewed, never hidden.
 8. One preview for the whole order.
@@ -813,17 +827,147 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 ### Known limitations
 
 - **Live model behaviour is unmeasured.** Every 4C and 4C.1 result uses mock models. Extraction quality, open answers and Hinglish phrasing by a real model are untested.
-- **Ambiguity in multi-dish orders** is asked about for one dish per turn; if a second dish is also ambiguous at the chosen restaurant, its top-ranked kind is used, and the preview shows the exact dish before any yes.
 - **Server-side scope of chat restrictions.** Cart limits set by `set_cart_limits` are enforced on adds, replacements, preview and placement, but `search_restaurants` and `get_menu` do not apply them automatically; the caller passes them (Genie always does). A grader's agent that forgets gets unsafe dishes *listed*, but cannot add or check out with them.
-- **Reply ids are optional** unless `strict_replies=True`; without them, turn order is the only staleness signal.
+- **Reply ids are optional** in the engine unless `strict_replies=True`. The web chat API (4D) always runs strict.
 - **Server summaries are English and sometimes technical** ("Relaxing one preference would help: maximum price (15 match)…"), also inside Hinglish replies.
 - **With every model down**, only the deterministic actions work; a new dish request cannot be understood.
 - Devanagari is not recognised by the deterministic safety layer.
 - "no egg fried rice" may over-tighten (egg becomes a restriction), which is the safe direction.
 - An explicit "cancel my order" runs directly (the server allows it only before preparation); a cancellation inferred by the model asks first.
-- Conversations are held in memory. `Conversation.to_dict()` and `from_dict()` are ready for persistence in Phase 4D; the store must keep secrets server-side.
+- Conversations persist in Postgres since Phase 4D (below), with secrets stored apart.
 - The live deployment still has 12 tools; `set_cart_limits` and the menu filters need a redeploy (and the interop check W1 expects 13).
 - G2 preference memory is not built.
+
+## Genie chat: persistent conversations and streaming (Phase 4D)
+
+Phase 4D puts Genie behind an authenticated HTTP API. The engine is unchanged. The host around it (`app/chat/`, `app/services/conversations.py`) persists conversations, runs each turn as a background task, and streams typed events as they happen. The frontend contract, with real examples, is in [docs/chat-api.md](docs/chat-api.md).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (session token)
+    participant API as POST /api/conversations/{id}/messages
+    participant R as TurnRunner (asyncio task)
+    participant DB as Postgres
+    participant G as Genie
+    participant M as /mcp (same app, in-process HTTP)
+    B->>API: {client_message_id, text, in_reply_to}
+    API->>DB: claim: lock conversation, one running turn per user, insert turn + message.received
+    API->>R: start task (the HTTP request does not own it)
+    API-->>B: SSE: catch up from DB, then live
+    R->>DB: mint per-turn genie token (5 min)
+    R->>G: turn(conversation restored from state + secrets)
+    loop each step
+        G->>M: MCP tool call (Bearer genie token)
+        M->>DB: services (all rules)
+        G-->>R: event
+        R->>DB: append event (own short transaction, next seq)
+        R-->>B: fan out to open streams
+    end
+    R->>DB: finish: state, secrets, restrictions, turn status, turn.completed (one transaction)
+    R->>DB: revoke genie token
+```
+
+### What is stored
+
+| Table | Holds | Never holds |
+|---|---|---|
+| `conversations` | `state` (the engine's `Conversation` without secrets, compacted), `secrets` (confirmation id, approval tokens), phase, `awaiting_reply_to`, `next_seq` | secrets inside `state` |
+| `conversation_turns` | one user message and its reply, `client_message_id`, status, lease | model reasoning |
+| `conversation_events` | every streamed event, redacted, as `{type, summary, data}`, ordered by `seq` | tokens, ids of confirmations, raw tool output |
+| `chat_restrictions` | allergens and diet stated in any chat, per user | profile data |
+
+`Conversation.to_record()` splits a conversation into (state, secrets); `from_record()` joins them and drops a preview or approval whose secret is missing, so a half-restored preview is never trusted (Genie previews again). The secrets column is read only by the runner; the detail endpoint uses a view-only restore, without secrets, for `public()`. Events are redacted by key and by shape when Genie emits them, and again when `translate.validate` checks them against the v1 payload models. An event that does not fit its model is dropped and logged by type and field names only.
+
+### A turn
+
+- **Claim** (one transaction, row lock on the conversation): an expired lease is marked `interrupted`. A repeated `client_message_id` returns the existing turn (same text) or `409 IDEMPOTENCY_CONFLICT` (different text). A running turn anywhere for the user returns `409 TURN_IN_PROGRESS`; the partial unique index `uq_conversation_turns_one_running_per_user` makes this hold even between processes. The turn row and `message.received` are inserted, and the title is set from the first message.
+- **Run** as an asyncio task owned by `TurnRunner`, not by the request, so a closed tab or a dropped connection never cancels a commerce mutation halfway. Database work runs in worker threads, each in its own short session: **no transaction is open while a model or a tool is awaited**.
+- **Events**: each is one statement (a CTE that advances `next_seq` under the conversation's row lock and inserts the event), committed, then pushed to in-memory subscriber queues. The sequence is gapless per conversation.
+- **Finish** (one transaction): state, secrets, chat restrictions (union), turn status and `turn.completed`. An interrupted turn (shutdown) keeps the state from before it.
+- **Leases**: a running turn holds a 150-second lease (the engine's own limit is 90 seconds per turn). A turn whose process died is found by the next claim and marked `interrupted`.
+
+### Streaming, reconnects and duplicates
+
+A stream registers its queue first, then reads stored events after the requested `seq`, then follows live events and skips any `seq` it already sent. Every 10 seconds it sends a keepalive and re-reads the database, which also covers events written by another process. `Last-Event-ID` (or `?after=`) resumes with no gap and no repeat. A duplicate message replays the stored events behind a non-persisted `stream.replay` frame. It is never a new turn and never fake progress.
+
+### Credentials
+
+The browser authenticates with its session token. For each turn the runner mints a **`genie`** token (5 minutes, revoked when the turn ends) and Genie calls `/mcp` through the real HTTP stack in-process (`httpx2.ASGITransport`), so auth, the Host check, schemas and every service rule apply exactly as for an external agent. `genie` tokens are accepted only at `/mcp` (`MCP_TOKEN_KINDS`); `get_principal` refuses them on REST, and they are not listed among the user's tokens. They never reach the browser, the events or the model.
+
+### Consent across conversations and devices
+
+- One running turn per user means two devices cannot both act at once; the second gets 409 or finds nothing to confirm.
+- **Resync**: if the previous turn of a conversation was interrupted, or another of the user's conversations ran since this one's last turn, the next turn re-reads the cart (`view_cart`) and drops any pending preview, approval or destructive choice. A later "yes" gets a fresh preview, never a placement. A yes in conversation B therefore cannot approve conversation A's order.
+- Deleting a conversation deletes its secrets; it is refused while a turn is running.
+- Strict reply ids: the web API runs Genie with `strict_replies=True`, so a yes without the current `prompt_id` never places.
+
+### Scope of chat restrictions
+
+A restriction stated in any chat ("I'm allergic to sesame") is stored per **user** in `chat_restrictions` and inherited by every conversation at its next turn, which applies it with `set_cart_limits` on the server (tighten only). The **profile is never changed**; the cart is shared by all conversations, so the cart limits are shared too. `DELETE /api/chat/restrictions` (session only) ends the named ones everywhere: `allergen=…` (repeatable), `diet=true`, or `all=true` for every chat allergen and the chat diet. The same items are released from the cart; spending, delivery-time and spice limits are never touched by it. Allergies stated in chat therefore last until the user clears them, in every chat, instead of silently expiring with a conversation, and deleting a conversation does not clear them.
+
+### Constraint releases and who may weaken what (4D hardening)
+
+Every request constraint is released on its own (`CartConstraints.released(Release)`, pure, in `domain/cart.py`): the spending limit, the delivery-time limit, the spice limit, the requested diet, and each requested allergen. Releasing one never changes another, and the profile (diet, allergens, default budget) is never involved: it remains the safety floor whatever is released. A release that removes nothing changes nothing, not even the cart version. Every real release bumps the cart version and changes the checkout fingerprint, so an outstanding confirmation id becomes `CONFIRMATION_STALE`.
+
+Credentials, checked separately (tests in `tests/test_constraint_release.py`, `tests/test_mcp.py` and `tests/test_chat.py`):
+
+| Action | Session (signed-in app) | Eval token | Personal MCP token | Per-turn `genie` token |
+|---|---|---|---|---|
+| Tighten anything (cart limits, `set_cart_limits`, add with limits) | ✅ | ✅ | ✅ | ✅ via MCP only |
+| Release spending / delivery-time / spice limits (REST release, `DELETE /api/cart?reset_constraints=true`, MCP `clear_cart(reset_limits=[…])`) | ✅ | ✅ | ✅ | MCP only, and Genie's guard needs the user's yes |
+| Release a requested diet or allergen (REST release) | ✅ | ❌ 403 `SAFETY_RESET_REQUIRES_SIGN_IN`, nothing changed | ❌ 403, nothing changed | ❌ (no REST; MCP has no tool for it) |
+| Clear chat restrictions (`DELETE /api/chat/restrictions`) | ✅ | ❌ 403 `SESSION_REQUIRED` | ❌ 403 | ❌ 401 |
+| Change the profile, addresses, mint MCP tokens | ✅ | ❌ 403 | ❌ 403 | ❌ 401 |
+| Approve a spending gate in the app (`POST /api/checkout/approve`) | ✅ | ❌ 403 | ❌ 403 | ❌ 401 |
+| Approve a spending gate through `place_order`'s `ack_` token | ✅ | ✅ | ✅ | ✅ only after a yes in a later turn (Genie's guard) |
+| Any REST route | ✅ | ✅ (non-session routes) | ✅ (non-session routes) | ❌ 401 everywhere |
+
+Why agents may drop request limits but not safety: the brief's graders drive their own agent with an eval token, and users change their minds about money and time ("actually up to ₹600 is fine"). A dropped limit never bypasses the server's spending policy: the default-budget and above-₹2,000 gates are enforced at `place_order` regardless of request limits. Safety is different: a dropped allergy cannot be caught later, so removing one needs the signed-in user, as the profile does. The MCP schema makes the boundary structural: `reset_limits` is a list of the three limit names, so an agent cannot even express a safety reset.
+
+### Bounded context
+
+`Conversation.compact()` runs before every save: the last 300 seen dishes, 100 restaurants, 100 authorised dish ids, 8 transcript lines and 20 processed message ids. Restrictions, diet, limits, the cart, pending preview, approval, action and multi-dish queue and the last order are never trimmed. The profile is re-read when it is older than 5 minutes.
+
+### Limits
+
+Message text ≤ 1,000 characters (also a CHECK), 20 messages per minute per user (`CHAT_MESSAGES_PER_MINUTE`), 100 conversations per user, 500 turns per conversation, 40 chat restrictions (refused above, never truncated), 200 messages per detail response, 500 events per catch-up read, subscriber queues of 2,000 events (a slow reader catches up from the database).
+
+### Query counts and latency (local Postgres, scripted model, real HTTP)
+
+Measured by `test_the_conversation_layer_costs_a_bounded_number_of_statements` for one ordering turn (profile, search, add, preview: 17 events):
+
+| Part | Before the hardening pass | Now |
+|---|---|---|
+| Conversation layer | 50 = 2 per event + 16 | **30 = 1 per event + 13** |
+| Per-turn token (mint, MCP auth on each request, first-use stamp, revoke) | 10 | 10 |
+| Commerce (the MCP tools' own queries) | 19 | 19 |
+| **Total** | **79** | **59** |
+
+What changed, without touching durability, consent or streaming:
+
+- **One statement per event.** `UPDATE conversations … RETURNING next_seq` and the `INSERT` are one CTE (`WITH s AS (UPDATE …) INSERT … SELECT … FROM s RETURNING id, seq, created_at`). The same row lock orders the sequence; each event is still committed before it is pushed.
+- **No read-back of `message.received`.** The claim returns the event it committed, and the runner pushes it directly. This also removed a thread hop before the response starts: the first event now reaches the client after **52–75 ms** (three runs, before: 81–99 ms); a whole turn takes 132–151 ms.
+- **Ownership inside the catch-up query** (a join) instead of a separate lookup per catch-up. The routes still answer 404 before a stream starts.
+
+Remaining opportunities, not taken:
+
+- *Token resolution per MCP request* (5 `SELECT`s per turn: initialize and each tool call). An in-process cache of the verified per-turn token would save them, but it would keep a revoked token valid until the cache expires; the saving is not worth weakening revocation.
+- *The profile is re-read by each tool* (4 per turn). A per-turn profile snapshot would save 3, but it would need a cache shared by REST and MCP, and the profile is the safety floor; deferred.
+- *The claim's 8–9 statements* (lease expiry, duplicate, busy, previous status, other conversations, restrictions, insert, title). They could be merged into fewer round trips with CTEs; each is a primary-key or indexed lookup inside one transaction.
+- *Stream catch-up* reads the log twice per message (at start and after the turn completes). Live events make the second read nearly always empty; it is kept because it is what makes delivery exactly-once across processes.
+
+On Neon from Singapore each statement costs a few milliseconds; real model latency (seconds) will dominate a real turn.
+
+### Known limitations (4D)
+
+- **Single-process fan-out.** Live push uses in-memory queues. With several processes, a stream on another process sees new events only at its 10-second database re-check. The deployment runs one worker.
+- **One cart per user, shared by all conversations.** Conversations are separate threads of talk, not separate baskets. Resync makes this safe; it does not make carts per conversation.
+- An interrupted turn saves no partial state; the cart and any order are read back from the server on the next turn.
+- `genie` token rows accumulate (one per turn, revoked, never deleted: the runtime role has no `DELETE` on `auth_tokens`). A periodic owner-side cleanup is needed for long-lived deployments.
+- In-process MCP calls use the `GENIE_MCP_URL` host (default `127.0.0.1:8000`). It is in the default MCP Host allowlist; a custom `MCP_ALLOWED_HOSTS` must keep `127.0.0.1:*`, or Genie gets 421.
+- Event `at` is the database's clock; turn times use the app clock. They agree in production and differ only under the test clock.
+- The live deployment has neither the 4D migration nor the code. Deploying needs the reviewed migration on Neon, the grants re-applied and a redeploy.
+- No live model has been measured through the API (`GENIE_LLM_ENABLED` is off by default; without a model, Genie runs its deterministic path only).
 
 ## Trade-offs and decisions
 
@@ -882,3 +1026,11 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 | No pre-deploy migration; `/ready` blocks a schema mismatch | migrate on every deploy | Neon migrations stay a reviewed step; a wrong schema can never serve traffic |
 | Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
 | Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |
+| Chat turns as background tasks with persisted events | run the turn inside the HTTP request | A dropped connection or closed tab must never cancel a mutation halfway; reconnecting reads the same log |
+| One running turn per user (partial unique index) | per-conversation locks | The cart is per user; two conversations acting at once could each confirm against a cart the other changed |
+| Per-turn `genie` token, MCP only, revoked at turn end | reuse the user's session or a long-lived MCP token | Genie gets exactly MCP powers for one turn; nothing reusable exists in the browser, events or prompts |
+| Genie reaches `/mcp` in-process over real HTTP (ASGI transport) | call the services directly | The same auth, Host check, schemas and rules as a grader's agent; no private shortcut |
+| Secrets in a separate column, dropped if missing | one JSON blob | Transcripts, events and the detail API can never carry a confirmation id; a half-restored preview is never trusted |
+| Undo multi-dish adds by delta | restore previous quantities | Restoring a snapshot overwrites another device's newer edit; a delta takes back only this request's adds |
+| Chat restrictions per user, cleared explicitly | per conversation | An allergy stated once must not disappear when the user opens a new chat |
+| Each constraint released on its own; safety releases need a session | one "reset all" for any credential | Dropping a budget must never drop an allergy; an agent can drop money and time limits (the spending gates still apply) but never a safety restriction |
