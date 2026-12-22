@@ -402,21 +402,19 @@ def test_constraints_only_tighten_until_explicitly_reset(client: TestClient) -> 
     c = r.json()
     assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"] and c["version"] == v + 1
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
-    # An agent credential may drop a spending limit, but never a diet or allergen restriction.
+    # An agent credential may drop neither a diet or allergen restriction nor the stated spending limit.
     r = client.delete("/api/cart/constraints?all=true", headers=auth(token))
     assert r.status_code == 403 and r.json()["error"]["code"] == "SAFETY_RESET_REQUIRES_SIGN_IN"
     assert cart(client, token)["constraints"]["max_total"] == 400  # refused as a whole: nothing changed
-    c = client.delete("/api/cart/constraints?limit=max_total", headers=auth(token)).json()
-    assert c["constraints"]["max_total"] is None and c["applied"]["diet"] == "veg"
-    assert c["last_action"]["constraint_changes"] == ["spending limit removed (up to ₹400)"]
+    r = client.delete("/api/cart/constraints?limit=max_total", headers=auth(token))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "SPENDING_LIMIT_REQUIRES_SIGN_IN"
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
-    # From the production hotfix: no reset route drops the stated diet or allergy.
-    client.patch("/api/cart/constraints", json={"constraints": {"max_total": 400}}, headers=auth(token))
-    r = client.delete("/api/cart/constraints", headers=auth(token))  # names nothing: refused, nothing changed
-    assert r.status_code == 422 and cart(client, token)["constraints"]["max_total"] == 400
-    c = client.delete("/api/cart?reset_constraints=true", headers=auth(token)).json()
-    assert c["constraints"]["max_total"] is None  # the spending limit goes
-    assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"]  # safety stays
+    # From the production hotfix: no reset route drops the stated diet or allergy, or (4E.2B) the limit.
+    for path in ("/api/cart/constraints", "/api/cart?reset_constraints=true"):
+        c = client.delete(path, headers=auth(token)).json()
+        assert c["constraints"]["max_total"] == 400
+        assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"]
+        assert "Still in force: the spending limit (up to ₹400)" in c["last_action"]["message"]
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
 
 
@@ -531,7 +529,7 @@ def test_replacement_respects_the_spending_limit(client: TestClient) -> None:
 
 
 def test_clear_keeps_constraints_unless_asked(client: TestClient) -> None:
-    token = eval_token(client)
+    token = signup(client, email="clear@example.com", allergens=[])["token"]
     add(client, token, D0001, constraints={"max_total": 1000})
     c = client.delete("/api/cart", headers=auth(token)).json()
     assert c["items"] == [] and c["constraints"]["max_total"] == 1000

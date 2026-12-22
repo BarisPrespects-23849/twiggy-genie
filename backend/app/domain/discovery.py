@@ -15,7 +15,7 @@ The service layer loads rows from Postgres and calls this; MCP tools and Genie w
 import difflib
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import time
 
 from app.domain.catalogue_safety import safe_label, sanitize_description
@@ -136,6 +136,7 @@ class DishView:
     badges: tuple[str, ...] = ()
     why: tuple[str, ...] = ()
     misses: tuple[str, ...] = ()  # only for "closest options": the preferences it does not meet
+    restaurant_name: str | None = None  # only for "closest options", which come without a restaurant card
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,8 @@ class Diagnosis:
     single_relaxations: tuple[dict, ...]  # {"constraint", "would_match", "nearest_value"}
     closest_options: tuple[DishView, ...]
     similar_restaurants: tuple[dict, ...] = ()
+    reason: str = ""  # one of NO_MATCH_REASONS: the first thing that stopped the request
+    facts: dict = field(default_factory=dict)  # what `summary` is built from, for other languages
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +170,7 @@ class Outcome:
     diagnosis: Diagnosis | None
     ranking: str
     notes: tuple[Note, ...] = field(default_factory=tuple)
+    query_cuisine: str | None = None  # the query words name a kind of food ("dessert"), not a dish
 
 
 # ---------------------------------------------------------------- helpers
@@ -218,6 +222,21 @@ def _query_match(policy: Policy, dish: DishRow, restaurant: RestaurantRow) -> tu
     if overlap == len(policy.query_words):
         return 1, overlap
     return 0, overlap
+
+
+def query_cuisine(policy: Policy, dishes: list[DishRow]) -> str | None:
+    """The cuisine the whole query names ("dessert", "south indian food"), if it is one and no dish name
+    uses those words: "salad" also names dishes, so it stays a dish search."""
+    if not policy.query_words:
+        return None
+    named = [
+        c
+        for c in sorted(set(CUISINE_ALIASES.values()))
+        if set(policy.query_words) <= set(words(c)) | {w for w, x in CUISINE_ALIASES.items() if x == c}
+    ]
+    if len(named) != 1 or any(set(policy.query_words) & set(words(d.name)) for d in dishes):
+        return None
+    return named[0]
 
 
 def _accepting(restaurant: RestaurantRow, enforce_hours: bool, now: time | None) -> bool:
@@ -412,6 +431,8 @@ def search(
             preference_blockers={},
             single_relaxations=(),
             closest_options=(),
+            reason="conflicting_limits" if policy.conflicts else "out_of_delivery_area",
+            facts={"city": policy.shopper.city},
         )
         return Outcome(policy, 0, (), (), diagnosis, c.sort, policy.notes)
 
@@ -428,8 +449,9 @@ def search(
         if c.include_closed
         else []
     )
+    kind = query_cuisine(policy, dishes)
     if not matches and not closed_matches:
-        return Outcome(policy, 0, (), (), diagnose(evaluated, policy), c.sort, policy.notes)
+        return Outcome(policy, 0, (), (), diagnose(evaluated, policy, kind), c.sort, policy.notes, kind)
 
     ordered, tiers = rank([_scored(e) for e in matches], c.sort)
     ordered_closed, closed_tiers = rank([_scored(e) for e in closed_matches], c.sort)
@@ -476,11 +498,134 @@ def search(
         None,
         c.sort,
         policy.notes,
+        kind,
     )
 
 
-def diagnose(evaluated: list[Evaluated], policy: Policy) -> Diagnosis:
-    """Why nothing matched, and the closest options that remain safe and available."""
+# ---------------------------------------------------------------- why nothing matched
+
+# In the order they are checked: the first one that holds is the reason given. Each is established from
+# the city's catalogue; a limit the user set is never reported as food that is not sold.
+NO_MATCH_REASONS = (
+    "conflicting_limits",  # the request contradicts itself
+    "out_of_delivery_area",
+    "restaurant_not_found",
+    "not_on_menu",  # the named restaurant is here but does not have it
+    "not_sold_in_city",  # no dish in the city is what was asked for, whoever asks
+    "restaurant_closed",  # it exists, only at restaurants not taking orders now
+    "diet_or_allergens",  # it can be ordered here, but not by this user
+    "limits_not_met",  # it fits the user, but not the price, time, spice or rating asked for
+)
+_IDENTITY = frozenset({"QUERY", "CUISINE", "RESTAURANT", "RESTAURANT_NAME"})  # what food, from where
+_PLAIN_CUISINE = {"Desserts": "desserts", "Seafood": "seafood", "Biryani": "biryani",
+                  "Healthy": "healthy food", "Street Food": "street food"}  # fmt: skip
+
+
+def cuisine_text(cuisine: str) -> str:
+    return _PLAIN_CUISINE.get(cuisine, f"{cuisine} food")
+
+
+def _join(items: list[str], word: str) -> str:
+    return "".join(items) if len(items) < 2 else f"{', '.join(items[:-1])} {word} {items[-1]}"
+
+
+def _limit_facts(relaxations: list[dict], policy: Policy) -> list[dict]:
+    limits = {"MAX_PRICE": "max_price", "MIN_PRICE": "min_price", "MAX_ETA": "max_eta_minutes",
+              "MAX_SPICE": "max_spice", "MIN_SPICE": "min_spice", "MIN_RATING": "min_rating",
+              "MIN_DISH_RATING": "min_dish_rating"}  # fmt: skip
+    return [
+        {
+            "constraint": r["constraint"],
+            "limit": getattr(policy.criteria, limits[r["constraint"]]),
+            "nearest": r["nearest_value"],
+        }
+        for r in relaxations
+        if r["constraint"] in limits
+    ]
+
+
+_LIMIT_TEXT = {
+    "MAX_PRICE": "the cheapest is ₹{nearest} (limit ₹{limit} per dish)",
+    "MIN_PRICE": "the most expensive is ₹{nearest} (minimum ₹{limit})",
+    "MAX_ETA": "the fastest takes about {nearest} min (limit {limit} min)",
+    "MAX_SPICE": "the mildest has spice level {nearest} (maximum {limit})",
+    "MIN_SPICE": "the spiciest has spice level {nearest} (minimum {limit})",
+    "MIN_RATING": "the best restaurant is rated {nearest} (minimum {limit})",
+    "MIN_DISH_RATING": "the best dish is rated {nearest} (minimum {limit})",
+}
+
+
+def _explain(
+    evaluated: list[Evaluated], policy: Policy, kind: str | None, relaxations: list[dict]
+) -> tuple[str, str, dict]:
+    """(reason, summary, facts) for a request with no match, from the city's whole catalogue."""
+    c, city = policy.criteria, policy.shopper.city
+    names = lambda es: sorted({restaurant_view(policy, e.restaurant).name for e in es})  # noqa: E731
+    asked_restaurant = bool(c.restaurant_id or c.restaurant_name)
+    here = [e for e in evaluated if not {f.code for f in e.failures} & {"RESTAURANT", "RESTAURANT_NAME"}]
+    facts: dict = {"city": city, "query": c.query, "cuisines": list(c.cuisines) or ([kind] if kind else [])}
+    if asked_restaurant:
+        if not here:
+            text = "The requested restaurant is not available in your delivery area."
+            return "restaurant_not_found", text, facts
+        facts["restaurant"] = _join(names(here), "or")
+
+    named = [e for e in here if not {f.code for f in e.failures} & _IDENTITY]
+    foods = _join([cuisine_text(x) for x in facts["cuisines"]], "or") if facts["cuisines"] else None
+    quoted = f"'{c.query}'" if c.query and not kind else None
+    if not named:
+        if asked_restaurant:
+            return "not_on_menu", f"{facts['restaurant']} doesn't have {quoted or foods} on its menu.", facts
+        sold = {e.restaurant.cuisine for e in evaluated}
+        if foods and not sold & set(facts["cuisines"]):
+            return "not_sold_in_city", f"No restaurant in {city} serves {foods}.", facts
+        if foods and quoted:
+            return "not_sold_in_city", f"No restaurant serving {foods} in {city} has {quoted}.", facts
+        return "not_sold_in_city", f"Nothing in {city} matches {quoted or 'this request'}.", facts
+
+    where = f"at {facts['restaurant']}" if asked_restaurant else f"in {city}"
+    match = f"match for {quoted}" if quoted else f"{foods} option" if foods else "dish"
+    open_ = [e for e in named if not e.fails("availability")]
+    facts |= {"matching": len(named), "at_closed_restaurants": len(named) - len(open_)}
+    if not open_:
+        shut = names(named)
+        facts["closed"] = shut[:3]
+        if len(shut) == 1:
+            text = f"{shut[0]} is closed and can't take orders right now."
+        else:
+            text = f"Every restaurant with a {match} {where} is closed right now."
+        return "restaurant_closed", text, facts
+    suitable = [e for e in open_ if not e.fails("safety")]
+    if not suitable:
+        allergens = sorted(
+            {
+                a
+                for e in open_
+                for f in e.failures
+                if f.code == "ALLERGEN_CONFLICT"
+                for a in f.detail.split(",")
+            }
+        )
+        off_diet = any(f.code == "DIET_CONFLICT" for e in open_ for f in e.failures)
+        facts |= {"allergens": allergens, "diet": policy.diet if off_diet else None}
+        contains = f"contains {_join([a.replace('_', ' ') for a in allergens], 'or')}, which you avoid"
+        diet = f"is outside your {policy.diet} diet"
+        why = f"either {contains}, or {diet}" if allergens and off_diet else contains if allergens else diet
+        text = f"Every {match} {where} {why}."
+        if facts["at_closed_restaurants"]:
+            text = f"Every {match} that can be ordered {where} now {why}."
+        return "diet_or_allergens", text, facts
+    facts |= {"suitable": len(suitable), "limits": _limit_facts(relaxations, policy)}
+    text = f"No {match} {where} that suits you fits every limit you set"
+    if facts["limits"]:
+        text += ": " + "; ".join(_LIMIT_TEXT[x["constraint"]].format(**x) for x in facts["limits"])
+    else:
+        text += "; each one misses more than one of them"
+    return "limits_not_met", text + ".", facts
+
+
+def diagnose(evaluated: list[Evaluated], policy: Policy, kind: str | None = None) -> Diagnosis:
+    """Why nothing matched, and the closest options that remain suitable and available."""
     c = policy.criteria
     passes_prefs = [e for e in evaluated if not e.fails("preference")]
     safety: Counter[str] = Counter()
@@ -544,48 +689,27 @@ def diagnose(evaluated: list[Evaluated], policy: Policy) -> Diagnosis:
         ),
     )[:3]
     closest_views = tuple(
-        dish_view(
-            policy,
-            e,
-            why=_why(e, tiers.get(e.dish.id), "recommended"),
-            misses=tuple(_miss_text(f, policy) for f in e.failures),
+        replace(
+            dish_view(
+                policy,
+                e,
+                why=_why(e, tiers.get(e.dish.id), "recommended"),
+                misses=tuple(_miss_text(f, policy) for f in e.failures),
+            ),
+            restaurant_name=restaurant_view(policy, e.restaurant).name,
         )
         for e in closest
     )
 
-    parts = []
-    if safety:
-        blocked = sum(safety.values())
-        reasons = ", ".join(sorted({k.split(":")[0] for k in safety}))
-        parts.append(
-            f"{blocked} dish(es) match the request but conflict with your diet or allergens ({reasons})."
-        )
-    if availability:
-        parts.append(
-            f"{sum(availability.values())} matching dish(es) are at restaurants that cannot take "
-            "orders right now or cannot deliver to you."
-        )
-    if not passes_prefs:
-        if policy.query_words and not related_cuisines:
-            parts.append(f"Nothing in {policy.shopper.city} matches '{c.query}'.")
-        if relaxations:
-            parts.append(
-                "Relaxing one preference would help: "
-                + "; ".join(f"{r['label']} ({r['would_match']} match)" for r in relaxations)
-                + "."
-            )
-        else:
-            parts.append("No single change to your preferences would produce a match.")
-    if restaurant_missing:
-        parts = ["The requested restaurant is not available in your delivery area."]
-    elif not offerable:
-        parts.append("No dish here is safe for your diet and allergens and available.")
+    reason, summary, facts = _explain(evaluated, policy, kind, relaxations)
     return Diagnosis(
-        summary=" ".join(parts) or "No dishes match.",
+        summary=summary,
         conflicts=(),
         blocked_by_safety=dict(sorted(safety.items())),
         blocked_by_availability=dict(sorted(availability.items())),
         preference_blockers=dict(sorted(pref_blockers.items())),
         single_relaxations=tuple(relaxations),
         closest_options=closest_views,
+        reason=reason,
+        facts=facts,
     )

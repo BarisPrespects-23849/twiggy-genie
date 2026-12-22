@@ -13,7 +13,8 @@ place_order(confirmation_id) locks the user's cart row (the lock every cart chan
 confirmation row, and refuses unless the id exists for THIS user, is unused, not superseded, not
 expired, and the cart version and freshly recomputed fingerprint both still match. It then re-runs
 every check (safety, availability, limits) and the approval gates. Only then, in the same transaction,
-it writes the order snapshot, marks the confirmation used and empties the cart. The same id again
+it writes the order snapshot, marks the confirmation used, empties the cart and ends the spending
+limit that applied to this order. The same id again
 returns the same order; it can never create a second one (also enforced by a unique key).
 
 Approvals (default budget, and above ₹2,000)
@@ -405,6 +406,9 @@ def place_order(
         preview.approvals = approvals
         db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
         cart.restaurant_id = None
+        # The spending limit was stated for this order and ends with it. Diet, allergens, delivery time and
+        # spice stay; the profile budget and the high-value gate never depended on it.
+        cart.max_total, cart.max_total_exclusive = None, False
         cart.version += 1
         db.flush()
         out = order_out(db, order, now, message="Order placed.")

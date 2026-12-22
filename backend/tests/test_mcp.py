@@ -571,42 +571,73 @@ async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleName
         await t.err("add_to_cart", "SPENDING_LIMIT_EXCEEDED", dish_id="D0007", limits={"max_total": 5000})
         assert (await t.ok("view_cart"))["limits"]["max_total"] == 300
 
-        # Exclusive versus inclusive at the boundary.
-        cart = await t.ok("clear_cart", reset_limits=["max_total"])
-        assert "limits" not in cart
+    # Exclusive versus inclusive at the boundary.
+    async with mcp(server, new_token(server, budget=2000)) as t:
         await t.err(
             "add_to_cart",
             "SPENDING_LIMIT_EXCEEDED",
             dish_id="D0005",
             limits={"max_total": 286, "max_total_exclusive": True},
         )
-        await t.ok("clear_cart", reset_limits=["max_total"])
         await t.ok("add_to_cart", dish_id="D0005", limits={"max_total": 286})
 
         await t.err("add_to_cart", "SPICE_LIMIT_EXCEEDED", dish_id="D0001", limits={"max_spice": 2})
 
 
-async def test_an_agent_can_drop_a_limit_but_never_a_safety_restriction(server: SimpleNamespace) -> None:
-    """clear_cart's reset_limits names request limits only; diet and allergens cannot be dropped over MCP."""
+async def test_an_agent_cannot_drop_the_spending_limit_or_a_restriction(server: SimpleNamespace) -> None:
+    """clear_cart's reset_limits names limits only, and max_total is the signed-in user's to loosen."""
     async with mcp(server, new_token(server)) as t:
         limits = {"avoid_allergens": ["soy"], "diet": "jain", "max_total": 300, "max_spice": 2}
         await t.ok("set_cart_limits", limits=limits)
-        cart = await t.ok("clear_cart", reset_limits=["max_total"])
-        assert cart["limits"] == {"diet": "jain", "avoid_allergens": ["soy"], "max_spice": 2}
+        await t.ok("add_to_cart", dish_id="D0005")
+        for names in (["max_total"], ["max_spice", "max_total"]):
+            err = await t.err("clear_cart", "SPENDING_LIMIT_REQUIRES_SIGN_IN", reset_limits=names)
+            assert err["max_total"] == 300
+            cart = await t.ok("view_cart")
+            assert cart["items"] and cart["limits"]["max_spice"] == 2  # refused as a whole
+        cart = await t.ok("clear_cart", reset_limits=["max_spice"])
+        assert cart["limits"] == {"diet": "jain", "avoid_allergens": ["soy"], "max_total": 300}
+        assert "Still in force: the spending limit (up to ₹300)" in cart["last_action"]
         r, body = await t.raw("clear_cart", reset_limits=["diet"])  # not a limit: refused by the schema
         assert r.is_error and "text" in body
-        r, body = await t.raw("clear_cart", reset_limits=True)  # the old boolean is refused, not guessed
-        assert r.is_error
+        # The older boolean form still works, and never removes anything protected.
+        await t.ok("set_cart_limits", limits={"max_spice": 2, "max_eta_minutes": 90})
+        kept = {"diet": "jain", "avoid_allergens": ["soy"], "max_total": 300}
+        assert (await t.ok("clear_cart", reset_limits=False))["limits"] == {
+            **kept, "max_spice": 2, "max_eta_minutes": 90,
+        }  # fmt: skip
+        cart = await t.ok("clear_cart", reset_limits=True)
+        assert cart["limits"] == kept and "Still in force" in cart["last_action"]
         assert (await t.ok("view_cart"))["limits"]["avoid_allergens"] == ["soy"]
 
 
 async def test_a_reset_never_drops_a_stated_allergy_or_diet(server: SimpleNamespace) -> None:
     async with mcp(server, new_token(server, diet="nonveg", budget=2000)) as t:
-        limits = {"diet": "veg", "avoid_allergens": ["soy"], "max_total": 1000}
+        limits = {"diet": "veg", "avoid_allergens": ["soy"], "max_spice": 5, "max_eta_minutes": 200}
         assert (await t.ok("add_to_cart", dish_id="D0001", limits=limits))["items"]
         cart = await t.ok("clear_cart", reset_limits=["max_total", "max_eta_minutes", "max_spice"])
         assert cart.get("limits") == {"diet": "veg", "avoid_allergens": ["soy"]}
         await t.err("add_to_cart", "DIET_CONFLICT", dish_id="D0002")
+
+
+async def test_comparative_swaps_are_strict_over_mcp(server: SimpleNamespace) -> None:
+    async with mcp(server, new_token(server, budget=5000)) as t:
+        await t.ok("add_to_cart", dish_id="D0001")  # spice 4
+        before = await t.ok("view_cart")
+        menu = {d["dish_id"]: d for d in (await t.ok("get_menu", restaurant_id="R001"))["dishes"]}
+        target = menu["D0001"]
+        value = {"less_spicy": "spice", "cheaper": "price", "faster": "eta_minutes"}
+        for strategy, key in value.items():
+            not_better = next(d for d in menu.values() if d[key] == target[key] and d["dish_id"] != "D0001")
+            err = await t.err(
+                "replace_cart_item", "COMPARISON_NOT_MET",
+                dish_id="last", new_dish_id=not_better["dish_id"], strategy=strategy,
+            )  # fmt: skip
+            assert err["not_met"] == [strategy]
+            assert (await t.ok("view_cart"))["items"] == before["items"]
+        cart = await t.ok("replace_cart_item", dish_id="last", strategy="cheaper", also=["less_spicy"])
+        new = cart["items"][0]
+        assert new["unit_price"] < target["price"] and new["spice"] < target["spice"]
 
 
 async def test_over_budget_needs_an_issued_acknowledgement_token(server: SimpleNamespace) -> None:

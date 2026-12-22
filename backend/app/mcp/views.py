@@ -98,12 +98,16 @@ class RestaurantMatch(View):
 
 
 class NoMatch(View):
-    summary: str
+    summary: str = Field(description="Why nothing matches, in words for the user.")
+    reason: str = Field(description="The same as a stable code, e.g. not_sold_in_city, diet_or_allergens.")
+    facts: dict[str, Any] | None = Field(default=None, description="What the summary is based on.")
     blocked_for_safety: dict[str, int] | None = Field(
         default=None, description="Dishes excluded by diet or allergens, by reason."
     )
     try_relaxing: list[str] | None = None
-    closest_options: list[Dish] | None = Field(default=None, description="Safe dishes that can be ordered.")
+    closest_options: list[Dish] | None = Field(
+        default=None, description="Dishes that fit the user and can be ordered."
+    )
     similar_restaurants: list[dict] | None = None
 
 
@@ -113,6 +117,9 @@ class SearchView(View):
     total_matches: int
     restaurants: list[RestaurantMatch]
     notes: list[str] | None = None
+    query_cuisine: str | None = Field(
+        default=None, description="Set when the query named a kind of food, not a dish: all results are that."
+    )
     no_match: NoMatch | None = None
 
 
@@ -133,7 +140,6 @@ def _relaxation(r: dict) -> str:
 
 def search_view(s: SearchOut) -> SearchView:
     d = s.no_match
-    names = {g.restaurant.id: g.restaurant.name for g in s.restaurants}
     return SearchView(
         city=s.delivery.city,
         applied=_applied(s.applied),
@@ -152,15 +158,16 @@ def search_view(s: SearchOut) -> SearchView:
             for g in s.restaurants
         ],
         notes=[f"{n.code}: {n.message}" for n in s.notes] or None,
+        query_cuisine=s.query_cuisine,
         no_match=None
         if d is None
         else NoMatch(
             summary=d.summary,
+            reason=d.reason,
+            facts={k: v for k, v in d.facts.items() if v not in (None, [])} or None,
             blocked_for_safety=d.blocked_by_safety or None,
             try_relaxing=[_relaxation(r) for r in d.single_relaxations] or None,
-            closest_options=[
-                dish(x, with_restaurant=names.get(x.restaurant_id, "")) for x in d.closest_options
-            ]
+            closest_options=[dish(x, with_restaurant=x.restaurant_name or "") for x in d.closest_options]
             or None,
             similar_restaurants=d.similar_restaurants or None,
         ),

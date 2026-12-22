@@ -1,6 +1,7 @@
 """Pure cart rules: constraint merging, quantities, gates, fingerprint, references, replacements."""
 
 import dataclasses
+from dataclasses import replace
 
 import pytest
 
@@ -9,6 +10,7 @@ from app.domain.cart import (
     Line,
     cart_policy,
     fingerprint,
+    no_replacement_text,
     quantity_problem,
     replacement_candidates,
     resolve_ref,
@@ -217,7 +219,9 @@ def candidates(target: DishRow, menu: list[DishRow], strategy: str, who: Shopper
     defaults = {"exclude": frozenset(), "max_unit_price": None}
     return [
         c.evaluated.dish.id
-        for c in replacement_candidates(policy, target, ev, strategy, **{**defaults, **kw})
+        for c in replacement_candidates(
+            policy, evaluate(policy, R, target), ev, strategy.split("+"), **{**defaults, **kw}
+        )
     ]
 
 
@@ -245,6 +249,54 @@ def test_candidates_respect_exclusions_and_budget() -> None:
     assert "D3" not in candidates(PANEER, MENU, "less_spicy", exclude=frozenset({"D3"}))
     assert candidates(PANEER, MENU, "similar", max_unit_price=200) == ["D4", "D6"]
     assert candidates(PANEER, MENU, "similar", max_unit_price=100) == []
+
+
+def slow(d: DishRow, prep: int) -> DishRow:
+    return replace(d, prep_minutes=prep)
+
+
+def test_comparisons_are_strict_at_the_boundary() -> None:
+    """Equal spice, price or time is never "less spicy", "cheaper" or "faster"."""
+    target = slow(dish("D1", "Alpha", 300, spice=2), 20)
+    same = slow(dish("D2", "Beta", 300, spice=2), 20)
+    better = slow(dish("D3", "Gamma", 299, spice=1), 19)
+    for strategy in ("less_spicy", "cheaper", "faster"):
+        assert candidates(target, [target, same], strategy) == []
+        assert candidates(target, [target, same, better], strategy) == ["D3"]
+
+
+def test_several_comparisons_must_all_hold() -> None:
+    target = dish("D1", "Alpha", 300, spice=3)
+    menu = [
+        target,
+        dish("D2", "Beta", 200, spice=4),  # cheaper, not milder
+        dish("D3", "Gamma", 400, spice=1),  # milder, not cheaper
+        dish("D4", "Delta", 250, spice=2),
+    ]
+    assert candidates(target, menu, "less_spicy+cheaper") == ["D4"]
+    assert candidates(target, menu[:3], "less_spicy+cheaper") == []
+
+
+def test_faster_is_about_the_whole_delivery() -> None:
+    target, quick = slow(dish("D1", "Alpha"), 30), slow(dish("D2", "Beta"), 10)
+    eta = evaluate(cart_policy(shopper(), CartConstraints()), R, target).eta
+    assert candidates(target, [target, quick], "faster", others_eta=eta - 1) == ["D2"]
+    assert candidates(target, [target, quick], "faster", others_eta=eta) == []  # another dish is as slow
+
+
+def test_why_there_is_no_replacement_names_the_real_reason() -> None:
+    target = dish("D1", "Alpha", 300, spice=3)
+    nuts = dish("D2", "Beta", 200, spice=1, allergens=("peanut",))
+    policy = cart_policy(shopper("veg", ("peanut",)), CartConstraints())
+
+    def why(menu: list[DishRow], strategy: str, cap: int | None = None) -> str:
+        ev = [evaluate(policy, R, d) for d in menu]
+        return no_replacement_text(policy, ev[0], ev, [strategy], exclude=frozenset(), max_unit_price=cap)
+
+    assert why([target], "less_spicy") == "Nothing at this restaurant is less spicy than Alpha."
+    assert "ruled out by your allergens" in why([target, nuts], "less_spicy")
+    mild = dish("D3", "Gamma", 280, spice=1)
+    assert "ruled out by your spending limit" in why([target, mild], "less_spicy", 250)
 
 
 def test_unknown_strategy_raises() -> None:

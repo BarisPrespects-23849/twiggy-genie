@@ -180,30 +180,30 @@ def search_catalogue(
     id_missing = bool(criteria.restaurant_id) and all(r.id != criteria.restaurant_id for r in restaurants)
     if outcome.diagnosis is not None and id_missing and not name_missing:
         row = db.execute(select(Restaurant.city).where(Restaurant.id == criteria.restaurant_id)).one_or_none()
-        where = f"is in {row.city}" if row else "does not exist"
-        note = f"Restaurant {criteria.restaurant_id} {where}; it cannot deliver to you in {shopper.city}."
-        outcome = _with_restaurant_suggestions(outcome, [], note)
+        where = f"is in {row.city}; it cannot deliver to you in {shopper.city}" if row else "does not exist"
+        note = f"Restaurant {criteria.restaurant_id} {where}."
+        reason = "out_of_delivery_area" if row else "restaurant_not_found"
+        outcome = _restaurant_missing(outcome, [], note, reason)
     if outcome.diagnosis is not None and name_missing:
         everywhere = [RestaurantRow(*row) for row in db.execute(select(*RESTAURANT_COLUMNS))]
         suggestions = similar_names(criteria.restaurant_name or "", everywhere, shopper.city)
-        note = f"No restaurant called '{criteria.restaurant_name}' delivers to {shopper.city}." + (
-            " Similar names are listed; check which one was meant before ordering." if suggestions else ""
-        )
-        outcome = _with_restaurant_suggestions(outcome, suggestions, note)
+        elsewhere = [x for x in suggestions if x["similarity"] == 1 and not x["in_your_delivery_area"]]
+        if elsewhere:
+            cities = " and ".join(sorted({x["city"] for x in elsewhere}))
+            note = f"{elsewhere[0]['name']} is in {cities}; it cannot deliver to you in {shopper.city}."
+            outcome = _restaurant_missing(outcome, suggestions, note, "out_of_delivery_area")
+        else:
+            note = f"No restaurant called '{criteria.restaurant_name}' delivers to {shopper.city}."
+            outcome = _restaurant_missing(outcome, suggestions, note, "restaurant_not_found")
     return SearchResult(outcome, shopper)
 
 
-def _with_restaurant_suggestions(outcome: Outcome, suggestions: list[dict], message: str) -> Outcome:
-    diagnosis = outcome.diagnosis
-    assert diagnosis is not None
-    return replace(
-        outcome,
-        diagnosis=replace(
-            diagnosis,
-            summary=f"{message} {diagnosis.summary}".strip(),
-            similar_restaurants=tuple(suggestions),
-        ),
-    )
+def _restaurant_missing(outcome: Outcome, suggestions: list[dict], message: str, reason: str) -> Outcome:
+    """The named restaurant can't serve this address: say only that, with similar names if there are any."""
+    assert outcome.diagnosis is not None
+    similar = tuple(suggestions)
+    found = replace(outcome.diagnosis, summary=message, reason=reason, similar_restaurants=similar)
+    return replace(outcome, diagnosis=found)
 
 
 @dataclass(frozen=True)

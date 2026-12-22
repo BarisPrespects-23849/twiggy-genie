@@ -210,7 +210,8 @@ def test_egg_fried_rice_with_egg_allergy_is_refused_with_reason(client: TestClie
 def test_no_desserts_in_some_cities_is_said_honestly(client: TestClient, city: str) -> None:
     r = search(client, eval_token(client, city=city, allergens=["tree_nut"]), query="dessert", max_price=150)
     assert r["total_matches"] == 0
-    assert f"Nothing in {city} matches 'dessert'" in r["no_match"]["summary"]
+    assert r["no_match"]["summary"] == f"No restaurant in {city} serves desserts."
+    assert r["no_match"]["reason"] == "not_sold_in_city"
 
 
 def test_missing_restaurant_suggests_similar_names_without_dishes(client: TestClient) -> None:

@@ -3,9 +3,9 @@ future MCP tools (add_to_cart, view_cart, update_cart_item, clear_cart) will cal
 
 Session, eval and personal MCP tokens may use the cart: an agent acting for the user needs it (the
 per-turn `genie` tokens are refused by every REST route). Loosening is the exception: removing a diet or
-allergen restriction needs a signed-in session (`SAFETY_RESET_REQUIRES_SIGN_IN` otherwise); request limits
-(spending, delivery time, spice) may be removed by any of them, because the profile and the server's
-spending gates still apply. Every change accepts an optional `Idempotency-Key` header and
+allergen restriction (`SAFETY_RESET_REQUIRES_SIGN_IN`) or a stated spending limit
+(`SPENDING_LIMIT_REQUIRES_SIGN_IN`) needs a signed-in session. The delivery-time and spice limits may be
+removed by any of them. Every change accepts an optional `Idempotency-Key` header and
 `expected_version`.
 """
 
@@ -14,7 +14,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Query
 
 from app.api.deps import DB, AppSettings, CurrentPrincipal
-from app.core.errors import AppError
 from app.schemas.cart import (
     AddItemIn,
     AlternativesOut,
@@ -114,6 +113,7 @@ def replace_item(
         ref,
         new_dish_id=body.dish_id,
         strategy=body.strategy,
+        also=body.also,
         quantity=body.quantity,
         expected_version=body.expected_version,
         idempotency_key=key,
@@ -127,7 +127,7 @@ def alternatives(
     principal: CurrentPrincipal,
     db: DB,
     settings: AppSettings,
-    strategy: Literal["similar", "less_spicy", "cheaper"] = "similar",
+    strategy: Literal["similar", "less_spicy", "cheaper", "faster"] = "similar",
 ) -> AlternativesOut:
     return svc.item_alternatives(
         db, principal.user_id, ref, strategy, enforce_hours=settings.enforce_opening_hours
@@ -142,7 +142,8 @@ def clear_cart(
     reset_constraints: Annotated[
         bool,
         Query(
-            description="Also remove the spending, delivery-time and spice limits (never diet or allergens)."
+            description="Also remove the delivery-time and spice limits and, when signed in, the spending "
+            "limit. Diet and allergens always stay; the reply says what was kept."
         ),
     ] = False,
     expected_version: ExpectedVersion = None,
@@ -151,7 +152,8 @@ def clear_cart(
     return svc.clear_cart(
         db,
         principal.user_id,
-        reset_limits=svc.LIMIT_NAMES if reset_constraints else (),
+        legacy=reset_constraints,
+        allow_spending=principal.kind == "session",
         expected_version=expected_version,
         idempotency_key=key,
         enforce_hours=settings.enforce_opening_hours,
@@ -194,17 +196,17 @@ def release_constraints(
     expected_version: ExpectedVersion = None,
     key: IdempotencyKey = None,
 ) -> CartOut:
-    """Remove exactly the named request constraints; each is independent. The profile always applies."""
-    if not (limit or diet or allergen or all):
-        raise AppError(
-            422, "NOTHING_TO_RELEASE", "Name what to remove: limit=…, diet=true, allergen=… or all=true."
-        )
+    """Remove exactly the named request constraints; each is independent. The profile always applies.
+    Naming nothing (the older form) removes the limits this credential may remove, and says what it kept."""
+    legacy = not (limit or diet or allergen or all)
     release = svc.build_release(limits=limit, diet=diet, allergens=allergen, everything=all)
     return svc.release_constraints(
         db,
         principal.user_id,
         release,
         allow_safety=principal.kind == "session",
+        allow_spending=principal.kind == "session",
+        legacy=legacy,
         expected_version=expected_version,
         idempotency_key=key,
         enforce_hours=settings.enforce_opening_hours,

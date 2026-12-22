@@ -311,7 +311,7 @@ def test_no_safe_dish_anywhere_is_said_plainly() -> None:
     d = run(rs, ds, shopper("veg", ("peanut",))).diagnosis
     assert d is not None
     assert d.closest_options == ()
-    assert "No dish here is safe" in d.summary
+    assert d.reason == "diet_or_allergens" and "Every dish in Bengaluru contains peanut" in d.summary
 
 
 def test_unknown_food_is_reported_as_not_in_the_city() -> None:

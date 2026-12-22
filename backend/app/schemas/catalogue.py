@@ -157,6 +157,7 @@ class DishOut(BaseModel):
     badges: list[str] = []
     why: list[str] = []
     misses: list[str] = []
+    restaurant_name: str | None = None
 
 
 class RestaurantGroupOut(BaseModel):
@@ -175,6 +176,10 @@ class DiagnosisOut(BaseModel):
     single_relaxations: list[dict]
     closest_options: list[DishOut]
     similar_restaurants: list[dict]
+    reason: str = Field(description="Stable code for the first thing that stopped the request.")
+    facts: dict = Field(
+        description="What the summary is based on, e.g. the city, allergens or nearest values."
+    )
 
 
 class DeliveryOut(BaseModel):
@@ -197,6 +202,9 @@ class SearchOut(BaseModel):
     dishes: list[DishOut]
     restaurants: list[RestaurantGroupOut]
     notes: list[NoteOut]
+    query_cuisine: str | None = Field(
+        default=None, description="Set when the query names a kind of food ('dessert'), not a dish."
+    )
     no_match: DiagnosisOut | None
 
 

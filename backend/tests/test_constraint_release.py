@@ -3,9 +3,11 @@
 - Each request constraint (spending, delivery time, spice, diet, each allergen) is released on its own;
   releasing one never touches another.
 - The profile is the safety floor whatever is released.
-- Removing a diet or allergen needs a signed-in session. Agent credentials (eval tokens, personal MCP
-  tokens) may drop request limits, because the profile and the spending gates still apply; the per-turn
-  `genie` tokens are refused by every REST route.
+- Removing a diet, an allergen or a stated spending limit needs a signed-in session. Agent credentials
+  (eval tokens, personal MCP tokens) may drop the delivery-time and spice limits; the per-turn `genie`
+  tokens are refused by every REST route.
+- A spending limit ends when the order it was stated for is placed, never because the cart was emptied.
+- The older reset forms, which name nothing, still work: they drop what the credential may drop.
 - Any change that affects checkout invalidates an outstanding confirmation id.
 
 Dataset ids appear here as test data only (a guard test keeps them out of app/).
@@ -20,6 +22,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from app.services import auth as auth_svc
+from app.services import cart as cart_svc
 from app.services import conversations as store
 from tests.conftest import auth, eval_token, signup
 
@@ -118,9 +121,16 @@ def test_allergen_words_are_normalised_like_the_profile(client: TestClient) -> N
     assert release(client, token, "allergen=%3Cscript%3E", expect=422)["error"]["code"] == "INVALID_ALLERGEN"
 
 
-def test_a_release_must_name_something(client: TestClient) -> None:
-    token = session_user(client)
-    assert release(client, token, "", expect=422)["error"]["code"] == "NOTHING_TO_RELEASE"
+def test_the_older_release_that_names_nothing_drops_only_what_the_credential_may(client: TestClient) -> None:
+    for token, spending in ((session_user(client), None), (eval_token(client, diet="veg"), 400)):
+        tighten(client, token, **ALL_LIMITS)
+        c = release(client, token, "")
+        assert c["constraints"]["max_total"] == spending  # an agent keeps it, the signed-in user drops it
+        assert c["constraints"]["max_spice"] is None and c["constraints"]["max_eta_minutes"] is None
+        assert c["constraints"]["diet"] == "jain" and c["constraints"]["avoid_allergens"] == ["gluten"]
+        said = c["last_action"]["message"]
+        assert "the requested diet (jain)" in said and "avoiding gluten, sesame" in said
+        assert ("the spending limit (up to ₹400)" in said) == (spending is not None)
     release(client, token, "limit=diet", expect=422)  # diet is not a limit; it needs diet=true
 
 
@@ -128,7 +138,7 @@ def test_resetting_limits_with_the_cart_never_touches_safety(client: TestClient)
     token = eval_token(client, diet="veg")
     tighten(client, token, **ALL_LIMITS)
     c = client.delete("/api/cart?reset_constraints=true", headers=auth(token)).json()
-    assert c["constraints"]["max_total"] is None and c["constraints"]["max_spice"] is None
+    assert c["constraints"]["max_total"] == 400 and c["constraints"]["max_spice"] is None
     assert c["constraints"]["max_eta_minutes"] is None
     assert c["constraints"]["diet"] == "jain" and c["constraints"]["avoid_allergens"] == ["gluten"]
     assert c["constraints"]["avoid_other"] == ["sesame"]
@@ -162,7 +172,7 @@ def _mcp_token(client: TestClient, session: str) -> str:
 
 
 @pytest.mark.parametrize("kind", ["eval", "mcp"])
-def test_agent_credentials_may_drop_limits_but_never_safety(client: TestClient, kind: str) -> None:
+def test_agent_credentials_never_drop_safety_or_the_spending_limit(client: TestClient, kind: str) -> None:
     token = eval_token(client) if kind == "eval" else _mcp_token(client, session_user(client))
     tighten(client, token, **ALL_LIMITS)
     before = constraints(client, token)
@@ -170,9 +180,13 @@ def test_agent_credentials_may_drop_limits_but_never_safety(client: TestClient, 
         err = release(client, token, query, expect=403)["error"]
         assert err["code"] == "SAFETY_RESET_REQUIRES_SIGN_IN", query
         assert constraints(client, token) == before, query  # refused as a whole
-    c = release(client, token, "limit=max_total&limit=max_eta_minutes&limit=max_spice")
+    for query in ("limit=max_total", "limit=max_total&limit=max_spice"):
+        err = release(client, token, query, expect=403)["error"]
+        assert err["code"] == "SPENDING_LIMIT_REQUIRES_SIGN_IN" and err["max_total"] == 400, query
+        assert constraints(client, token) == before, query  # refused as a whole
+    c = release(client, token, "limit=max_eta_minutes&limit=max_spice")
     assert c["constraints"]["diet"] == "jain" and c["constraints"]["avoid_allergens"] == ["gluten"]
-    assert c["constraints"]["max_total"] is None
+    assert c["constraints"]["max_total"] == 400 and c["constraints"]["max_spice"] is None
     assert release(client, token, "all=true", expect=403)["error"]["code"] == "SAFETY_RESET_REQUIRES_SIGN_IN"
 
     # Paths that need a signed-in session refuse agent credentials outright.
@@ -188,11 +202,94 @@ def test_agent_credentials_may_drop_limits_but_never_safety(client: TestClient, 
         assert r.status_code == 403 and r.json()["error"]["code"] == "SESSION_REQUIRED", (path, r.text)
 
 
-def test_a_clean_cart_lets_an_agent_reset_everything_it_may(client: TestClient) -> None:
+def test_all_is_allowed_when_nothing_protected_is_set(client: TestClient) -> None:
     token = eval_token(client)
-    tighten(client, token, max_total=400, max_spice=2)
-    c = release(client, token, "all=true")  # no safety constraint is set, so nothing needs a session
-    assert c["constraints"]["max_total"] is None and c["constraints"]["max_spice"] is None
+    tighten(client, token, max_eta_minutes=90, max_spice=2)
+    c = release(client, token, "all=true")
+    assert c["constraints"]["max_eta_minutes"] is None and c["constraints"]["max_spice"] is None
+    tighten(client, token, max_total=400)
+    err = release(client, token, "all=true", expect=403)["error"]
+    assert err["code"] == "SPENDING_LIMIT_REQUIRES_SIGN_IN"
+
+
+# ---------------------------------------------------------------- how long a spending limit lasts
+
+
+def _place(client: TestClient, token: str) -> dict[str, Any]:
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_an_agent_cannot_get_around_the_limit_by_starting_over(client: TestClient) -> None:
+    token = eval_token(client)
+    tighten(client, token, max_total=300)
+    add(client, token, D0005)
+    for path in ("/api/cart", "/api/cart?reset_constraints=true", f"/api/cart/items/{D0005}"):
+        assert client.delete(path, headers=auth(token)).status_code in (200, 404)
+        r = client.post(
+            "/api/cart/items",
+            json={"dish_id": D0001, "constraints": {"max_total": 5000}, "replace_existing_restaurant": True},
+            headers=auth(token),
+        )
+        assert r.status_code == 422 and r.json()["error"]["code"] == "SPENDING_LIMIT_EXCEEDED", path
+
+
+def test_the_spending_limit_ends_with_the_order_and_nothing_else_does(client: TestClient) -> None:
+    token = eval_token(client, diet="nonveg", budget=300)
+    tighten(client, token, **{**ALL_LIMITS, "max_total": 290})
+    add(client, token, D0005)
+    order = _place(client, token)
+    c = constraints(client, token)
+    assert c["max_total"] is None and c["max_total_exclusive"] is False
+    assert c["diet"] == "jain" and c["avoid_allergens"] == ["gluten"] and c["avoid_other"] == ["sesame"]
+    assert c["max_eta_minutes"] == 120 and c["max_spice"] == 3
+    # The profile budget (300) was never part of it: a dearer order still needs its own approval.
+    release(client, token, "limit=max_spice")
+    add(client, token, D0005, expect=200)
+    client.patch("/api/cart/items/last", json={"quantity": 2}, headers=auth(token))
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.status_code == 409 and r.json()["error"]["code"] == "OVER_BUDGET_CONFIRMATION_REQUIRED"
+    assert order["total"] <= 290
+
+
+def test_a_refused_or_replayed_placement_does_not_end_a_limit(client: TestClient) -> None:
+    token = eval_token(client)
+    tighten(client, token, max_total=400)
+    add(client, token, D0005)
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    assert (
+        client.post(
+            "/api/checkout/place", json={"confirmation_id": "cnf_" + "x" * 32}, headers=auth(token)
+        ).status_code
+        == 404
+    )
+    assert constraints(client, token)["max_total"] == 400
+    assert (
+        client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token)).status_code
+        == 200
+    )
+    tighten(client, token, max_total=350)  # stated for the next order
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.json()["replayed"] is True and constraints(client, token)["max_total"] == 350
+
+
+def test_approving_a_new_limit_sets_exactly_that_amount_and_voids_the_confirmation(
+    client: TestClient, engine: Engine
+) -> None:
+    token = session_user(client, allergens=[])
+    uid = uuid.UUID(client.get("/api/me", headers=auth(token)).json()["id"])
+    tighten(client, token, max_total=300, avoid_allergens=["soy"])
+    add(client, token, D0005)
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    with Session(engine) as db:
+        out = cart_svc.approve_spending_limit(db, uid, 400, exclusive=True)
+    assert out.constraints.max_total == 400 and out.constraints.max_total_exclusive is True
+    assert out.constraints.avoid_allergens == ["soy"] and len(out.items) == 1  # nothing else moved
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.json()["error"]["code"] == "CONFIRMATION_STALE"
 
 
 def test_genie_turn_credentials_are_refused_by_every_rest_route(client: TestClient, engine: Engine) -> None:

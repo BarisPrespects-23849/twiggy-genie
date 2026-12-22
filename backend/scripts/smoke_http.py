@@ -156,7 +156,7 @@ def run(api: Api) -> None:
         json={"dish_id": "D0001", "constraints": {"max_total": 300}},
     )
     check("stated spending limit rejection", r.status_code == 422 and code(r) == "SPENDING_LIMIT_EXCEEDED")
-    api.call("cart constraints reset", "DELETE", "/api/cart/constraints?limit=max_total", a)
+    api.call("cart constraints reset", "DELETE", "/api/cart/constraints?limit=max_spice", a)
 
     # ---- checkout: budget gate, invalid and stale confirmations
     api.call("cart add", "POST", "/api/cart/items", a, json={"dish_id": "D0001", "quantity": 2})  # ₹686

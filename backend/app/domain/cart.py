@@ -7,7 +7,7 @@ cart's persisted request constraints. What lives here is what only a cart has:
 - request constraints that persist across edits and only tighten (`CartConstraints`);
 - quantities, integer totals and the three independent spending gates;
 - the checkout status and a fingerprint that Phase 2C's preview will bind to;
-- item references ("last") and deterministic replacement candidates ("less spicy", "cheaper").
+- item references ("last") and deterministic replacement candidates ("less spicy", "cheaper", "faster").
 
 Money is integer rupees throughout (the catalogue has no paise). There are no fees or taxes: the
 total is the sum of the lines, computed from current catalogue prices, never from client input.
@@ -15,7 +15,7 @@ total is the sum of the lines, computed from current catalogue prices, never fro
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import time
 from typing import Literal
@@ -109,7 +109,8 @@ class CartConstraints:
 
     def released(self, r: "Release") -> tuple["CartConstraints", list[str], bool]:
         """Remove exactly what `r` names and nothing else. Returns the new constraints, what changed, and
-        whether a safety restriction (diet or allergen) was removed: that part needs a signed-in session.
+        whether a safety restriction (diet or allergen) was removed: that part needs a signed-in session,
+        and so does removing the spending limit (the caller compares `max_total`).
         The profile is never involved: it stays the safety floor whatever is released here."""
         new, changes = self, []
         if "max_total" in r.limits and self.max_total is not None:
@@ -138,6 +139,9 @@ class CartConstraints:
 
 
 LIMIT_NAMES = ("max_total", "max_eta_minutes", "max_spice")  # request limits: never safety restrictions
+# What an agent credential may release on its own. The spending limit is the user's word about their money:
+# only the signed-in user loosens it, or it ends when the order it was stated for is placed.
+AGENT_LIMIT_NAMES = ("max_eta_minutes", "max_spice")
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,8 +522,9 @@ def resolve_ref(lines: Sequence[Line], ref: str) -> Line | None:
     return next((ln for ln in lines if ln.dish.id == key.upper()), None)
 
 
-Strategy = Literal["similar", "less_spicy", "cheaper"]
-STRATEGIES: tuple[str, ...] = ("similar", "less_spicy", "cheaper")
+Strategy = Literal["similar", "less_spicy", "cheaper", "faster"]
+STRATEGIES: tuple[str, ...] = ("similar", "less_spicy", "cheaper", "faster")
+COMPARISONS = {"less_spicy": "less spicy", "cheaper": "cheaper", "faster": "faster to arrive"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,51 +533,114 @@ class Candidate:
     why: tuple[str, ...]
 
 
+def comparison_misses(
+    target: Evaluated, candidate: Evaluated, comparisons: Collection[str], *, others_eta: int = 0
+) -> list[str]:
+    """Which of the requested comparisons the candidate does not strictly meet (empty = all met). The only
+    place "less spicy", "cheaper" and "faster" are defined: equal is never enough. Faster is about the
+    delivery: with a slower dish still in the cart (`others_eta`), no swap makes the order arrive sooner."""
+    d, t = candidate.dish, target.dish
+    met = {
+        "less_spicy": d.spice_level < t.spice_level,
+        "cheaper": d.price < t.price,
+        "faster": max(candidate.eta, others_eta) < max(target.eta, others_eta),
+    }
+    return [c for c in COMPARISONS if c in comparisons and not met[c]]
+
+
 def replacement_candidates(
     policy: Policy,
-    target: DishRow,
+    target: Evaluated,
     evaluated: Sequence[Evaluated],
-    strategy: str,
+    strategies: Collection[str],
     *,
     exclude: frozenset[str],
     max_unit_price: int | None,
+    others_eta: int = 0,
     limit: int = 3,
 ) -> list[Candidate]:
     """Deterministic alternatives for one dish, all of which could be added right now.
 
-    Every candidate passes the full policy (safety, availability, persisted limits) and fits the spending
-    limit. Ordering has no weights: shared name words first (a "paneer" dish for a paneer dish), then the
-    strategy's own criterion, then rating, then dish id.
-    - similar: any other dish, closest price first.
-    - less_spicy: strictly lower spice, and a different dish (not another size of the same one).
-    - cheaper: strictly lower price; a smaller size of the same dish is a valid answer.
+    Every candidate passes the full policy (diet, allergens, availability, persisted limits), fits the
+    spending limit and strictly meets every requested comparison; there is no fallback to a weaker one.
+    Ordering has no weights: shared name words first (a "paneer" dish for a paneer dish), then price
+    (closest), then rating, then dish id; "cheaper" puts rating before price.
+    - similar: any other dish.
+    - less_spicy, faster: a different dish, not another size of the same one.
+    - cheaper: a smaller size of the same dish is a valid answer.
     """
-    if strategy not in STRATEGIES:
-        raise ValueError(f"unknown strategy {strategy!r}")
-    target_words = set(words(target.base_name))
+    if unknown := set(strategies) - set(STRATEGIES):
+        raise ValueError(f"unknown strategy {sorted(unknown)}")
+    t = target.dish
+    target_words = set(words(t.base_name))
     out = []
     for e in evaluated:
         d = e.dish
-        if d.id == target.id or d.id in exclude or not e.ok:
+        if d.id == t.id or d.id in exclude or not e.ok:
             continue
         if max_unit_price is not None and d.price > max_unit_price:
             continue
-        same_dish = d.base_name == target.base_name
-        if strategy == "less_spicy" and (d.spice_level >= target.spice_level or same_dish):
+        if comparison_misses(target, e, strategies, others_eta=others_eta):
             continue
-        if strategy == "cheaper" and d.price >= target.price:
+        if {"less_spicy", "faster"} & set(strategies) and d.base_name == t.base_name:
             continue
         shared = len(target_words & set(words(d.base_name)))
-        if strategy == "cheaper":
-            key = (-shared, -d.rating, target.price - d.price, d.id)
+        if "cheaper" in strategies:
+            key = (-shared, -d.rating, t.price - d.price, d.id)
         else:
-            key = (-shared, abs(d.price - target.price), -d.rating, d.id)
-        why = [f"spice {d.spice_level} (was {target.spice_level})"] if strategy == "less_spicy" else []
-        diff = d.price - target.price
+            key = (-shared, abs(d.price - t.price), -d.rating, d.id)
+        why = [f"spice {d.spice_level} (was {t.spice_level})"] if "less_spicy" in strategies else []
+        if "faster" in strategies:
+            why.append(f"about {e.eta} min (was {target.eta})")
+        diff = d.price - t.price
         sign = "+" if diff > 0 else "−" if diff < 0 else "±"
         why += [f"₹{d.price} ({sign}₹{abs(diff)})", f"rated {d.rating}"]
         if shared:
             why.insert(0, "similar dish")
         out.append((key, Candidate(e, tuple(why))))
-    out.sort(key=lambda t: t[0])
+    out.sort(key=lambda x: x[0])
     return [c for _, c in out[:limit]]
+
+
+def no_replacement_text(
+    policy: Policy,
+    target: Evaluated,
+    evaluated: Sequence[Evaluated],
+    strategies: Collection[str],
+    *,
+    exclude: frozenset[str],
+    max_unit_price: int | None,
+    others_eta: int = 0,
+) -> str:
+    """Why `replacement_candidates` found nothing: nothing here compares that way, or what does is ruled
+    out by the user's diet, allergens or limits."""
+    name = dish_view(policy, target).name
+    asked = " and ".join(COMPARISONS[c] for c in COMPARISONS if c in strategies)
+    if "faster" in strategies and others_eta >= target.eta:
+        return f"Swapping {name} can't make the order faster: another dish in the cart takes as long."
+    better = [
+        e
+        for e in evaluated
+        if e.dish.id != target.dish.id
+        and e.dish.id not in exclude
+        and not comparison_misses(target, e, strategies, others_eta=others_eta)
+        and not ({"less_spicy", "faster"} & set(strategies) and e.dish.base_name == target.dish.base_name)
+    ]
+    if not better:
+        return (
+            f"Nothing at this restaurant is {asked} than {name}." if asked else "There is no other dish here."
+        )
+    reasons = []
+    if any(f.code == "ALLERGEN_CONFLICT" for e in better for f in e.failures):
+        reasons.append("your allergens")
+    if any(f.code == "DIET_CONFLICT" for e in better for f in e.failures):
+        reasons.append(f"your {policy.diet} diet")
+    if any(f.category == "availability" for e in better for f in e.failures):
+        reasons.append("the restaurant being closed")
+    if any(f.code in ("MAX_ETA", "MAX_SPICE") for e in better for f in e.failures):
+        reasons.append("your delivery-time or spice limit")
+    if max_unit_price is not None and any(e.ok and e.dish.price > max_unit_price for e in better):
+        reasons.append("your spending limit")
+    ruled_out = ", ".join(reasons) or "your limits"
+    what = f"dish that is {asked} than {name}" if asked else "other dish"
+    return f"Every {what} at this restaurant is ruled out by {ruled_out}."

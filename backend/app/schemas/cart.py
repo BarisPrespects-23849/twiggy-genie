@@ -97,8 +97,13 @@ class UpdateItemIn(_Versioned):
 
 class ReplaceItemIn(_Versioned):
     dish_id: str | None = Field(default=None, max_length=16, description="The dish to put in its place.")
-    strategy: Literal["similar", "less_spicy", "cheaper"] | None = Field(
-        default=None, description="Or let the server pick the best-ranked safe alternative."
+    strategy: Literal["similar", "less_spicy", "cheaper", "faster"] | None = Field(
+        default=None,
+        description="Let the server pick the best-ranked dish that fits. less_spicy, cheaper and faster are "
+        "strict. With dish_id, the server checks that dish against the comparison instead.",
+    )
+    also: list[Literal["less_spicy", "cheaper", "faster"]] = Field(
+        default_factory=list, max_length=3, description="Further comparisons that must hold too."
     )
     quantity: WholeNumber | None = Field(
         default=None, description="Defaults to the replaced item's quantity."
@@ -106,8 +111,10 @@ class ReplaceItemIn(_Versioned):
 
     @model_validator(mode="after")
     def _one(self) -> "ReplaceItemIn":
-        if (self.dish_id is None) == (self.strategy is None):
-            raise ValueError("Send exactly one of dish_id or strategy.")
+        if self.dish_id is None and self.strategy is None:
+            raise ValueError("Send dish_id, a strategy, or both.")
+        if self.also and self.strategy is None:
+            raise ValueError("`also` adds to a strategy: send the strategy too.")
         return self
 
 

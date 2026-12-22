@@ -2,7 +2,7 @@
  {
   "name": "search_restaurants",
   "title": "Search restaurants and dishes",
-  "description": "Find dishes the user can order, grouped by restaurant, in the user's delivery city. Results already exclude dishes that break the user's diet or allergens. Each dish has its dish_id, price and ETA. If nothing matches, no_match explains why and lists the closest safe options.",
+  "description": "Find dishes the user can order, grouped by restaurant, in the user's delivery city. Results already exclude dishes that break the user's diet or allergens. Each dish has its dish_id, price and ETA. If nothing matches, no_match explains why and lists the closest options that fit.",
   "inputSchema": {
    "properties": {
     "query": {
@@ -266,7 +266,17 @@
     "NoMatch": {
      "properties": {
       "summary": {
+       "description": "Why nothing matches, in words for the user.",
        "type": "string"
+      },
+      "reason": {
+       "description": "The same as a stable code, e.g. not_sold_in_city, diet_or_allergens.",
+       "type": "string"
+      },
+      "facts": {
+       "additionalProperties": true,
+       "description": "What the summary is based on.",
+       "type": "object"
       },
       "blocked_for_safety": {
        "additionalProperties": {
@@ -282,7 +292,7 @@
        "type": "array"
       },
       "closest_options": {
-       "description": "Safe dishes that can be ordered.",
+       "description": "Dishes that fit the user and can be ordered.",
        "items": {
         "$ref": "#/$defs/Dish"
        },
@@ -297,7 +307,8 @@
       }
      },
      "required": [
-      "summary"
+      "summary",
+      "reason"
      ],
      "type": "object"
     },
@@ -366,6 +377,10 @@
       "type": "string"
      },
      "type": "array"
+    },
+    "query_cuisine": {
+     "description": "Set when the query named a kind of food, not a dish: all results are that.",
+     "type": "string"
     },
     "no_match": {
      "$ref": "#/$defs/NoMatch"
@@ -624,12 +639,12 @@
  {
   "name": "add_to_cart",
   "title": "Add to cart",
-  "description": "Add a dish to the user's cart. Refused (with safe alternatives) if it breaks the user's diet, allergens or stated limits, the restaurant is closed or outside the user's city, or the cart holds another restaurant's dishes. Returns the updated cart.",
+  "description": "Add a dish to the user's cart. Refused (with alternatives) if it breaks the user's diet, allergens or stated limits, the restaurant is closed or outside the user's city, or the cart holds another restaurant's dishes. Returns the updated cart.",
   "inputSchema": {
    "$defs": {
     "Limits": {
      "additionalProperties": false,
-     "description": "Limits the user stated in this conversation. Kept for the cart's life; they can only tighten.",
+     "description": "Limits the user stated; they only tighten. max_total ends when an order is placed.",
      "properties": {
       "diet": {
        "anyOf": [
@@ -1327,7 +1342,7 @@
  {
   "name": "replace_cart_item",
   "title": "Swap an item",
-  "description": "Replace one cart item with another in a single step (\"swap the paneer for something less spicy\"). Send exactly one of new_dish_id or strategy. Nothing changes if the replacement is not allowed.",
+  "description": "Replace one cart item with another in a single step (\"swap the paneer for something less spicy\"). Send new_dish_id, or a strategy to let the server choose, or both to have your choice checked. Nothing changes if the replacement is not allowed.",
   "inputSchema": {
    "properties": {
     "dish_id": {
@@ -1354,7 +1369,8 @@
        "enum": [
         "similar",
         "less_spicy",
-        "cheaper"
+        "cheaper",
+        "faster"
        ],
        "type": "string"
       },
@@ -1363,7 +1379,21 @@
       }
      ],
      "default": null,
-     "description": "Or let the server pick the best safe dish from the same restaurant."
+     "description": "Let the server pick from the same restaurant. less_spicy, cheaper and faster are strict: if nothing qualifies, nothing changes."
+    },
+    "also": {
+     "default": [],
+     "description": "More comparisons that must hold.",
+     "items": {
+      "enum": [
+       "less_spicy",
+       "cheaper",
+       "faster"
+      ],
+      "type": "string"
+     },
+     "maxItems": 3,
+     "type": "array"
     },
     "quantity": {
      "anyOf": [
@@ -1567,12 +1597,12 @@
  {
   "name": "clear_cart",
   "title": "Empty the cart",
-  "description": "Remove every item from the cart. Use only when the user asks to start over.",
+  "description": "Remove every item from the cart. Use only when the user asks to start over. A stated spending limit stays in force.",
   "inputSchema": {
    "properties": {
     "reset_limits": {
      "default": [],
-     "description": "Also drop these stated limits, only if the user asked for that. Diet and allergy restrictions are never dropped by an agent.",
+     "description": "Also drop these stated limits, only if the user asked for that. max_total is refused while a spending limit is set: only the signed-in user can loosen it. Diet and allergy restrictions are never dropped by an agent.",
      "items": {
       "enum": [
        "max_total",
@@ -1770,12 +1800,12 @@
  {
   "name": "set_cart_limits",
   "title": "Tighten cart limits",
-  "description": "Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery time or a spice cap) without adding a dish. Limits only tighten and last for the cart's life; the profile is not changed. Items that no longer fit stay in the cart and block checkout until changed, and any earlier preview stops being valid.",
+  "description": "Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery time or a spice cap) without adding a dish. Limits only tighten; the profile is not changed. A total ends when an order is placed. Items that no longer fit stay in the cart and block checkout until changed, and any earlier preview stops being valid.",
   "inputSchema": {
    "$defs": {
     "Limits": {
      "additionalProperties": false,
-     "description": "Limits the user stated in this conversation. Kept for the cart's life; they can only tighten.",
+     "description": "Limits the user stated; they only tighten. max_total ends when an order is placed.",
      "properties": {
       "diet": {
        "anyOf": [

@@ -65,6 +65,7 @@ def search_response(outcome: Outcome, shopper: Shopper) -> SearchOut:
             for g in outcome.restaurants
         ],
         notes=[NoteOut(code=n.code, message=n.message) for n in outcome.notes],
+        query_cuisine=outcome.query_cuisine,
         no_match=None
         if d is None
         else DiagnosisOut(
@@ -76,6 +77,8 @@ def search_response(outcome: Outcome, shopper: Shopper) -> SearchOut:
             single_relaxations=list(d.single_relaxations),
             closest_options=[_dish(v) for v in d.closest_options],
             similar_restaurants=list(d.similar_restaurants),
+            reason=d.reason,
+            facts=d.facts,
         ),
     )
 

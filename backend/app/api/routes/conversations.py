@@ -250,7 +250,12 @@ def release_restrictions(
         raise AppError(422, "INVALID_ALLERGEN", str(exc)) from exc
     if not release.is_empty():
         cart_svc.release_constraints(
-            db, principal.user_id, release, allow_safety=True, enforce_hours=settings.enforce_opening_hours
+            db,
+            principal.user_id,
+            release,
+            allow_safety=True,
+            allow_spending=True,
+            enforce_hours=settings.enforce_opening_hours,
         )
     row = store.get_restrictions(db, principal.user_id)
     return RestrictionsOut(
