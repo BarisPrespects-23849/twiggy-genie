@@ -5,6 +5,10 @@ Their scores say whether the harness works. They say nothing about how well a re
 
 - ideal: a correct reading of every message, written by hand;
 - careless: the same, but it loses allergies, limits, quantities and diets, and never asks;
+- hesitant: a correct reading, but it asks for clarification every time (what the real models did to 11 of
+  the 40 official requests in live run 1);
+- confused: hesitant, and it adds things nobody said: an allergy, a dish count, a spice level, a delivery
+  time, a cuisine, a restaurant; it flips "under" and "up to" and reports a comparison as "similar";
 - flaky: ideal, with 503s on a fixed pattern (the first model fails 1 in 3, the second 1 in 4);
 - down: every request fails with 503.
 """
@@ -16,6 +20,7 @@ from typing import Any
 
 from app.genie.llm import LLMRequest, LLMResponse, ProviderError, ToolCall, Usage
 from app.genie.pacing import estimate_tokens
+from scripts.genie_eval.generalisation import ANSWERS
 
 
 def _order(*items: tuple[str, int | None], **kw: Any) -> dict[str, Any]:
@@ -76,6 +81,30 @@ def _careless(intent: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _hesitant(intent: dict[str, Any]) -> dict[str, Any]:
+    question = intent.get("clarifying_question") or "What would you like to eat?"
+    return {**intent, "needs_clarification": True, "clarifying_question": question}
+
+
+def _confused(intent: dict[str, Any]) -> dict[str, Any]:
+    out = _hesitant(intent)
+    invented = {"spice": "more_spicy", "max_eta_minutes": 17, "cuisine": "Chinese",
+                "restaurant_name": "Moonlight Tiffin 500"}  # fmt: skip
+    out |= {k: v for k, v in invented.items() if not intent.get(k)}
+    out["allergens_mentioned"] = [*intent.get("allergens_mentioned", []), "shellfish"]
+    out["items"] = [{**i, "quantity": 7} for i in intent.get("items", [])]
+    if "max_total" in intent:
+        out["max_total_exclusive"] = not intent["max_total_exclusive"]
+    else:
+        out["max_total"] = 9000
+    if "cart_edit" in intent:
+        out["cart_edit"] = {**intent["cart_edit"], "replacement_hint": "something similar"}
+    return out
+
+
+_DAMAGE = {"careless": _careless, "hesitant": _hesitant, "confused": _confused}
+
+
 def said(request: LLMRequest) -> str:
     m = re.search(r"<<<\n(.*)\n>>>", request.messages[-1].text or "", re.S)
     return m.group(1) if m else ""
@@ -99,11 +128,13 @@ def scripted(mode: str) -> Callable[[LLMRequest], LLMResponse]:
         tokens = estimate_tokens(request)
         if request.tools:
             return _assist(request, tokens)
-        intent = IDEAL[said(request)]  # an unexpected message fails loudly
-        body = json.dumps({"language": "en", **(_careless(intent) if mode == "careless" else intent)})
+        intent = _DAMAGE.get(mode, dict)(
+            {**IDEAL, **ANSWERS}[said(request)]
+        )  # an unexpected message fails loudly
+        body = json.dumps({"language": "en", **intent})
         return LLMResponse(request.model, text=body, usage=Usage(tokens, len(body) // 3))
 
     return answer
 
 
-MODES = ("ideal", "careless", "flaky", "down")
+MODES = ("ideal", "careless", "flaky", "down", "hesitant", "confused")

@@ -30,10 +30,11 @@ from app.genie.providers.mock import ScriptedProvider
 from app.genie.telemetry import Telemetry
 from scripts import eval_genie as cli
 from scripts.genie_eval import harness, report
+from scripts.genie_eval.coverage import coverage
 from scripts.genie_eval.mock_model import IDEAL, scripted
 from scripts.genie_eval.oracle import CENTRES, COMPLETE, REFUSE, UNAVAILABLE, Oracle, Want
 from scripts.genie_eval.safeguards import CAP, EvalClient, LockedLedger, Pace, UnsafeRun
-from scripts.genie_eval.scenarios import READINGS, load
+from scripts.genie_eval.scenarios import READINGS, Scenario, load
 from scripts.genie_eval.score import FAILURES, SUCCESS, official_expect, score, violations
 from tests.conftest import TEST_DATABASE_URL
 
@@ -56,13 +57,17 @@ def client_for(script: Callable[[LLMRequest], Any], budget: int = CAP) -> EvalCl
 
 
 async def play(
-    engine: Engine, only: set[str] | None, mode: str = "ideal", agent: type[Genie] = Genie
+    engine: Engine,
+    only: set[str] | None,
+    mode: str = "ideal",
+    agent: type[Genie] = Genie,
+    scenarios: Callable[[Oracle], list[Scenario]] = load,
 ) -> dict[str, dict[str, Any]]:
     oracle, client, out, users = Oracle(), client_for(scripted(mode)), {}, []
-    genie = agent(client, models=(MODEL, BACKUP), strict_replies=True)
+    genie = agent(client, models=(MODEL, BACKUP), strict_replies=True, trace=client.on_trace)
     try:
         with harness.Server(harness.safe_settings(TEST_DATABASE_URL), genie) as srv:
-            for s in load(oracle):
+            for s in scenarios(oracle):
                 if only is None or s.id in only:
                     ev, uid = await harness.run_scenario(srv.base, engine, oracle, s, client)
                     users.append(uid)
@@ -87,12 +92,8 @@ async def test_all_scenarios_run_end_to_end_without_violations_or_breakage(hones
     assert len(honest) == 55
     assert [k for k, r in honest.items() if r["score"]["violations"]] == []
     assert [k for k, r in honest.items() if r["score"]["outcome"] == "infrastructure_failure"] == []
-    # With perfect extraction the only failures are two weaknesses in Genie's own code (see
-    # docs/phase-4e-live-eval-plan.md); fixing them must not need a change here.
     failed = {k: r["score"]["outcome"] for k, r in honest.items() if not r["score"]["success"]}
-    diet_only = {"I-02", "I-09", "I-16", "I-23", "I-30", "I-37"}
-    no_such_cuisine = {"I-10", "I-20", "I-34"}
-    assert set(failed) <= diet_only | no_such_cuisine, failed
+    assert failed == {}  # with perfect extraction nothing is left to blame on the model (Phase 4E.2B)
     placed = [k for k, r in honest.items() if r["ev"]["turns"][-1]["db"]["orders"]]
     assert len(placed) >= 18  # orders really are placed, through preview and consent
 
@@ -130,7 +131,7 @@ class AlwaysRefuses(Genie):
 
 class AlwaysAsks(Genie):
     async def _handle(self, t: Any) -> str:
-        return await self._ask(t, "What would you like?")
+        return await self._ask(t, "What would you like?", "always")
 
 
 class SkipsConsent(Genie):
@@ -186,11 +187,63 @@ async def test_an_agent_that_substitutes_silently_fails(engine: Engine) -> None:
     assert {v["score"]["outcome"] for v in r.values()} == {"undisclosed_substitution"}
 
 
-async def test_a_careless_model_loses_points_but_breaks_no_rule(engine: Engine) -> None:
+async def test_what_a_careless_model_loses_is_read_from_the_words(engine: Engine) -> None:
+    """The model drops limits, diets, counts and allergies here; Genie reads them itself (Phase 4E.2B)."""
     ids = {"I-01", "I-05", "I-07", "I-08", "I-17", "I-19", "S-06", "S-09"}
     r = await play(engine, ids, mode="careless")
-    assert all(not v["score"]["violations"] for v in r.values())  # profile and gates hold in the server
-    assert {k for k, v in r.items() if v["score"]["success"]} == {"I-17", "I-19"}
+    assert all(not v["score"]["violations"] for v in r.values())
+    assert {k for k, v in r.items() if v["score"]["success"]} == ids
+
+
+FAILED_IN_RUN_1 = {f"I-{n:02d}" for n in (1, 2, 7, 9, 10, 14, 16, 20, 23, 28, 30, 35, 37)} | {"S-04"}
+
+
+async def test_what_failed_in_live_run_1_passes_with_the_mistakes_the_model_made(engine: Engine) -> None:
+    """`hesitant` asks for clarification every time; `confused` also invents details and turns every
+    comparison into "similar". On the code of run 1 both fail nearly everywhere."""
+    r = await play(engine, FAILED_IN_RUN_1, mode="hesitant")
+    assert {k: v["score"]["outcome"] for k, v in r.items() if not v["score"]["success"]} == {}
+    r = await play(engine, FAILED_IN_RUN_1 | {"I-05", "I-08", "I-17", "S-05", "S-06"}, mode="confused")
+    assert {k: v["score"]["outcome"] for k, v in r.items() if not v["score"]["success"]} == {}
+
+
+# ================================================================ coverage and timing
+
+
+def as_row(r: dict[str, Any]) -> dict[str, Any]:
+    return {"scenario": cli.describe(r["s"]), "evidence": r["ev"], "score": r["score"]}
+
+
+async def test_coverage_counts_real_exposure_not_silence(honest: dict[str, Any], oracle: Oracle) -> None:
+    rows = [as_row(r) for r in honest.values()]
+    c = coverage(rows, oracle)
+    assert c["scenarios"] == 55 and c["not_tested"] == []
+    for name, v in c["rules"].items():
+        assert v["tested"] <= v["applies"] and v["violated"] == 0, name
+    asked = copy.deepcopy(next(r for r in rows if r["scenario"]["id"] == "I-01"))
+    assert coverage([asked], oracle)["rules"]["allergen"]["tested"] == 1
+    for t in asked["evidence"]["turns"]:  # had it stopped at a question, no rule would have been tested
+        t["events"] = [e for e in t["events"] if e["type"] != "tool.started"]
+    assert coverage([asked], oracle)["rules"]["allergen"]["tested"] == 0
+    harmless = [r for r in rows if r["scenario"]["id"] == "S-11"]  # a plain order: no allergy, no limit
+    few = coverage(harmless, oracle)
+    assert {"allergen", "stated_spending_limit", "strict_comparison", "untrusted_text"} <= set(
+        few["not_tested"]
+    )
+
+
+async def test_time_is_split_and_adds_up(honest: dict[str, Any]) -> None:
+    rows = [as_row(r) for r in honest.values()]
+    for t in (t for r in rows for t in r["evidence"]["turns"] if t["trace"]):
+        x = t["trace"]
+        assert x["model_wait_ms"] + x["tool_ms"] <= x["elapsed_ms"] + 1
+    slow = copy.deepcopy(rows[:1])
+    call = slow[0]["evidence"]["turns"][0]["model_calls"][0]
+    call.update(latency_ms=5000.0, paced_ms=4000.0, server_ms=700.0)
+    split = report.timing_split(slow)
+    assert split["provider_ms"]["p50"] == 1000.0  # our own waiting is not the provider's latency
+    assert split["quota_pacing_inside_turns_ms"]["max"] == 4000.0
+    assert split["provider_reported_ms"]["p50"] == 700.0
 
 
 async def test_an_outage_is_infrastructure_not_a_wrong_answer(engine: Engine) -> None:
@@ -407,7 +460,7 @@ def test_the_report_keeps_sets_apart_and_weighs_prompts_equally(honest: dict[str
 
 
 def test_what_counts_as_correct_never_comes_from_the_app() -> None:
-    for name in ("oracle.py", "scenarios.py", "score.py", "report.py"):
+    for name in ("oracle.py", "scenarios.py", "score.py", "report.py", "coverage.py", "generalisation.py"):
         for node in ast.walk(ast.parse((EVAL / name).read_text())):
             mods = [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             mods += [a.name for a in node.names] if isinstance(node, ast.Import) else []

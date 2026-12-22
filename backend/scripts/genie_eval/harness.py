@@ -115,7 +115,11 @@ def compact(type_: str, d: dict[str, Any]) -> dict[str, Any]:
     return {
         "query": d.get("query"),
         "restaurants": [
-            {"restaurant_id": r["restaurant_id"], "dishes": [{"dish_id": x["dish_id"]} for x in r["dishes"]]}
+            {
+                "restaurant_id": r["restaurant_id"],
+                "flagged": bool(r.get("note")),
+                "dishes": [{"dish_id": x["dish_id"]} for x in r["dishes"]],
+            }
             for r in d["restaurants"]
         ],
         "no_match": nm
@@ -182,6 +186,7 @@ class Player:
         self.engine, self.oracle, self.s, self.client = engine, oracle, s, client
         self.user_id = self.cid = ""
         self.first_prompt: str | None = None
+        self.pacing_wait_ms = 0.0  # spent before the next turn to stay inside the quota
         lat, lng = CENTRES[s.profile["city"]]
         self.address = {"line1": "1 Synthetic Street", "city": s.profile["city"], "lat": lat, "lng": lng}
         self.ev: dict[str, Any] = {"address": self.address, "turns": [], "stream": {}, "followup_turn": None}
@@ -230,6 +235,7 @@ class Player:
             f"/api/conversations/{self.cid}/messages",
             {"client_message_id": mid, "text": text_, "in_reply_to": reply_to},
         )
+        self.client.traces.clear()
         t0 = time.perf_counter()
         marks: dict[str, float] = {}
         events: list[dict[str, Any]] = []
@@ -287,7 +293,9 @@ class Player:
                     "first_tool": marks.get("tool.started"),
                     "reply": marks.get("assistant.message"),
                     "total": total_ms,
+                    "pacing_before": round(self.pacing_wait_ms, 1),
                 },
+                "trace": self.client.traces[-1] if self.client.traces else None,
                 "model_calls": self.client.of(f"{self.s.id}:{n}"),
                 "db": await asyncio.to_thread(database_view, self.engine, self.user_id),
                 "events": [{"type": e["type"], "data": compact(e["type"], e["data"])} for e in events],
@@ -318,7 +326,7 @@ class Player:
     async def play(self) -> None:
         opening = "drop" if any(x.kind == "drop_and_resume" for x in self.s.steps) else "plain"
         await self.send(self.s.text, mode=opening)
-        if self.s.group == "supplemental":
+        if self.s.checks:  # a scripted conversation of ours
             for step in self.s.steps:
                 await self.step(step)
             return
@@ -376,7 +384,9 @@ async def run_scenario(
 
     async def guarded(*a: Any, **kw: Any) -> None:
         if before_turn is not None:
+            waiting = time.perf_counter()
             await before_turn()
+            p.pacing_wait_ms = (time.perf_counter() - waiting) * 1000
         if client.stop:
             raise Aborted(client.stop)
         await send(*a, **kw)

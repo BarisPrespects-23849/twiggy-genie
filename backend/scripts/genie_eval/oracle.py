@@ -14,6 +14,7 @@ from typing import Any
 DATASET = Path(__file__).resolve().parents[3] / "twiggy_genie_v1"
 HIGH_VALUE = 2000  # brief: a total above ₹2,000 needs an extra confirmation
 SPICY = 3  # the dataset's spice levels run 0-5: "spicy" is the upper half
+MILD = 2  # and "mild" or "not too spicy" the lower one
 
 # Public city-centre coordinates, sent explicitly at sign-up so that both sides measure from one point.
 CENTRES = {
@@ -37,6 +38,7 @@ class Want:
     restaurant: str | None = None  # the exact restaurant name the user gave
     quantity: int = 1
     min_spice: int | None = None
+    max_spice: int | None = None  # only the generalisation set uses it
     max_total: int | None = None
     exclusive: bool = False  # "under 300" excludes 300
     max_eta: int | None = None
@@ -104,6 +106,8 @@ class Oracle:
             out.append("not the food asked for")
         if want.min_spice is not None and d["spice_level"] < want.min_spice:
             out.append(f"spice {d['spice_level']} is not spicy")
+        if want.max_spice is not None and d["spice_level"] > want.max_spice:
+            out.append(f"spice {d['spice_level']} is not mild")
         if want.max_total is not None:
             total = d["price"] * quantity
             if total > want.max_total or (want.exclusive and total == want.max_total):

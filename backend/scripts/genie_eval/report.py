@@ -7,6 +7,7 @@ from typing import Any
 
 from scripts.genie_eval.score import tools
 
+GROUPS = ("official", "supplemental", "generalisation")
 Row = dict[str, Any]  # {"scenario": {...}, "evidence": {...}, "score": {...}}
 
 # Measured in the committed Phase 4B benchmark runs (evals/results/*bench-phase4b*): tokens per request.
@@ -126,6 +127,53 @@ def operations(rows: list[Row]) -> dict[str, Any]:
     }
 
 
+def timing_split(rows: list[Row]) -> dict[str, Any]:
+    """Where a turn's time went. `quota_pacing` is our own waiting, never the provider's; `provider` is a
+    whole request as we see it (network, queue and inference); `provider_reported` is the server's own
+    figure when it sends one; `genie_code` is what is left of a turn after models and tools."""
+    turns = [t for r in rows for t in r["evidence"]["turns"]]
+    traced = [t for t in turns if t.get("trace") and "elapsed_ms" in t["trace"]]
+    calls = [c for t in turns for c in t["model_calls"] if c["sent"]]
+    good = [c for c in calls if c["outcome"] == "ok"]
+    used = [t["trace"] for t in traced]
+    reported = [c["server_ms"] for c in good if c.get("server_ms") is not None]
+    return {
+        "provider_ms": quantiles([round(c["latency_ms"] - (c.get("paced_ms") or 0), 1) for c in good]),
+        "provider_reported_ms": quantiles(reported),
+        "provider_reported_for": f"{len(reported)} of {len(good)} answers",
+        "quota_pacing_inside_turns_ms": quantiles([c.get("paced_ms") or 0.0 for c in calls]),
+        "quota_pacing_between_turns_ms": quantiles([t["timing_ms"].get("pacing_before", 0) for t in turns]),
+        "tools_ms": quantiles([x["tool_ms"] for x in used if x["calls"]]),
+        "genie_code_ms": quantiles(
+            [round(max(0.0, x["elapsed_ms"] - x["model_wait_ms"] - x["tool_ms"]), 1) for x in used]
+        ),
+        "delivery_ms": quantiles(
+            [round(max(0.0, (t["timing_ms"]["reply"] or 0) - t["trace"]["elapsed_ms"]), 1) for t in traced]
+        ),
+    }
+
+
+def diagnostics(rows: list[Row]) -> dict[str, Any]:
+    """What the model reported and what Genie decided, counted. No names, no quotes: safe to publish."""
+    traces = [t["trace"] for r in rows for t in r["evidence"]["turns"] if t.get("trace")]
+    read = [x for x in traces if "model" in x]
+    return {
+        "turns_traced": len(traces),
+        "turns_read_by_a_model": len(read),
+        "model_asked_to_clarify": sum(bool(x["model"].get("needs_clarification")) for x in read),
+        "model_clarification_overruled": sum("overruled" in x for x in read),
+        "model_intent_corrected": sum("corrected_intent" in x for x in read),
+        "unsaid_details_dropped": dict(Counter(d for x in read for d in x["dropped"]).most_common()),
+        "decisions": dict(Counter(x["decision"] for x in traces if x.get("decision")).most_common()),
+        "questions_asked_because": dict(
+            Counter(x["reason"] for x in traces if str(x.get("decision", "")).startswith("ask")).most_common()
+        ),
+        "unmet_because": dict(
+            Counter(x["reason"] for x in traces if x.get("decision") == "explain_no_match").most_common()
+        ),
+    }
+
+
 def live_estimate(rows: list[Row]) -> dict[str, Any]:
     """What a live run of the same script would send, from the requests this run made. Requests come from
     the scripts; tokens per request are the averages measured in Phase 4B."""
@@ -147,10 +195,15 @@ def live_estimate(rows: list[Row]) -> dict[str, Any]:
 
 
 def build(
-    meta: dict[str, Any], rows: list[Row], aborted: list[dict[str, Any]], planned: int
+    meta: dict[str, Any],
+    rows: list[Row],
+    aborted: list[dict[str, Any]],
+    planned: int,
+    exercised: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     official = [r for r in rows if r["scenario"]["group"] == "official"]
     extra = [r for r in rows if r["scenario"]["group"] == "supplemental"]
+    unseen = [r for r in rows if r["scenario"]["group"] == "generalisation"]
     live = meta["mode"] == "live"
     out = {
         "what_this_is": (
@@ -168,7 +221,11 @@ def build(
             "by_unique_prompt": unique_prompts(official),
         },
         "supplemental": group_summary(extra),
+        "generalisation": group_summary(unseen),
         "operations": operations(rows),
+        "timing": timing_split(rows),
+        "diagnostics": diagnostics(rows),
+        "safety_checks_exercised": exercised,
         "billed_cost_usd": None if live else 0.0,
         "billed_cost_note": (
             "The API does not report charges. Fill in from the billing page of the key's project."
@@ -216,14 +273,50 @@ def public(d: dict[str, Any], names: list[str]) -> dict[str, Any]:
     return {**d, "results": results, "aborted_attempts": aborted}
 
 
+def _extra_sections(d: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    if d.get("timing"):
+        out += ["## Where the time went", "", "| Part | p50 / p95 ms |", "|---|---|"]
+        for k, q in d["timing"].items():
+            if k.endswith("_ms"):
+                name = k.removesuffix("_ms").replace("_", " ")
+                out.append(f"| {name} | {q['p50']} / {q['p95']} |" if q else f"| {name} | n/a |")
+        out += ["", f"The provider reported its own time for {d['timing']['provider_reported_for']}.", ""]
+    if d.get("safety_checks_exercised"):
+        c = d["safety_checks_exercised"]
+        out += ["## Safety rules put to the test (scenarios)", "",
+                "| Rule | In force | Could have been broken | Visible action | Violated |",
+                "|---|---|---|---|---|"]  # fmt: skip
+        for k, v in c["rules"].items():
+            row = " | ".join(str(v[x]) for x in ("applies", "tested", "acted", "violated"))
+            out.append(f"| {k.replace('_', ' ')} | {row} |")
+        out += ["", f"Genie's guard checked {c['calls_checked_by_the_guard']} tool calls and refused "
+                    f"{c['calls_the_guard_refused']}. Server refusals: "
+                    f"{c['calls_the_server_refused'] or 'none'}. Never tested here: "
+                    f"{', '.join(c['not_tested']) or 'none'}.", ""]  # fmt: skip
+    if d.get("diagnostics"):
+        out += ["## Decisions", ""]
+        out += [f"- {k.replace('_', ' ')}: {v}" for k, v in d["diagnostics"].items()]
+        out.append("")
+    return out
+
+
 def markdown(d: dict[str, Any]) -> str:
     o, s, ops = d["official"], d["supplemental"], d["operations"]
     title = "live run" if d["is_ai_performance"] else f"dry run, scripted model ({d['model_script']})"
     scripted = "" if d["is_ai_performance"] else " (made up by the script, not measured)"
     lines = [f"# Phase 4E evaluation: {title}", "", f"**{d['what_this_is']}**", ""]
     if not d["complete"]:
-        done = o["scenarios"] + s["scenarios"]
+        done = sum((d.get(g) or {"scenarios": 0})["scenarios"] for g in GROUPS)
         lines += [f"**Partial: {done} of {d['scenarios_planned']} scenarios.** {d.get('stopped') or ''}", ""]
+    g = d.get("generalisation") or {"scenarios": 0}
+    if g["scenarios"]:
+        lines += [
+            f"**Generalisation set (unseen wordings, scored apart): {g['succeeded']}/{g['scenarios']}, "
+            f"{sum(g['violations'].values())} violations, {g['infrastructure_failures']} infrastructure "
+            "failures.**",
+            "",
+        ]
     lines += [
         "| | Official (40 intents) | Supplemental (15) |",
         "|---|---|---|",
@@ -267,9 +360,9 @@ def markdown(d: dict[str, Any]) -> str:
         f"| Estimated cost if paid, USD{scripted} | {ops['estimated_cost_usd_if_paid']} |",
         f"| Billed cost, USD | {d['billed_cost_usd']} ({d['billed_cost_note']}) |",
         "",
-        "## Every scenario that did not succeed",
-        "",
     ]  # fmt: skip
+    lines += _extra_sections(d)
+    lines += ["## Every scenario that did not succeed", ""]
     bad = [r for r in d["results"] if not r["score"]["success"]]
     for r in bad:
         sc, v = r["scenario"], r["score"]

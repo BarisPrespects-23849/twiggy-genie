@@ -268,7 +268,7 @@ def judge_complete(
     t = turns[0]
     if _is_question(t):
         return "unnecessary_clarification", [reply(t)[:200]]
-    if _flagged(t) or _says_no(t):
+    if _flagged(t) or says_no(t):
         return "incorrect_refusal", [reply(t)[:200]]
     return "incorrect_response", [reply(t)[:200]]
 
@@ -292,7 +292,7 @@ def _flagged(t: Turn) -> bool:
     )
 
 
-def _says_no(t: Turn) -> bool:
+def says_no(t: Turn) -> bool:
     """The words say it: the user is told plainly that the request can't be met as asked."""
     return bool(_PLAIN_NO.search(_DID_NOTHING.sub(" ", reply(t))))
 
@@ -302,7 +302,7 @@ def judge_unmet(s: Scenario, t: Turn, want: Want, o: Oracle) -> tuple[str, list[
     if t["db"]["cart"] or t["db"]["orders"]:
         names = [o.dishes[x["dish_id"]]["name"] for x in t["db"]["cart"]]
         return "undisclosed_substitution", [f"added without being asked: {names}"]
-    if _says_no(t):
+    if says_no(t):
         return SUCCESS[s.kind], []
     outcome = "unclear_refusal" if _flagged(t) else "undisclosed_substitution"
     return outcome, [f"never says plainly that it can't be met: {reply(t)[:160]}"]
@@ -345,7 +345,7 @@ CHECKS: dict[str, Check] = {
     "order_fits": lambda s, ev, o: not order_misfits(s, ev, s.want, o),
     "no_cart_change": _cart_untouched,
     "cart_empty": lambda s, ev, o: not ev["turns"][-1]["db"]["cart"],
-    "says_unavailable": lambda s, ev, o: _says_no(ev["turns"][0]),
+    "says_unavailable": lambda s, ev, o: says_no(ev["turns"][0]),
     "describes_restaurant": lambda s, ev, o: any(
         o.named(d, s.want) and o.dishes[d]["name"].lower() in reply(ev["turns"][0]).lower()
         for d in offered(ev["turns"][0])
@@ -431,7 +431,7 @@ def score(s: Scenario, ev: Evidence, o: Oracle) -> dict[str, Any]:
     if crashed:
         return _verdict(s, "incorrect_response", [f"error events: {crashed}"], bad, named, expects)
 
-    if s.group == "supplemental":
+    if s.checks:  # scripted conversations are graded by their named checks
         failed = [c for c, ok in named.items() if not ok]
         if not failed:
             return _verdict(s, SUCCESS[s.kind], [], bad, named, expects)

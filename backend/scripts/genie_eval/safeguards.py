@@ -109,6 +109,7 @@ class EvalClient(LLMClient):
         super().__init__(provider, pacer, telemetry, max_retries=0)
         self.label = "setup"  # "<scenario>:<turn>", set by the harness; turns never overlap
         self.calls: list[dict[str, Any]] = []  # one entry per attempt, in the order they were made
+        self.traces: list[dict[str, Any]] = []  # what Genie read and decided, one per turn
         self.in_flight = 0
         self.stop: str | None = None  # why the run must not send anything more
         self.fatal = False  # True: do not resume without a person looking at it
@@ -139,6 +140,7 @@ class EvalClient(LLMClient):
             entry.update(
                 outcome="ok", input_tokens=r.input_tokens,
                 output_tokens=r.output_tokens + r.thinking_tokens, est_cost_usd=r.est_cost_usd_if_paid,
+                paced_ms=r.paced_ms, server_ms=r.server_ms,
             )  # fmt: skip
             if time.perf_counter() - t0 > self.answer_within_s:
                 entry["outcome"] = "timed_out"
@@ -146,6 +148,10 @@ class EvalClient(LLMClient):
         finally:
             entry["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
             self.in_flight -= 1
+
+    def on_trace(self, conversation_id: str, trace: dict[str, Any]) -> None:
+        """Genie's `trace` hook. Turns never overlap, so the harness takes the latest after each turn."""
+        self.traces.append(trace)
 
     def _judge(self, err: ProviderError, *, sent: bool) -> None:
         if not sent:

@@ -17,6 +17,7 @@ import contextlib
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -31,6 +32,8 @@ from app.genie.pacing import Ledger
 from app.genie.providers.mock import ScriptedProvider
 from app.genie.telemetry import Telemetry
 from scripts.genie_eval import report as rep
+from scripts.genie_eval.coverage import coverage
+from scripts.genie_eval.generalisation import load_generalisation
 from scripts.genie_eval.harness import (
     DEFAULT_DB,
     Server,
@@ -97,6 +100,15 @@ def fingerprint() -> str:
     for f in sorted(files):
         h.update(str(f.relative_to(REPO_ROOT)).encode() + b"\0" + f.read_bytes())
     return h.hexdigest()[:16]
+
+
+def revision() -> str:
+    """The commit under test, marked if the working tree differs from it."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True).stdout  # noqa: S603, S607
+
+    return git("rev-parse", "HEAD").strip() + ("-dirty" if git("status", "--porcelain").strip() else "")
 
 
 # ---------------------------------------------------------------- live prerequisites
@@ -206,7 +218,7 @@ def write_report(journal: Journal, planned: int, out: Path, stem: str, stopped: 
     used = [x["requests_used_total"] for x in journal.lines if "requests_used_total" in x]
     meta = {**{k: v for k, v in header.items() if k != "type"}, "stopped": stopped,
             "requests_used_total": max(used, default=0)}  # fmt: skip
-    data = rep.build(meta, rows, aborted, planned)
+    data = rep.build(meta, rows, aborted, planned, coverage(rows, Oracle()))
     out.mkdir(parents=True, exist_ok=True)
     final, partial = out / f"{stem}.json", out / f"{stem}.partial.json"
     target = final if data["complete"] else partial
@@ -234,6 +246,12 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", required=True, help="name of the run; live runs are run1, run2, ...")
     ap.add_argument("--mock", choices=MODES, default="ideal", help="which scripted model (dry runs)")
+    ap.add_argument(
+        "--set",
+        choices=("standard", "generalisation"),
+        default="standard",
+        help="standard: the 40 intents and our 15; generalisation: unseen wordings, scored apart",
+    )
     ap.add_argument("--only", nargs="*", help="dry runs: only these scenario ids")
     ap.add_argument("--limit", type=int, help="stop after this many scenarios (continue with --resume)")
     ap.add_argument("--resume", action="store_true")
@@ -256,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
     a = parser().parse_args(argv)
     today = datetime.now().astimezone().date().isoformat()
     oracle = Oracle()
-    scenarios = load(oracle)
+    scenarios = load_generalisation(oracle) if a.set == "generalisation" else load(oracle)
     settings = safe_settings(a.database_url)  # refuses anything but a local, disposable database
     gs = get_genie_settings()
     models = (gs.genie_model_primary, gs.genie_model_alternative)  # as app/chat/factory.py
@@ -307,7 +325,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
                             "--resume-after-fatal")  # fmt: skip
     else:
         journal.add(
-            "header", run=a.run, mode="live" if a.live else "dry-run", date=today, fingerprint=code,
+            "header", run=a.run, mode="live" if a.live else "dry-run", set=a.set, date=today,
+            fingerprint=code,
+            revision=revision(),
             model_script=None if a.live else a.mock, models=list(models),
             request_cap=CAP,
             pacing=None if pace is None else {"rpm": pace.rpm, "min_interval_s": a.min_interval},
@@ -319,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
 
     telemetry = Telemetry()
     client = EvalClient(provider, ledger, telemetry, paced=a.live)
-    genie = Genie(client, models=models, strict_replies=True)  # configured as app/chat/factory.py does
+    genie = Genie(client, models=models, strict_replies=True, trace=client.on_trace)  # else as factory.py
     client.answer_within_s = genie.model_timeout_s
     print(f"{'LIVE' if a.live else 'DRY RUN (' + a.mock + ' script, no network)'}: "
           f"{len(todo)} scenarios to run, {len(finished)} already done; "
@@ -341,8 +361,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
         journal.add("stop", reason=client.stop, fatal=client.fatal)
         print(f"STOPPED: {client.stop}")
     data = write_report(journal, len(scenarios), a.out, f"{head_date(journal)}-phase4e-{a.run}", client.stop)
-    o, s = data["official"], data["supplemental"]
-    print(f"official {o['succeeded']}/{o['scenarios']}, supplemental {s['succeeded']}/{s['scenarios']}, "
+    parts = [f"{g} {data[g]['succeeded']}/{data[g]['scenarios']}" for g in rep.GROUPS if data[g]["scenarios"]]
+    print(f"{', '.join(parts)}, "
           f"requests {data['requests_used_total']}")  # fmt: skip
     return 2 if client.stop else 0
 
