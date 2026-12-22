@@ -403,9 +403,13 @@ def test_constraints_only_tighten_until_explicitly_reset(client: TestClient) -> 
     assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"] and c["version"] == v + 1
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
     c = client.delete("/api/cart/constraints", headers=auth(token)).json()
-    assert c["constraints"]["max_total"] is None and c["applied"]["diet"] == "nonveg"
-    assert c["last_action"]["constraint_changes"] == ["all request limits reset"]
-    assert items(add(client, token, D0002)) == {D0001: 1, D0002: 1}
+    assert c["constraints"]["max_total"] is None  # the spending limit goes
+    assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"]  # safety stays
+    assert c["last_action"]["constraint_changes"] == ["spending, time and spice limits reset"]
+    assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
+    r = client.delete("/api/cart?reset_constraints=true", headers=auth(token))  # the same rule here
+    assert r.json()["applied"]["diet"] == "veg" and "soy" in r.json()["applied"]["allergens"]
+    assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
 
 
 def test_tightening_below_the_cart_flags_items_and_never_removes_them(client: TestClient) -> None:

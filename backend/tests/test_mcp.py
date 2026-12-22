@@ -560,6 +560,15 @@ async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleName
         await t.err("add_to_cart", "SPICE_LIMIT_EXCEEDED", dish_id="D0001", limits={"max_spice": 2})
 
 
+async def test_a_reset_never_drops_a_stated_allergy_or_diet(server: SimpleNamespace) -> None:
+    async with mcp(server, new_token(server, diet="nonveg", budget=2000)) as t:
+        limits = {"diet": "veg", "avoid_allergens": ["soy"], "max_total": 1000}
+        assert (await t.ok("add_to_cart", dish_id="D0001", limits=limits))["items"]
+        cart = await t.ok("clear_cart", reset_limits=True)
+        assert cart.get("limits") == {"diet": "veg", "avoid_allergens": ["soy"]}
+        await t.err("add_to_cart", "DIET_CONFLICT", dish_id="D0002")
+
+
 async def test_over_budget_needs_an_issued_acknowledgement_token(server: SimpleNamespace) -> None:
     async with mcp(server, new_token(server, budget=500)) as t:
         await t.ok("add_to_cart", dish_id="D0005", quantity=2)  # 572 > 500

@@ -18,7 +18,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import time
 
 from sqlalchemy import delete, func, select, text, update
@@ -804,6 +804,12 @@ def replace_item(
     )
 
 
+def _without_limits(c: CartConstraints) -> CartConstraints:
+    """Drop the spending, delivery-time and spice limits. A stated diet or allergy is never dropped: no
+    later check could catch it, and any eval or MCP token can call a reset."""
+    return replace(c, max_total=None, max_total_exclusive=False, max_eta_minutes=None, max_spice=None)
+
+
 def clear_cart(
     db: Session,
     user_id: uuid.UUID,
@@ -815,18 +821,18 @@ def clear_cart(
 ) -> CartOut:
     def apply(ctx: Ctx) -> Action:
         removed = [{"dish_id": ln.dish.id, "quantity": ln.quantity} for ln in ctx.lines]
-        reset = reset_constraints and not ctx.constraints.is_empty()
+        reset = reset_constraints and _without_limits(ctx.constraints) != ctx.constraints
         if not removed and not reset:
             return Action("clear", "The cart is already empty.", changed=False)
         ctx.db.execute(delete(CartItem).where(CartItem.cart_id == ctx.cart.id))
         ctx.cart.restaurant_id = None
         if reset:
-            _store_constraints(ctx.cart, CartConstraints())
+            _store_constraints(ctx.cart, _without_limits(ctx.constraints))
         return Action(
             "clear",
             f"Removed {len(removed)} item(s)." + (" Request limits were reset." if reset else ""),
             removed=removed,
-            constraint_changes=["all request limits reset"] if reset else [],
+            constraint_changes=["spending, time and spice limits reset"] if reset else [],
         )
 
     params = {"reset": reset_constraints, "expected_version": expected_version}
@@ -889,13 +895,13 @@ def reset_constraints(
     diet and allergens are unaffected (they change only in the signed-in profile)."""
 
     def apply(ctx: Ctx) -> Action:
-        if ctx.constraints.is_empty():
+        if _without_limits(ctx.constraints) == ctx.constraints:
             return Action("constraints_reset", "There were no request limits to reset.", changed=False)
-        _store_constraints(ctx.cart, CartConstraints())
+        _store_constraints(ctx.cart, _without_limits(ctx.constraints))
         return Action(
             "constraints_reset",
-            "Request limits were reset. Your profile still applies.",
-            constraint_changes=["all request limits reset"],
+            "Spending, time and spice limits were reset. Diet and allergy restrictions stay.",
+            constraint_changes=["spending, time and spice limits reset"],
         )
 
     params = {"expected_version": expected_version}
