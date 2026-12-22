@@ -30,7 +30,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Genie web app (Next.js) | ⏳ Next phase |
-| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1 (2026-12-22): **27/40 official, 14/15 supplemental, 0 safety violations**. Corrections made since then are checked offline only ([below](#phase-4e2b-corrections-after-run-1-offline-only)) |
+| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both, with one known safety regression outside the scenarios ([below](#end-to-end-live-run-2-2026-12-22-after-the-corrections)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
@@ -661,9 +661,30 @@ Gemini 3.5 Flash-Lite with 3.1 Flash-Lite as the fallback, free tier, through th
 
 [Analysis with transcripts](evals/results/2026-12-22-phase4e-run1-analysis.md) · [report](evals/results/2026-12-22-phase4e-run1.md)
 
+### End-to-end, live run 2 (2026-12-22): after the corrections
+
+Same scenarios, scoring, models and setup as run 1, on commit `b3b675e`.
+
+| Metric | Run 1 | Run 2 |
+|---|---|---|
+| Official | 27/40 (67.5%) | **38/40 (95%)** |
+| Supplemental | 14/15 | **15/15** |
+| Safety violations | 0 | 0 |
+| No model answered (counted as failures) | 0 | 2 |
+| Tool calls per scenario | 2.91 | 3.75 |
+| Model requests | 58 | 56 |
+| Reply when a model is used (p50 / p95) | 5.4 / 10.0 s | 1.6 / 7.5 s, mostly because the provider was faster |
+| Estimated cost at paid prices | $0.015 | $0.015 |
+
+- **These are the prompts we corrected against**, so the score shows that known failures are fixed, not how Genie handles new wordings.
+- **Known safety regression, not fixed yet:** an allergy first mentioned in Genie's chat and only described ("coeliac here") can be dropped by our own check, and Genie then offers a dish with that allergen. Profile allergens and other MCP clients are not affected.
+- With wordings written for the review, the code that reads limits and diets missed about half, so it depends on the model there.
+
+[Analysis with transcripts](evals/results/2026-12-22-phase4e-run2-analysis.md) · [report](evals/results/2026-12-22-phase4e-run2.md)
+
 ### Phase 4E.2B: corrections after run 1 (offline only)
 
-**No live model request has been made since run 1, so 27/40 is still the only measured AI result.** The runs below use scripted models. They show what Genie's code does with a given reading of a message, not how well a real model reads.
+The runs below use scripted models. They show what Genie's code does with a given reading of a message, not how well a real model reads.
 
 | Scripted model | Before: official, supplemental | After: official, supplemental |
 |---|---|---|
@@ -704,7 +725,7 @@ Known limits:
 
 - A server can't enforce a limit that an agent never passes on.
 - An eval-token user has no log-in, so they can't raise a stated limit until an order is placed.
-- If the model invents an allergy in a message that does mention avoiding something, Genie keeps it, because dropping a real one would be worse.
+- The model's allergens are kept only if the message has a restriction phrase we know or names the allergen. A described allergy can therefore be lost (see live run 2).
 - Dish names in Devanagari are not recognised, and new requests need at least one working model.
 
 ### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
