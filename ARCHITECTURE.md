@@ -969,6 +969,25 @@ On Neon from Singapore each statement costs a few milliseconds; real model laten
 - The live deployment has neither the 4D migration nor the code. Deploying needs the reviewed migration on Neon, the grants re-applied and a redeploy.
 - No live model has been measured through the API (`GENIE_LLM_ENABLED` is off by default; without a model, Genie runs its deterministic path only).
 
+## Evaluation harness (Phase 4E.1)
+
+`backend/scripts/eval_genie.py` and `backend/scripts/genie_eval/`. Dry-run only so far; design and safeguards are in [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
+
+```
+raw dataset ─► oracle (no app imports) ─► expected outcome ──┐
+scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► Postgres
+                                 │ SSE events          │ rows │
+                                 └────► evidence ◄─────┘      ▼
+                                           └──────────────► scorer ─► report
+```
+
+- **Expected outcomes are computed, not written down.** For each profile and city the oracle decides whether a request can be completed, needs a question, must be refused (it exists but is unsafe) or cannot be met. Tests check that it imports nothing from `app/` and that the model never receives an expectation.
+- **The simulated user is trusting.** It says yes to every preview, so an unsafe suggestion would reach the database and be counted instead of being caught by a careful user.
+- **The scorer is a pure function of the evidence**, so a run can be re-scored without new model requests. A safety violation outranks every other outcome, and a check that never came up is "not exercised", never a pass.
+- **Trade-off:** replies are judged partly by wording (does a refusal say so plainly?). That is brittle, but it keeps a model out of the grading; every failure is listed with its text.
+- **Committed reports never quote the dataset.** Raw evidence stays local; the summary and Markdown hide dish and restaurant names, and a test checks it.
+- **Decided, deferred until after live run 1:** loosening a stated spending limit will need the signed-in user's approval, and legacy reset requests stay accepted without ever removing a protected restriction. Details are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
+
 ## Trade-offs and decisions
 
 | Decision | Alternative | Why |

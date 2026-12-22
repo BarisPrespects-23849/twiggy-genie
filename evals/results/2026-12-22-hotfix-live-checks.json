@@ -1,0 +1,129 @@
+{
+  "server": "https://twiggy-genie-production-163af0d8.up.railway.app",
+  "checks": [
+    {
+      "check": "/health 200 over HTTPS",
+      "passed": true,
+      "detail": {
+        "status": "ok",
+        "database": "ok"
+      }
+    },
+    {
+      "check": "HTTP/1.1 or HTTP/2 response",
+      "passed": true,
+      "detail": "HTTP/1.1"
+    },
+    {
+      "check": "no uvicorn Server header",
+      "passed": true,
+      "detail": "railway-hikari"
+    },
+    {
+      "check": "/ready 200, all checks ok",
+      "passed": true,
+      "detail": {
+        "status": "ok",
+        "checks": {
+          "database": "ok",
+          "schema": "ok",
+          "catalogue": "ok"
+        }
+      }
+    },
+    {
+      "check": "plain http is redirected to https (edge)",
+      "passed": true,
+      "detail": "301 https://twiggy-genie-production-163af0d8.up.railway.app/health"
+    },
+    {
+      "check": "app redirects keep https and the public host (X-Forwarded-Proto honoured)",
+      "passed": true,
+      "detail": "307 https://twiggy-genie-production-163af0d8.up.railway.app/api/cities"
+    },
+    {
+      "check": "/mcp without a token \u2192 401 with WWW-Authenticate",
+      "passed": true,
+      "detail": 401
+    },
+    {
+      "check": "/mcp with a forged token \u2192 401",
+      "passed": true,
+      "detail": 401
+    },
+    {
+      "check": "POST /api/eval/token \u2192 200 with exactly {token}",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "check": "/mcp initialize with the public Host \u2192 200 (Host preserved through the edge)",
+      "passed": true,
+      "detail": 200
+    },
+    {
+      "check": "/mcp with Origin = the public host \u2192 403 (origin allowlist is localhost only)",
+      "passed": true,
+      "detail": 403
+    },
+    {
+      "check": "/mcp with a foreign Origin \u2192 403 (DNS-rebinding protection)",
+      "passed": true,
+      "detail": 403
+    },
+    {
+      "check": "X-Forwarded-Host from a client does not change /mcp handling",
+      "passed": true,
+      "detail": 200
+    },
+    {
+      "check": "eval token cannot mint MCP tokens (session only)",
+      "passed": true,
+      "detail": 403
+    },
+    {
+      "check": "foreign origin gets no CORS grant",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "auth endpoint rate-limits one client (20/min)",
+      "passed": true,
+      "detail": "first 429 at #21"
+    },
+    {
+      "check": "a client-supplied X-Real-IP does not escape the limit",
+      "passed": true,
+      "detail": "429 (429 = the edge overwrites X-Real-IP; 401 = spoofable)"
+    },
+    {
+      "check": "a client-supplied X-Forwarded-For does not escape the limit",
+      "passed": true,
+      "detail": 429
+    }
+  ],
+  "latency_ms": {
+    "GET /health": {
+      "n": 20,
+      "p50": 101,
+      "max": 373
+    },
+    "GET /ready (3 DB queries)": {
+      "n": 10,
+      "p50": 97,
+      "max": 211
+    },
+    "GET /api/restaurants/R001/menu": {
+      "n": 10,
+      "p50": 119,
+      "max": 222
+    },
+    "POST /mcp initialize": {
+      "n": 1,
+      "p50": 96,
+      "max": 96
+    }
+  },
+  "users_created": 1,
+  "cleanup_left_behind": []
+}

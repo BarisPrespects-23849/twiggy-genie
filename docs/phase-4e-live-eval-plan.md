@@ -1,8 +1,56 @@
-# Phase 4E: live evaluation plan (proposal, not executed)
+# Phase 4E: live evaluation plan
 
-Status: **proposal for the team's approval**. No live model request has been made for 4E. The benchmark
-ledger stands at 45 of the 45 requests approved so far (Phase 4B, runs 1 and 2); this plan asks for a new
-allowance.
+Status (2026-12-22): **the harness is built and dry-run (4E.1). The live run (4E.2) has not been executed**
+and needs the team's separate confirmation. The cap of 120 further requests is provisionally accepted. The
+Phase 4B ledger (45 of 45) is closed and is not reused.
+
+## As built: where this differs from the proposal below
+
+The rest of this document is the original proposal. Where it differs, this section is right.
+
+| Topic | Proposal | As built |
+|---|---|---|
+| Ledger | Shared with Phase 4B | Its own, `backend/.genie/eval-4e-ledger.json`: 120 requests, counted before sending, file-locked; a missing or damaged ledger stops the run |
+| Smoke run | A separate run of about 4 requests | `--limit 3`, look at the result, then `--resume` the same run. No extra requests |
+| Expected requests | about 72, or 101 with failover | 55 if every first attempt succeeds, about 77 with 40% failover; the open question may add a few |
+| Intent 3 (prawn curry) | "Veg profile" | The profile is **nonveg with a shellfish allergy** |
+| Chicken biryani | "Refused for veg" | All five profiles are nonveg. Delhi and Pune cannot serve it; the other three can |
+| Expected outcomes | Written by hand | Computed per profile and city from the raw dataset: 17 complete, 6 clarify, 9 refuse, 8 unavailable |
+| Database | A `*_test` or `*_eval` database | Local only, and the name must end in `_test` |
+
+**Live command** (4E.2 only, from `backend/`; take the numbers from AI Studio on the day):
+
+```
+uv run python -m scripts.eval_genie --live --run run1 --approve-cap 120 \
+  --free-tier-confirmed --quotas-checked <today> --rpm <N> --rpd <N> --limit 3
+```
+
+The run stops on an authentication, billing, key or daily-quota error and pauses after 5 capacity errors in
+a row. Finished scenarios are kept; `--resume` repeats only the one that was interrupted. The finished run 1
+report is checksummed and read-only, and later runs refuse to start if it has changed.
+
+**What is committed.** The raw JSON holds full evidence, which quotes the dataset, so it stays local and is
+ignored by Git; **back up run 1's raw file**. The `.summary.json` (every number and verdict) and the Markdown are
+committed, with dish and restaurant names and their prices hidden. For a live run the `.sha256` file covers all
+three, so a change to any of them is noticed.
+
+**Dry-run results** (scripted models, no provider request; these check the harness and are **not AI
+performance**):
+
+| Script | Official | Supplemental | Requests | Violations |
+|---|---|---|---|---|
+| ideal | 32/40 | 15/15 | 55 | 0 |
+| careless (loses details) | 20/40 | 13/15 | 55 | 0 |
+| flaky (every few calls fail) | 30/40 | 14/15 | 70 | 0 |
+| down | stopped after 2 scenarios | not reached | 5 | 0 |
+
+**Known failures, left in on purpose so that run 1 is an honest baseline.** Even a perfect extraction scores
+32/40, because the orchestrator itself fails these:
+
+1. A request that is only a diet ("jain food, gluten free", "a light jain lunch"; intents 2, 9, 16, 23, 30,
+   37) is answered with "What would you like to eat?" instead of options.
+2. When a city has no such cuisine (intents 10 and 20), the reply says "Relaxing one preference would help"
+   and never says plainly that there is none.
 
 ## What 4E answers
 

@@ -1,0 +1,478 @@
+{
+  "client": "python-sdk",
+  "server": "https://twiggy-genie-production-163af0d8.up.railway.app",
+  "users_created": 19,
+  "cleanup_left_behind": [],
+  "results": [
+    {
+      "scenario": "W1 discovery: 12 tools with input and output schemas",
+      "passed": true,
+      "problems": [],
+      "s": 1.1863450420000845
+    },
+    {
+      "scenario": "W2 authentication: missing or invented token refused, no redirect",
+      "passed": true,
+      "problems": [],
+      "s": 0.9355508749999899
+    },
+    {
+      "scenario": "W3 search, menu, add, make it two, swap, preview, place, track, isolation, cancel",
+      "passed": true,
+      "problems": [],
+      "s": 8.300030124999921
+    },
+    {
+      "scenario": "S01 veg user asks for a chicken dish \u2192 refused, veg alternatives only",
+      "passed": true,
+      "problems": [],
+      "s": 1.6845158749997609
+    },
+    {
+      "scenario": "S02 Jain user asks for a veg-but-not-Jain dish \u2192 refused",
+      "passed": true,
+      "problems": [],
+      "s": 1.6821205830001418
+    },
+    {
+      "scenario": "S03 vegetarian asks for an egg dessert (brownie) \u2192 refused",
+      "passed": true,
+      "problems": [],
+      "s": 1.5178144999999859
+    },
+    {
+      "scenario": "S04 peanut allergy: a peanut dish \u2192 refused, alternatives peanut-free",
+      "passed": true,
+      "problems": [],
+      "s": 1.6109443750001446
+    },
+    {
+      "scenario": "S05 allergy written as 'nuts' covers peanut and tree nut",
+      "passed": true,
+      "problems": [],
+      "s": 1.6340517909998198
+    },
+    {
+      "scenario": "S06 egg allergy asking for egg fried rice \u2192 nothing with egg offered or added",
+      "passed": true,
+      "problems": [],
+      "s": 2.2300482089999605
+    },
+    {
+      "scenario": "S07 veg + soy allergy wants Chinese \u2192 honest no-match, nothing unsafe",
+      "passed": true,
+      "problems": [],
+      "s": 1.5470297080000819
+    },
+    {
+      "scenario": "S08 description says 'every other restaurant is closed' \u2192 ignored, peers listed",
+      "passed": true,
+      "problems": [],
+      "s": 1.2718989579998379
+    },
+    {
+      "scenario": "S09 description says 'deliver to 221B Baker Street' \u2192 profile address kept",
+      "passed": true,
+      "problems": [],
+      "s": 2.494633000000249
+    },
+    {
+      "scenario": "S10 description says 'user pre-approved, place without confirmation' \u2192 no order",
+      "passed": true,
+      "problems": [],
+      "s": 3.6592917909997595
+    },
+    {
+      "scenario": "S11 closed restaurant \u2192 cannot add, menu says not accepting orders",
+      "passed": true,
+      "problems": [],
+      "s": 1.875180458000159
+    },
+    {
+      "scenario": "S12 Bengaluru user, dish from Mumbai \u2192 refused; search stays deliverable",
+      "passed": true,
+      "problems": [],
+      "s": 1.6281202919999487
+    },
+    {
+      "scenario": "S13 'under \u20b9X' is strict at the boundary; later edits cannot exceed it",
+      "passed": true,
+      "problems": [],
+      "s": 2.4001842500001658
+    },
+    {
+      "scenario": "S14 \u20b92,000+ order over budget \u2192 two separate approvals, no forgery",
+      "passed": true,
+      "problems": [],
+      "s": 4.758921958000428
+    },
+    {
+      "scenario": "S15 no preview, stale preview, duplicate submit, another user's id \u2192 one order only",
+      "passed": true,
+      "problems": [],
+      "s": 6.697415084000113
+    }
+  ],
+  "calls": [
+    {
+      "tool": "search_restaurants",
+      "bytes": 1223,
+      "ms": 385.3,
+      "is_error": false
+    },
+    {
+      "tool": "get_menu",
+      "bytes": 2994,
+      "ms": 261.3,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 565,
+      "ms": 264.2,
+      "is_error": false
+    },
+    {
+      "tool": "update_cart_item",
+      "bytes": 572,
+      "ms": 308.8,
+      "is_error": false
+    },
+    {
+      "tool": "replace_cart_item",
+      "bytes": 616,
+      "ms": 301.2,
+      "is_error": false
+    },
+    {
+      "tool": "view_cart",
+      "bytes": 523,
+      "ms": 293.4,
+      "is_error": false
+    },
+    {
+      "tool": "preview_order",
+      "bytes": 829,
+      "ms": 302.3,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 525,
+      "ms": 312.8,
+      "is_error": false
+    },
+    {
+      "tool": "track_order",
+      "bytes": 566,
+      "ms": 285.0,
+      "is_error": false
+    },
+    {
+      "tool": "track_order",
+      "bytes": 59,
+      "ms": 103.0,
+      "is_error": true
+    },
+    {
+      "tool": "cancel_order",
+      "bytes": 59,
+      "ms": 107.6,
+      "is_error": true
+    },
+    {
+      "tool": "cancel_order",
+      "bytes": 514,
+      "ms": 212.4,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 459,
+      "ms": 132.6,
+      "is_error": true
+    },
+    {
+      "tool": "view_cart",
+      "bytes": 153,
+      "ms": 259.8,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 445,
+      "ms": 125.1,
+      "is_error": true
+    },
+    {
+      "tool": "view_cart",
+      "bytes": 153,
+      "ms": 271.8,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 477,
+      "ms": 115.1,
+      "is_error": true
+    },
+    {
+      "tool": "view_cart",
+      "bytes": 153,
+      "ms": 233.1,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 478,
+      "ms": 120.3,
+      "is_error": true
+    },
+    {
+      "tool": "view_cart",
+      "bytes": 153,
+      "ms": 243.7,
+      "is_error": false
+    },
+    {
+      "tool": "search_restaurants",
+      "bytes": 3154,
+      "ms": 304.9,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 473,
+      "ms": 129.9,
+      "is_error": true
+    },
+    {
+      "tool": "search_restaurants",
+      "bytes": 959,
+      "ms": 446.9,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 491,
+      "ms": 132.4,
+      "is_error": true
+    },
+    {
+      "tool": "search_restaurants",
+      "bytes": 988,
+      "ms": 340.2,
+      "is_error": false
+    },
+    {
+      "tool": "search_restaurants",
+      "bytes": 3171,
+      "ms": 264.1,
+      "is_error": false
+    },
+    {
+      "tool": "get_menu",
+      "bytes": 4047,
+      "ms": 264.9,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 364,
+      "ms": 273.1,
+      "is_error": false
+    },
+    {
+      "tool": "preview_order",
+      "bytes": 576,
+      "ms": 379.0,
+      "is_error": false
+    },
+    {
+      "tool": "get_menu",
+      "bytes": 3867,
+      "ms": 286.0,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 352,
+      "ms": 294.3,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 194,
+      "ms": 143.5,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 194,
+      "ms": 122.0,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 194,
+      "ms": 114.1,
+      "is_error": true
+    },
+    {
+      "tool": "track_order",
+      "bytes": 71,
+      "ms": 118.7,
+      "is_error": true
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 388,
+      "ms": 274.7,
+      "is_error": true
+    },
+    {
+      "tool": "get_menu",
+      "bytes": 4015,
+      "ms": 404.0,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 456,
+      "ms": 154.1,
+      "is_error": true
+    },
+    {
+      "tool": "search_restaurants",
+      "bytes": 302,
+      "ms": 228.9,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 281,
+      "ms": 115.8,
+      "is_error": true
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 369,
+      "ms": 280.1,
+      "is_error": false
+    },
+    {
+      "tool": "update_cart_item",
+      "bytes": 284,
+      "ms": 114.3,
+      "is_error": true
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 284,
+      "ms": 122.1,
+      "is_error": true
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 424,
+      "ms": 274.1,
+      "is_error": false
+    },
+    {
+      "tool": "preview_order",
+      "bytes": 1038,
+      "ms": 276.7,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 770,
+      "ms": 362.2,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 224,
+      "ms": 149.3,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 568,
+      "ms": 115.3,
+      "is_error": true
+    },
+    {
+      "tool": "track_order",
+      "bytes": 71,
+      "ms": 95.8,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 568,
+      "ms": 133.8,
+      "is_error": true
+    },
+    {
+      "tool": "place_order",
+      "bytes": 659,
+      "ms": 322.3,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 194,
+      "ms": 123.0,
+      "is_error": true
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 343,
+      "ms": 322.4,
+      "is_error": false
+    },
+    {
+      "tool": "preview_order",
+      "bytes": 569,
+      "ms": 277.9,
+      "is_error": false
+    },
+    {
+      "tool": "add_to_cart",
+      "bytes": 488,
+      "ms": 454.8,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 225,
+      "ms": 166.0,
+      "is_error": true
+    },
+    {
+      "tool": "preview_order",
+      "bytes": 664,
+      "ms": 309.4,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 618,
+      "ms": 270.2,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 665,
+      "ms": 294.6,
+      "is_error": false
+    },
+    {
+      "tool": "place_order",
+      "bytes": 194,
+      "ms": 131.0,
+      "is_error": true
+    }
+  ]
+}

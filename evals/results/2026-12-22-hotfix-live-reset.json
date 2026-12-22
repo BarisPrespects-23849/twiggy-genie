@@ -1,0 +1,43 @@
+{
+ "server": "https://twiggy-genie-production-163af0d8.up.railway.app",
+ "results": [
+  {
+   "scenario": "health and readiness",
+   "passed": true,
+   "problems": [],
+   "s": 0.7144761249996918
+  },
+  {
+   "scenario": "MCP authentication",
+   "passed": true,
+   "problems": [],
+   "s": 0.6067821669998921
+  },
+  {
+   "scenario": "REST DELETE /api/cart?reset_constraints=true keeps diet and allergy",
+   "passed": true,
+   "problems": [],
+   "s": 4.063016167000114
+  },
+  {
+   "scenario": "REST DELETE /api/cart/constraints keeps diet and allergy",
+   "passed": true,
+   "problems": [],
+   "s": 4.097527124999942
+  },
+  {
+   "scenario": "MCP clear_cart(reset_limits=true) keeps diet and allergy",
+   "passed": true,
+   "problems": [],
+   "s": 4.327027124999859
+  },
+  {
+   "scenario": "profile diet and allergy survive a reset",
+   "passed": true,
+   "problems": [],
+   "s": 2.054017165999994
+  }
+ ],
+ "users_created": 4,
+ "cleanup_left_behind": []
+}

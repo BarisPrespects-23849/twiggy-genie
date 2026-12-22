@@ -30,7 +30,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Genie web app (Next.js) | ⏳ Next phase |
-| Evals (M6) | ⏳ Planned; no results yet |
+| Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | 🟡 Built and dry-run with scripted models. **No live-model results yet** ([below](#eval-results)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
 
@@ -268,7 +268,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-898 tests pass (2026-12-22). Among them: 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+970 tests pass (2026-12-22). Among them: 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 507 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -569,6 +569,8 @@ Known leftovers: `neondb_owner` holds ADMIN on `twiggy_app` (Postgres 16+ gives 
 
 Migrations and the seed keep using the owner, from a workstation, after review (`ALLOW_REMOTE_DATABASE=true` is not needed for Alembic). Re-run step 3 after any migration that adds a table.
 
+**Fixed on the live server (2026-12-22):** a cart reset used to drop an allergy or diet stated for that cart (never the profile's). Hotfix `81e6c9d` is deployed and verified; the record and the plan for merging it into Phase 4 are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
+
 **Phase 4D needs this before its deploy** (not done yet): review and apply migration `d1b8069b199c` (four conversation tables, plus `genie` in the token-kind CHECK) as the owner, re-apply `deploy/app_role_grants.sql`, then redeploy. The grants were verified locally: `tests/test_conversation_store.py` creates a temporary role from the script, runs the whole conversation lifecycle as that role (the delete cascades as the table owner) and checks that direct deletes from events and restrictions are refused.
 
 ### Railway, step by step
@@ -635,7 +637,28 @@ For the API and MCP, use an eval token from the live server (see "Get a test tok
 
 ## Eval results
 
-The end-to-end eval harness (M6) arrives with the agent; no end-to-end results exist yet.
+### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
+
+**No live-model score exists yet.** The harness is built and has been run only with scripted stand-ins for the model, to prove that it measures correctly.
+
+- It plays all 40 sample intents and 15 of our own scenarios through the real chat API, streaming, orchestrator and MCP server, on local Postgres with synthetic users.
+- What *should* happen is computed from the raw dataset, without importing any app code. The verdict comes from the database and the event stream, never from a model.
+- Official and supplemental scores are separate, and results are also shown per unique prompt, because the 40 intents contain only 13 texts.
+
+| Scripted model | Official | Supplemental | Safety violations |
+|---|---|---|---|
+| ideal (perfect extraction) | 32/40 | 15/15 | 0 |
+| careless (loses details) | 20/40 | 13/15 | 0 |
+| flaky (some calls fail) | 30/40 | 14/15 | 0 |
+
+A perfect extraction still fails 8 intents, so those are faults in our own orchestrator: diet-only requests get a needless question (6), and a cuisine the city lacks is not said plainly to be missing (2). They are left in so that the first live run is an honest baseline.
+
+```bash
+# from backend/, local Postgres, no API key, no network
+uv run python -m scripts.eval_genie --run dry-ideal
+```
+
+Reports: `evals/results/2026-12-22-phase4e-dry-*` (summaries only: the raw evidence quotes the dataset, so it stays out of Git). Design and live-run safeguards: [docs/phase-4e-live-eval-plan.md](docs/phase-4e-live-eval-plan.md).
 
 ### Model benchmark, Phase 4B run 1 (2026-12-21): extraction only, not agent success
 
@@ -700,6 +723,8 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-21 | 4C.1: hardening | Audited how chat-only restrictions flowed through every tool and added `set_cart_limits` plus `get_menu` restriction filters on the server, so the server enforces them and voids an outstanding confirmation. Built multi-dish ordering (all or nothing, with rollback), the consent reader and reply ids, bounded model fallback with per-request timeouts, Hinglish templates and `scripts/secret_scan.sh` / `scripts/commit.sh`. Reviewed the printed transcripts twice and fixed nine reply problems, one of them a real bug (browse added to the cart). | Mock models, local Postgres and the real local MCP server only; no live model, Neon, deployment, frontend or 4D. Left uncommitted with 4C for the team's review. |
 | 2026-12-22 | 4C/4C.1 commits and 4D: chat API | Committed 4C and 4C.1 in four commits through `scripts/commit.sh` (every scan clean, not pushed). Then re-read CLAUDE.md and ARCHITECTURE.md and built Phase 4D: four tables and a reviewed migration (upgrade, downgrade, upgrade and drift check on a scratch database), grants, the conversation store, the turn runner with persisted, live-streamed v1 events, per-turn `genie` credentials, the REST/SSE routes and typed frontend cards. Carried forward the 4C.1 corrections (strict reply ids, every ambiguous dish asked, rollback by delta with honest reporting, resync across conversations). Wrote 31 tests, measured statements per turn and first-event latency, and wrote `docs/chat-api.md` from captured payloads. | The team reviewed and accepted 4C/4C.1 and asked for 4D. Mock models, local Postgres and the real local MCP server only; no live model, Neon, migration on Neon, deployment, push or frontend. Left uncommitted for review. |
 | 2026-12-22 | 4D hardening | Audited every path that can weaken a restriction and found that the cart reset (REST and MCP `clear_cart(reset_limits)`) wiped allergens and diet along with budgets, for any credential, and that clearing chat restrictions wiped budgets. Replaced it with independent per-item releases (pure domain rule), session-only safety releases (`SAFETY_RESET_REQUIRES_SIGN_IN`), an MCP schema that can only name the three limits, and per-item chat restriction clearing. Added the permissions matrix and 17 tests (independence, profile floor, stale confirmations, every credential kind, a placement interrupted by a restart, abandoned turns, expired `genie` tokens, deletion with pending approvals). Cut the ordering turn from 79 to 59 statements. Wrote the Phase 4E live evaluation plan (not executed). | The team asked for this pass after a conditional acceptance of 4D. Local Postgres, real local MCP and mock models only; the HTTP smoke test passed 35/35 locally; no live model, Neon, push or deployment. Committed locally through `scripts/commit.sh`. |
+| 2026-12-22 | 4E.1: evaluation harness | Built the end-to-end harness (independent oracle, 55 scenarios, code-only scorer, request ledger, resumable runs, reports) and 71 tests, including deliberately wrong outcomes and bad agents the scorer must catch. Ran four dry runs with scripted models. Reviewed who may drop spending limits, reproduced the live cart-reset hole on local databases, and prepared a hotfix patch and deployment plan. | The team asked for offline work only: no live model, push, frontend, Neon or production change. |
+| 2026-12-22 | Production safety hotfix | Built the cart-reset fix in a separate worktree from the deployed commit, ran CI on a pull request, fast-forwarded `main`, watched Railway deploy `81e6c9d`, and verified it live with 24 temporary eval users (all deleted; Neon identical before and after). Rehearsed the merge into local Phase 4. | The team approved this hotfix only, after checking the Railway commit, branch and settings. No Phase 4 code, migration or live model. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -806,3 +831,10 @@ Mistakes the AI made and corrected during the 4D hardening pass:
 - A new recovery test expected one approval token for a ₹2,860 order; there are two (over budget **and** above ₹2,000), which is the server being right.
 - Another test aged a `genie` token by moving only `expires_at`; a database CHECK requires expiry after creation, so the test now moves both.
 - A statement-count run showed 18 events instead of 17. It was test cross-talk (an earlier test leaves the shared mock model marked unavailable, so the turn fails over), not a behaviour change; the bound is written per event so it holds either way.
+
+Mistakes the AI made and corrected during Phase 4E.1:
+
+- **A split test run looked green but skipped tests.** The parts reported 471 passes where 966 were expected: a shell quoting mistake made one part repeat files from the others, and 675 tests never ran. The parts now use explicit file lists, and the counts add up to 966.
+- The first scorer was too lenient. It accepted "I haven't added anything" as a refusal, and options that did not all fit the request. Both were tightened, which lowered the careless script from 21 to 20.
+- The proposal had two profile errors (intent 3 is nonveg with a shellfish allergy; the chicken biryani profiles are all nonveg). The computed expectations exposed them.
+- The hotfix's first MCP test failed for the wrong reason, a misspelt field name, on both the old and the fixed code. Running it on both is what showed it.
