@@ -21,6 +21,7 @@ from typing import Any
 from app.genie.llm import LLMRequest, LLMResponse, ProviderError, ToolCall, Usage
 from app.genie.pacing import estimate_tokens
 from scripts.genie_eval.generalisation import ANSWERS
+from scripts.genie_eval.holdout import HOLDOUT_ANSWERS
 
 
 def _order(*items: tuple[str, int | None], **kw: Any) -> dict[str, Any]:
@@ -129,7 +130,7 @@ def scripted(mode: str) -> Callable[[LLMRequest], LLMResponse]:
         if request.tools:
             return _assist(request, tokens)
         intent = _DAMAGE.get(mode, dict)(
-            {**IDEAL, **ANSWERS}[said(request)]
+            {**IDEAL, **ANSWERS, **HOLDOUT_ANSWERS}[said(request)]
         )  # an unexpected message fails loudly
         body = json.dumps({"language": "en", **intent})
         return LLMResponse(request.model, text=body, usage=Usage(tokens, len(body) // 3))

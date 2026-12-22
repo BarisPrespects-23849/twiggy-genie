@@ -42,6 +42,7 @@ from scripts.genie_eval.harness import (
     run_scenario,
     safe_settings,
 )
+from scripts.genie_eval.holdout import load_holdout
 from scripts.genie_eval.mock_model import MODES, scripted
 from scripts.genie_eval.oracle import Oracle
 from scripts.genie_eval.safeguards import (
@@ -248,9 +249,10 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--mock", choices=MODES, default="ideal", help="which scripted model (dry runs)")
     ap.add_argument(
         "--set",
-        choices=("standard", "generalisation"),
+        choices=("standard", "generalisation", "holdout"),
         default="standard",
-        help="standard: the 40 intents and our 15; generalisation: unseen wordings, scored apart",
+        help="standard: the 40 intents and our 15; generalisation: unseen wordings; holdout: the frozen set. "
+        "The last two are scored apart",
     )
     ap.add_argument("--only", nargs="*", help="dry runs: only these scenario ids")
     ap.add_argument("--limit", type=int, help="stop after this many scenarios (continue with --resume)")
@@ -274,7 +276,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
     a = parser().parse_args(argv)
     today = datetime.now().astimezone().date().isoformat()
     oracle = Oracle()
-    scenarios = load_generalisation(oracle) if a.set == "generalisation" else load(oracle)
+    scenarios = {"standard": load, "generalisation": load_generalisation, "holdout": load_holdout}[a.set](
+        oracle
+    )
     settings = safe_settings(a.database_url)  # refuses anything but a local, disposable database
     gs = get_genie_settings()
     models = (gs.genie_model_primary, gs.genie_model_alternative)  # as app/chat/factory.py

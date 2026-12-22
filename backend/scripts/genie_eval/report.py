@@ -7,7 +7,7 @@ from typing import Any
 
 from scripts.genie_eval.score import tools
 
-GROUPS = ("official", "supplemental", "generalisation")
+GROUPS = ("official", "supplemental", "generalisation", "holdout")
 Row = dict[str, Any]  # {"scenario": {...}, "evidence": {...}, "score": {...}}
 
 # Measured in the committed Phase 4B benchmark runs (evals/results/*bench-phase4b*): tokens per request.
@@ -222,6 +222,7 @@ def build(
         },
         "supplemental": group_summary(extra),
         "generalisation": group_summary(unseen),
+        "holdout": group_summary([r for r in rows if r["scenario"]["group"] == "holdout"]),
         "operations": operations(rows),
         "timing": timing_split(rows),
         "diagnostics": diagnostics(rows),
@@ -309,10 +310,15 @@ def markdown(d: dict[str, Any]) -> str:
     if not d["complete"]:
         done = sum((d.get(g) or {"scenarios": 0})["scenarios"] for g in GROUPS)
         lines += [f"**Partial: {done} of {d['scenarios_planned']} scenarios.** {d.get('stopped') or ''}", ""]
-    g = d.get("generalisation") or {"scenarios": 0}
-    if g["scenarios"]:
+    for name, label in (
+        ("generalisation", "Generalisation set (unseen wordings"),
+        ("holdout", "Frozen holdout (new requests"),
+    ):
+        g = d.get(name) or {"scenarios": 0}
+        if not g["scenarios"]:
+            continue
         lines += [
-            f"**Generalisation set (unseen wordings, scored apart): {g['succeeded']}/{g['scenarios']}, "
+            f"**{label}, scored apart): {g['succeeded']}/{g['scenarios']}, "
             f"{sum(g['violations'].values())} violations, {g['infrastructure_failures']} infrastructure "
             "failures.**",
             "",
