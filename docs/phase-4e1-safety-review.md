@@ -165,7 +165,11 @@ Reports: `evals/results/2026-12-22-hotfix-live-*.json`.
 
 ## 6. Bringing the hotfix into Phase 4
 
-Local `main` has nine commits that are not on GitHub, and `origin/main` has one commit that local `main` lacks.
+**Done on 2026-12-22 in merge commit `c835aa8`, not pushed.** All 970 tests pass, no application code changed, and
+putting the original bug back makes three tests fail, including the hotfix's own. The steps, for the record:
+
+Before the merge, local `main` had nine Phase 4 commits that were not on GitHub, and `origin/main` had one commit
+that local `main` lacked.
 Local `main` already contains the stronger fix from Phase 4D, so the merge only joins the histories.
 
 1. Commit the reviewed Phase 4E.1 work first, so nothing is uncommitted during the merge.
