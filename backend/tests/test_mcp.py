@@ -572,7 +572,7 @@ async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleName
         assert (await t.ok("view_cart"))["limits"]["max_total"] == 300
 
         # Exclusive versus inclusive at the boundary.
-        cart = await t.ok("clear_cart", reset_limits=True)
+        cart = await t.ok("clear_cart", reset_limits=["max_total"])
         assert "limits" not in cart
         await t.err(
             "add_to_cart",
@@ -580,10 +580,24 @@ async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleName
             dish_id="D0005",
             limits={"max_total": 286, "max_total_exclusive": True},
         )
-        await t.ok("clear_cart", reset_limits=True)
+        await t.ok("clear_cart", reset_limits=["max_total"])
         await t.ok("add_to_cart", dish_id="D0005", limits={"max_total": 286})
 
         await t.err("add_to_cart", "SPICE_LIMIT_EXCEEDED", dish_id="D0001", limits={"max_spice": 2})
+
+
+async def test_an_agent_can_drop_a_limit_but_never_a_safety_restriction(server: SimpleNamespace) -> None:
+    """clear_cart's reset_limits names request limits only; diet and allergens cannot be dropped over MCP."""
+    async with mcp(server, new_token(server)) as t:
+        limits = {"avoid_allergens": ["soy"], "diet": "jain", "max_total": 300, "max_spice": 2}
+        await t.ok("set_cart_limits", limits=limits)
+        cart = await t.ok("clear_cart", reset_limits=["max_total"])
+        assert cart["limits"] == {"diet": "jain", "avoid_allergens": ["soy"], "max_spice": 2}
+        r, body = await t.raw("clear_cart", reset_limits=["diet"])  # not a limit: refused by the schema
+        assert r.is_error and "text" in body
+        r, body = await t.raw("clear_cart", reset_limits=True)  # the old boolean is refused, not guessed
+        assert r.is_error
+        assert (await t.ok("view_cart"))["limits"]["avoid_allergens"] == ["soy"]
 
 
 async def test_over_budget_needs_an_issued_acknowledgement_token(server: SimpleNamespace) -> None:

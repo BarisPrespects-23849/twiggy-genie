@@ -402,10 +402,14 @@ def test_constraints_only_tighten_until_explicitly_reset(client: TestClient) -> 
     c = r.json()
     assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"] and c["version"] == v + 1
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
-    c = client.delete("/api/cart/constraints", headers=auth(token)).json()
-    assert c["constraints"]["max_total"] is None and c["applied"]["diet"] == "nonveg"
-    assert c["last_action"]["constraint_changes"] == ["all request limits reset"]
-    assert items(add(client, token, D0002)) == {D0001: 1, D0002: 1}
+    # An agent credential may drop a spending limit, but never a diet or allergen restriction.
+    r = client.delete("/api/cart/constraints?all=true", headers=auth(token))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "SAFETY_RESET_REQUIRES_SIGN_IN"
+    assert cart(client, token)["constraints"]["max_total"] == 400  # refused as a whole: nothing changed
+    c = client.delete("/api/cart/constraints?limit=max_total", headers=auth(token)).json()
+    assert c["constraints"]["max_total"] is None and c["applied"]["diet"] == "veg"
+    assert c["last_action"]["constraint_changes"] == ["spending limit removed (up to ₹400)"]
+    assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
 
 
 def test_tightening_below_the_cart_flags_items_and_never_removes_them(client: TestClient) -> None:

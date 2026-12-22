@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # Restaurants' is_open flag is authoritative. When this is on, open_hours (India time) are enforced
     # too. Off by default: enforcing them would make results depend on the time a test runs.
     enforce_opening_hours: bool = False
+    # Genie chat (Phase 4D). The model is used only when explicitly enabled: tests and local runs never
+    # reach a provider by accident, even with GEMINI_API_KEY in backend/.env.
+    genie_llm_enabled: bool = False
+    chat_messages_per_minute: int = 20
+    # Genie reaches /mcp in-process; this URL only names the path and a Host the allowlist accepts.
+    genie_mcp_url: str = "http://127.0.0.1:8000/mcp"
 
     # Order lifecycle speed. 1.0 = real time (delivery at the quoted ETA); 60 = a 30-minute delivery takes
     # 30 seconds, for demos. Each order stores the speed it was placed with, so changing this never moves

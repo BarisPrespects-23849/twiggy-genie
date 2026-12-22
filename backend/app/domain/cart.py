@@ -107,6 +107,53 @@ class CartConstraints:
     def is_empty(self) -> bool:
         return self == CartConstraints()
 
+    def released(self, r: "Release") -> tuple["CartConstraints", list[str], bool]:
+        """Remove exactly what `r` names and nothing else. Returns the new constraints, what changed, and
+        whether a safety restriction (diet or allergen) was removed: that part needs a signed-in session.
+        The profile is never involved: it stays the safety floor whatever is released here."""
+        new, changes = self, []
+        if "max_total" in r.limits and self.max_total is not None:
+            new = replace(new, max_total=None, max_total_exclusive=False)
+            changes.append(f"spending limit removed ({self.limit_text})")
+        if "max_eta_minutes" in r.limits and self.max_eta_minutes is not None:
+            new = replace(new, max_eta_minutes=None)
+            changes.append(f"delivery-time limit removed ({self.max_eta_minutes} min)")
+        if "max_spice" in r.limits and self.max_spice is not None:
+            new = replace(new, max_spice=None)
+            changes.append(f"spice limit removed ({self.max_spice})")
+        safety = False
+        if r.diet and self.diet is not None:
+            new, safety = replace(new, diet=None), True
+            changes.append(f"requested diet removed ({self.diet}); your profile diet still applies")
+        drop = self.allergens if r.all_allergens else self.allergens & r.allergens
+        drop_extra = self.extra_allergens if r.all_allergens else self.extra_allergens & r.extra_allergens
+        if drop or drop_extra:
+            new = replace(
+                new, allergens=self.allergens - drop, extra_allergens=self.extra_allergens - drop_extra
+            )
+            safety = True
+            names = ", ".join(sorted(drop | drop_extra))
+            changes.append(f"no longer avoiding (request only): {names}; your profile allergens still apply")
+        return new, changes, safety
+
+
+LIMIT_NAMES = ("max_total", "max_eta_minutes", "max_spice")  # request limits: never safety restrictions
+
+
+@dataclass(frozen=True, slots=True)
+class Release:
+    """What to remove from the cart's request constraints. Each item is independent: removing an
+    allergen never touches the diet or any limit, and removing a limit never touches safety."""
+
+    limits: frozenset[str] = frozenset()  # a subset of LIMIT_NAMES
+    diet: bool = False
+    allergens: frozenset[str] = frozenset()  # canonical allergens
+    extra_allergens: frozenset[str] = frozenset()  # custom terms ("fish", "sesame")
+    all_allergens: bool = False
+
+    def is_empty(self) -> bool:
+        return not (self.limits or self.diet or self.allergens or self.extra_allergens or self.all_allergens)
+
 
 def cart_policy(shopper: Shopper, constraints: CartConstraints) -> Policy:
     return build_policy(shopper, constraints.to_criteria())

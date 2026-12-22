@@ -1571,9 +1571,17 @@
   "inputSchema": {
    "properties": {
     "reset_limits": {
-     "default": false,
-     "description": "Also drop the limits the user stated. Only if the user asked for that.",
-     "type": "boolean"
+     "default": [],
+     "description": "Also drop these stated limits, only if the user asked for that. Diet and allergy restrictions are never dropped by an agent.",
+     "items": {
+      "enum": [
+       "max_total",
+       "max_eta_minutes",
+       "max_spice"
+      ],
+      "type": "string"
+     },
+     "type": "array"
     }
    },
    "type": "object"

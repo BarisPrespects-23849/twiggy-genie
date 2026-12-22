@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 EventType = Literal[
     "turn_started",
+    "activity",
     "safety",
     "clarification",
     "tool_call",

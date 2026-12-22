@@ -202,6 +202,83 @@ async def test_a_refused_second_add_undoes_the_first_back_to_the_old_quantity(
         assert chat.conv.phase == "awaiting_action" and "preview_order" not in wrapped.calls
 
 
+R037 = "Urban Co 37"  # Bengaluru street food: "pav" fits Pav Bhaji and Vada Pav, "puri" Bhel and Pani Puri
+
+
+async def test_a_second_ambiguous_dish_is_asked_too_never_picked(server: SimpleNamespace) -> None:
+    said = f"a pav and a puri from {R037}"
+    brain = Brain(
+        {said: I(items=[{"dish": "pav", "quantity": 1}, {"dish": "puri", "quantity": 1}],
+                 restaurant_name=R037)}
+    )  # fmt: skip
+    genie, _ = genie_with(brain)
+    async with Chat(server, genie, token_for(server, budget=1000)) as chat:
+        r = await chat.say(said)
+        assert "add_to_cart" not in tools(r) and chat.conv.phase == "choosing"
+        assert {base(o.name) for o in chat.conv.options} == {"Pav Bhaji", "Vada Pav"}
+        assert "After this I'll ask which puri" in r.reply
+        pick = next(o for o in chat.conv.options if base(o.name) == "Pav Bhaji")
+        r = await chat.say(f"number {pick.index}")
+        assert "add_to_cart" not in tools(r) and chat.conv.phase == "choosing"  # the second is asked too
+        assert {base(o.name) for o in chat.conv.options} == {"Bhel Puri", "Pani Puri"}
+        pick = next(o for o in chat.conv.options if base(o.name) == "Pani Puri")
+        r = await chat.say(f"number {pick.index}")
+        assert tools(r) == ["add_to_cart", "add_to_cart", "preview_order"]
+        assert await cart_of(chat) == {"Pav Bhaji": 1, "Pani Puri": 1}
+
+
+async def test_rollback_keeps_an_edit_made_meanwhile_on_another_device(server: SimpleNamespace) -> None:
+    first = f"one idli sambar from {R001}"
+    said = "one more idli sambar and a medu vada"
+    brain = Brain(
+        {
+            first: I(items=[{"dish": "idli sambar", "quantity": 1}], restaurant_name=R001),
+            said: I(items=[{"dish": "idli sambar", "quantity": 1}, {"dish": "medu vada", "quantity": 1}]),
+        }
+    )
+    genie, _ = genie_with(brain)
+    idli: list[str] = []
+
+    async def other_device_then_refuse(inner: McpGateway, name: str, args: dict, n: int) -> ToolResult:
+        if name == "add_to_cart" and n == 1:
+            idli.append(args["dish_id"])
+        if name == "add_to_cart" and n == 2:  # a phone adds one more idli, then the medu vada is refused
+            assert (await inner.call("update_cart_item", {"dish_id": idli[0], "delta": 1})).ok
+            return ToolResult(False, {"error": {"code": "RESTAURANT_CLOSED", "message": "It just closed."}},
+                              "RESTAURANT_CLOSED")  # fmt: skip
+        return await inner.call(name, args)
+
+    async with Chat(server, genie, token_for(server, budget=1000)) as chat:
+        await chat.say(first)
+        r = await genie.turn(chat.conv, Wrap(chat.gw, other_device_then_refuse), said)
+        assert "all_or_nothing" in checks(r)
+        # 1 before, +1 from this request, +1 from the phone, minus this request's 1: the phone's edit stays
+        assert await cart_of(chat) == {"Idli Sambar": 2}
+
+
+async def test_a_rollback_that_cannot_complete_is_reported_honestly(server: SimpleNamespace) -> None:
+    genie, _ = genie_with(Brain({TWO_AND_ONE: TWO_AND_ONE_INTENT}))
+    first_dish: list[str] = []
+
+    async def removed_elsewhere_then_refuse(inner: McpGateway, name: str, args: dict, n: int) -> ToolResult:
+        if name == "add_to_cart" and n == 1:
+            first_dish.append(args["dish_id"])
+        if name == "add_to_cart" and n == 2:  # another tab removes the idli, then the medu vada is refused
+            assert (await inner.call("update_cart_item", {"dish_id": first_dish[0], "quantity": 0})).ok
+            return ToolResult(False, {"error": {"code": "RESTAURANT_CLOSED", "message": "It just closed."}},
+                              "RESTAURANT_CLOSED")  # fmt: skip
+        return await inner.call(name, args)
+
+    async with Chat(server, genie, token_for(server, budget=1000)) as chat:
+        wrapped = Wrap(chat.gw, removed_elsewhere_then_refuse)
+        r = await genie.turn(chat.conv, wrapped, TWO_AND_ONE)
+        safety = next(e for e in r.events if e.data.get("check") == "all_or_nothing")
+        assert safety.data["not_undone"] and safety.data["undone"] == []
+        assert "I couldn't undo" in r.reply and "put your cart back" not in r.reply
+        assert wrapped.calls[-1] == "view_cart"  # the reply's cart is read back, not assumed
+        assert chat.conv.phase == "idle" and "preview_order" not in wrapped.calls
+
+
 async def test_timeouts_on_each_add_are_reconciled_by_reading_never_resent(server: SimpleNamespace) -> None:
     genie, _ = genie_with(Brain({TWO_AND_ONE: TWO_AND_ONE_INTENT}))
 

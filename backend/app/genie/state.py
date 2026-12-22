@@ -133,6 +133,11 @@ class Conversation:
     pending_order: dict[str, Any] | None = None
     pending_safety: list[str] = field(default_factory=list)  # terms asked about ("should I avoid egg?")
     last_order_id: str | None = None
+    profile_at: float = 0.0  # when `profile` was read (epoch seconds); the host refreshes stale profiles
+    # Set by the host before a turn (Phase 4D): the cart may have changed out of this chat's sight, so it
+    # must be re-read and any pending confirmation dropped; and restrictions from the user's other chats.
+    resync: bool = False
+    inherited: list[str] = field(default_factory=list)
     transcript: list[tuple[str, str]] = field(default_factory=list)  # last few (role, text)
     processed: dict[str, str] = field(default_factory=dict)  # message_id -> reply (dedupe)
 
@@ -167,6 +172,72 @@ class Conversation:
     def to_dict(self) -> dict[str, Any]:
         """Everything, secrets included: for server-side persistence only (Phase 4D)."""
         return asdict(self)
+
+    def to_record(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(state, secrets): the state with every secret blanked, and the secrets alone, so they can be
+        stored apart and never reach a transcript, an event or an API response."""
+        self.compact()
+        state = self.to_dict()
+        secret: dict[str, Any] = {}
+        if state.get("preview"):
+            secret["confirmation_id"] = state["preview"]["confirmation_id"]
+            state["preview"]["confirmation_id"] = ""
+        if state.get("approval"):
+            a = state["approval"]
+            secret["approval_tokens"] = [q.get("token", "") for q in a["questions"]]
+            secret["approved_tokens"] = list(a["approved_tokens"])
+            for q in a["questions"]:
+                q["token"] = ""
+            a["approved_tokens"] = []
+        for key in ("owner", "id"):  # the database row holds these
+            state.pop(key, None)
+        return state, secret
+
+    @classmethod
+    def from_record(
+        cls,
+        owner: str,
+        conversation_id: str,
+        state: dict[str, Any],
+        secret: dict[str, Any],
+        *,
+        view_only: bool = False,
+    ) -> "Conversation":
+        """The inverse of `to_record`. A preview or approval whose secret is missing is dropped (never
+        half-restored): Genie then shows a fresh preview instead of trusting a stale one. `view_only` keeps
+        them, secret-less, for `public()` (a page reload); such a Conversation must never run a turn."""
+        d = {**state, "owner": owner, "id": conversation_id}
+        if view_only:
+            return cls.from_dict({k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        if d.get("preview"):
+            if secret.get("confirmation_id"):
+                d["preview"] = {**d["preview"], "confirmation_id": secret["confirmation_id"]}
+            else:
+                d["preview"] = d["approval"] = None
+                d["phase"] = "idle"
+        if d.get("approval"):
+            tokens = list(secret.get("approval_tokens") or [])
+            a = d["approval"]
+            if len(tokens) != len(a["questions"]):
+                d["preview"] = d["approval"] = None
+                d["phase"] = "idle"
+            else:
+                d["approval"] = {
+                    **a,
+                    "questions": [{**q, "token": tok} for q, tok in zip(a["questions"], tokens, strict=True)],
+                    "approved_tokens": list(secret.get("approved_tokens") or []),
+                }
+        known = {f for f in cls.__dataclass_fields__}
+        return cls.from_dict({k: v for k, v in d.items() if k in known})
+
+    def compact(self) -> None:
+        """Bound what grows with a long conversation. Never trimmed: restrictions, diet, limits, pending
+        steps, the cart and the last order (all safety- or consent-critical)."""
+        self.seen_dishes = dict(list(self.seen_dishes.items())[-300:])
+        self.seen_restaurants = self.seen_restaurants[-100:]
+        self.authorised = self.authorised[-100:]
+        self.transcript = self.transcript[-8:]
+        self.processed = dict(list(self.processed.items())[-20:])
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Conversation":

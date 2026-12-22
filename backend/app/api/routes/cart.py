@@ -1,8 +1,12 @@
 """Cart endpoints. Thin wrappers: every rule lives in services/cart.py and domain/cart.py, which the
 future MCP tools (add_to_cart, view_cart, update_cart_item, clear_cart) will call directly.
 
-Any token kind may use the cart: an agent acting for the user needs it. Every change accepts an
-optional `Idempotency-Key` header and `expected_version`.
+Session, eval and personal MCP tokens may use the cart: an agent acting for the user needs it (the
+per-turn `genie` tokens are refused by every REST route). Loosening is the exception: removing a diet or
+allergen restriction needs a signed-in session (`SAFETY_RESET_REQUIRES_SIGN_IN` otherwise); request limits
+(spending, delivery time, spice) may be removed by any of them, because the profile and the server's
+spending gates still apply. Every change accepts an optional `Idempotency-Key` header and
+`expected_version`.
 """
 
 from typing import Annotated, Literal
@@ -10,6 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Query
 
 from app.api.deps import DB, AppSettings, CurrentPrincipal
+from app.core.errors import AppError
 from app.schemas.cart import (
     AddItemIn,
     AlternativesOut,
@@ -134,14 +139,19 @@ def clear_cart(
     principal: CurrentPrincipal,
     db: DB,
     settings: AppSettings,
-    reset_constraints: bool = False,
+    reset_constraints: Annotated[
+        bool,
+        Query(
+            description="Also remove the spending, delivery-time and spice limits (never diet or allergens)."
+        ),
+    ] = False,
     expected_version: ExpectedVersion = None,
     key: IdempotencyKey = None,
 ) -> CartOut:
     return svc.clear_cart(
         db,
         principal.user_id,
-        reset_constraints=reset_constraints,
+        reset_limits=svc.LIMIT_NAMES if reset_constraints else (),
         expected_version=expected_version,
         idempotency_key=key,
         enforce_hours=settings.enforce_opening_hours,
@@ -167,16 +177,34 @@ def tighten_constraints(
 
 
 @router.delete("/constraints", response_model=CartOut)
-def reset_constraints(
+def release_constraints(
     principal: CurrentPrincipal,
     db: DB,
     settings: AppSettings,
+    limit: Annotated[
+        list[Literal["max_total", "max_eta_minutes", "max_spice"]],
+        Query(description="Request limits to remove (repeatable). Diet and allergens are untouched."),
+    ] = [],  # noqa: B006 - FastAPI copies query defaults
+    diet: Annotated[bool, Query(description="Remove the requested diet (signed-in session only).")] = False,
+    allergen: Annotated[
+        list[str],
+        Query(description="Requested allergens to stop avoiding, or 'all' (signed-in session only)."),
+    ] = [],  # noqa: B006
+    all: Annotated[bool, Query(description="Remove every request constraint.")] = False,  # noqa: A002
     expected_version: ExpectedVersion = None,
     key: IdempotencyKey = None,
 ) -> CartOut:
-    return svc.reset_constraints(
+    """Remove exactly the named request constraints; each is independent. The profile always applies."""
+    if not (limit or diet or allergen or all):
+        raise AppError(
+            422, "NOTHING_TO_RELEASE", "Name what to remove: limit=…, diet=true, allergen=… or all=true."
+        )
+    release = svc.build_release(limits=limit, diet=diet, allergens=allergen, everything=all)
+    return svc.release_constraints(
         db,
         principal.user_id,
+        release,
+        allow_safety=principal.kind == "session",
         expected_version=expected_version,
         idempotency_key=key,
         enforce_hours=settings.enforce_opening_hours,

@@ -17,7 +17,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import time
 
@@ -27,10 +27,12 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.cart import (
+    LIMIT_NAMES,
     CartConstraints,
     CartSummary,
     Line,
     Problem,
+    Release,
     cart_policy,
     dish_problems,
     lines_problem,
@@ -42,6 +44,7 @@ from app.domain.cart import (
 )
 from app.domain.constants import MAX_QUANTITY
 from app.domain.discovery import DishRow, RestaurantRow, dish_view, evaluate, restaurant_view
+from app.domain.normalize import NormalizationError, normalize_allergens
 from app.domain.policy import Policy, Shopper
 from app.models import Cart, CartIdempotency, CartItem, Dish, Restaurant
 from app.schemas.cart import (
@@ -808,28 +811,37 @@ def clear_cart(
     db: Session,
     user_id: uuid.UUID,
     *,
-    reset_constraints: bool = False,
+    reset_limits: Iterable[str] = (),
     expected_version: int | None = None,
     idempotency_key: str | None = None,
     enforce_hours: bool = False,
 ) -> CartOut:
+    """Empty the cart. `reset_limits` (a subset of LIMIT_NAMES) also drops those request limits; diet and
+    allergen restrictions are never reset here (see release_constraints)."""
+    reset_limits = frozenset(reset_limits)
+    if bad := reset_limits - set(LIMIT_NAMES):
+        raise AppError(422, "INVALID_LIMIT", f"Unknown limit(s): {', '.join(sorted(bad))}.")
+
     def apply(ctx: Ctx) -> Action:
         removed = [{"dish_id": ln.dish.id, "quantity": ln.quantity} for ln in ctx.lines]
-        reset = reset_constraints and not ctx.constraints.is_empty()
-        if not removed and not reset:
+        # Only request limits (spending, delivery time, spice): diet and allergy restrictions stay.
+        released, changes, _ = ctx.constraints.released(Release(limits=frozenset(reset_limits)))
+        if not removed and not changes:
             return Action("clear", "The cart is already empty.", changed=False)
         ctx.db.execute(delete(CartItem).where(CartItem.cart_id == ctx.cart.id))
         ctx.cart.restaurant_id = None
-        if reset:
-            _store_constraints(ctx.cart, CartConstraints())
+        if changes:
+            _store_constraints(ctx.cart, released)
+        note = (
+            (" " + "; ".join(changes).capitalize() + ". Diet and allergy restrictions stay.")
+            if changes
+            else ""
+        )
         return Action(
-            "clear",
-            f"Removed {len(removed)} item(s)." + (" Request limits were reset." if reset else ""),
-            removed=removed,
-            constraint_changes=["all request limits reset"] if reset else [],
+            "clear", f"Removed {len(removed)} item(s)." + note, removed=removed, constraint_changes=changes
         )
 
-    params = {"reset": reset_constraints, "expected_version": expected_version}
+    params = {"reset": sorted(reset_limits), "expected_version": expected_version}
     return _mutate(
         db,
         user_id,
@@ -877,28 +889,65 @@ def tighten_constraints(
     )
 
 
-def reset_constraints(
+def build_release(
+    *, limits: Iterable[str] = (), diet: bool = False, allergens: Iterable[str] = (), everything: bool = False
+) -> Release:
+    """A Release from request parameters. Allergen words are normalised like the profile's ("nuts" names
+    peanut and tree_nut); "all" means every requested allergen. `everything` names all of it."""
+    names = frozenset(LIMIT_NAMES) if everything else frozenset(limits)
+    if bad := names - set(LIMIT_NAMES):
+        raise AppError(422, "INVALID_LIMIT", f"Unknown limit(s): {', '.join(sorted(bad))}.")
+    terms = [a for a in allergens if a.strip().lower() != "all"]
+    try:
+        norm = normalize_allergens(terms)
+    except NormalizationError as exc:
+        raise AppError(422, "INVALID_ALLERGEN", str(exc)) from exc
+    return Release(
+        limits=names,
+        diet=diet or everything,
+        allergens=frozenset(norm.canonical),
+        extra_allergens=frozenset(norm.extra) | frozenset(" ".join(t.lower().split()) for t in terms),
+        all_allergens=everything or len(terms) < len(list(allergens)),
+    )
+
+
+def release_constraints(
     db: Session,
     user_id: uuid.UUID,
+    release: Release,
     *,
+    allow_safety: bool,
     expected_version: int | None = None,
     idempotency_key: str | None = None,
     enforce_hours: bool = False,
 ) -> CartOut:
-    """The only way to loosen request limits: an explicit reset, reported in the reply. The profile's
-    diet and allergens are unaffected (they change only in the signed-in profile)."""
+    """The only way to loosen request constraints: remove exactly what is named, reported in the reply.
+    Removing a diet or allergen restriction needs `allow_safety` (a signed-in session); otherwise the whole
+    call is refused and nothing changes. The profile is never touched. The cart version changes, so any
+    outstanding confirmation id becomes stale."""
 
     def apply(ctx: Ctx) -> Action:
-        if ctx.constraints.is_empty():
-            return Action("constraints_reset", "There were no request limits to reset.", changed=False)
-        _store_constraints(ctx.cart, CartConstraints())
-        return Action(
-            "constraints_reset",
-            "Request limits were reset. Your profile still applies.",
-            constraint_changes=["all request limits reset"],
-        )
+        released, changes, safety = ctx.constraints.released(release)
+        if not changes:
+            return Action("constraints_reset", "Nothing to remove: those limits were not set.", changed=False)
+        if safety and not allow_safety:
+            raise AppError(
+                403,
+                "SAFETY_RESET_REQUIRES_SIGN_IN",
+                "Diet and allergy restrictions can only be removed by the signed-in user in the app. "
+                "Nothing was changed.",
+            )
+        _store_constraints(ctx.cart, released)
+        return Action("constraints_reset", "; ".join(changes).capitalize() + ".", constraint_changes=changes)
 
-    params = {"expected_version": expected_version}
+    params = {
+        "limits": sorted(release.limits),
+        "diet": release.diet,
+        "allergens": sorted(release.allergens | release.extra_allergens),
+        "all_allergens": release.all_allergens,
+        "safety_allowed": allow_safety,
+        "expected_version": expected_version,
+    }
     return _mutate(
         db,
         user_id,

@@ -68,7 +68,7 @@ class Limits(ConstraintsIn):
 # no MCP tool needs their extra powers (loosening the profile, addresses, minting tokens), and keeping
 # them off /mcp means a leaked browser session is not also an agent credential. MCP clients use a
 # personal token (POST /api/me/tokens, revocable per client) or an eval token.
-MCP_TOKEN_KINDS = frozenset({"mcp", "eval"})
+MCP_TOKEN_KINDS = frozenset({"mcp", "eval", "genie"})  # genie: Genie's per-turn credential (Phase 4D)
 
 
 class TwiggyTokenVerifier:
@@ -373,12 +373,16 @@ def build_mcp_server(state: Any) -> MCPServer:
     )
     def clear_cart(
         reset_limits: Annotated[
-            bool, Field(description="Also drop the limits the user stated. Only if the user asked for that.")
-        ] = False,
+            list[Literal["max_total", "max_eta_minutes", "max_spice"]],
+            Field(
+                description="Also drop these stated limits, only if the user asked for that. Diet and "
+                "allergy restrictions are never dropped by an agent."
+            ),
+        ] = [],  # noqa: B006 - copied per call by pydantic
     ) -> views.CartView:
         """Remove every item from the cart. Use only when the user asks to start over."""
         return run(
-            lambda db, uid: cart_svc.clear_cart(db, uid, reset_constraints=reset_limits, enforce_hours=hours),
+            lambda db, uid: cart_svc.clear_cart(db, uid, reset_limits=reset_limits, enforce_hours=hours),
             views.cart_view,
         )
 

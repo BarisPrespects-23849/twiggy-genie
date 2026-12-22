@@ -199,6 +199,31 @@ def create_mcp_token(db: Session, settings: Settings, user_id: uuid.UUID, name: 
     return raw, token
 
 
+GENIE_TOKEN_TTL = timedelta(minutes=5)  # longer than a turn (90 s); revoked as soon as the turn ends
+
+
+def mint_genie_token(db: Session, user_id: uuid.UUID) -> tuple[str, uuid.UUID]:
+    """A credential for one Genie turn: kind `genie`, accepted only at /mcp (REST refuses it), never shown
+    to anyone. The raw value is returned to the caller's memory; only its SHA-256 is stored."""
+    raw, token = issue_token(db, user_id, "genie", GENIE_TOKEN_TTL, name="genie-turn")
+    db.commit()
+    return raw, token.id
+
+
+def revoke_genie_token(db: Session, user_id: uuid.UUID, token_id: uuid.UUID) -> None:
+    db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.id == token_id,
+            AuthToken.user_id == user_id,
+            AuthToken.kind == "genie",
+            AuthToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=_now())
+    )
+    db.commit()
+
+
 def list_tokens(db: Session, user_id: uuid.UUID) -> list[AuthToken]:
     return list(
         db.scalars(

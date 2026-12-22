@@ -10,7 +10,9 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
-from app.api.routes import auth, cart, catalogue, checkout, eval, me, meta
+from app.api.routes import auth, cart, catalogue, checkout, conversations, eval, me, meta
+from app.chat.factory import build_genie
+from app.chat.runner import TurnRunner
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.db import create_db_engine, create_session_factory
@@ -19,6 +21,7 @@ from app.core.deploy import check_production
 from app.core.errors import install_error_handlers
 from app.core.ratelimit import RateLimiter
 from app.core.security import Passwords
+from app.genie.agent import Genie
 from app.mcp.server import build_mcp_server
 
 
@@ -39,7 +42,11 @@ class MCPEndpoint:
         await inner(scope, receive, send)
 
 
-def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, clock: Clock | None = None, genie: Genie | None = None
+) -> FastAPI:
+    """`genie`: tests pass one with a scripted model; otherwise `build_genie` decides (no model unless
+    GENIE_LLM_ENABLED is set)."""
     settings = settings or get_settings()
     check_database_target(settings)  # before any connection: fail closed on an accidental remote DB
     check_production(settings)  # production: TLS to the database, a public /mcp host, explicit CORS
@@ -59,9 +66,18 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         )
         async with mcp_server.session_manager.run():
             app.state.mcp_http = mcp_http
+            app.state.runner = TurnRunner(
+                asgi_app=app,
+                genie=app.state.genie,
+                session_factory=app.state.session_factory,
+                clock=app.state.clock,
+                mcp_url=settings.genie_mcp_url,
+            )
             try:
                 yield
             finally:
+                await app.state.runner.shutdown()  # running turns are recorded as interrupted
+                app.state.runner = None
                 app.state.mcp_http = None
         engine.dispose()
 
@@ -72,13 +88,21 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.passwords = Passwords(settings.password_hash_profile)
     app.state.rate_limiter = RateLimiter()
     app.state.clock = clock or SystemClock()
+    app.state.genie = genie or build_genie(settings)
+    app.state.runner = None
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version"],
-        expose_headers=["Mcp-Session-Id"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Mcp-Session-Id",
+            "Mcp-Protocol-Version",
+            "Last-Event-ID",
+        ],
+        expose_headers=["Mcp-Session-Id", "X-Turn-Id"],
     )
     install_error_handlers(app)
     for router in (
@@ -89,6 +113,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         catalogue.router,
         cart.router,
         checkout.router,
+        conversations.router,
+        conversations.restrictions_router,
     ):
         app.include_router(router)
 

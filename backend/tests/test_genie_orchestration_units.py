@@ -105,7 +105,7 @@ def test_destructive_flags_need_a_yes_in_this_turn():
     with pytest.raises(GuardRejected):
         G.check("add_to_cart", {"dish_id": "D1", "replace_existing_restaurant": True}, "planner", c)
     with pytest.raises(GuardRejected, match="limits"):
-        G.check("clear_cart", {"reset_limits": True}, "planner", conv())
+        G.check("clear_cart", {"reset_limits": ["max_total"]}, "planner", conv())
     assert G.check("clear_cart", {}, "planner", conv())
 
 

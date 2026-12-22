@@ -31,7 +31,7 @@ def bearer_token(request: Request) -> str:
 
 def get_principal(request: Request, db: Annotated[Session, Depends(get_db)]) -> Principal:
     principal = resolve_token(db, bearer_token(request))
-    if principal is None:
+    if principal is None or principal.kind == "genie":  # Genie's per-turn credential is for /mcp only
         raise _UNAUTHENTICATED
     request.state.principal = principal
     return principal

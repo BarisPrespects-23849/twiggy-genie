@@ -172,6 +172,23 @@ _T: dict[str, tuple[str, str]] = {
                           " Jo add kiya tha woh hata diya; cart khaali hai."),
     "rollback_failed": (" I couldn't undo everything; your cart now has: {lines}.",
                         " Sab undo nahi ho paya; cart mein abhi hai: {lines}."),
+    "several_kinds": ("{dish}: there are several kinds there ({kinds}); name one and I'll include it.",
+                      "{dish}: wahan kai tarah ka milta hai ({kinds}); jo chahiye uska naam batao."),
+    "then_ask": (" After this I'll ask which {next}.", " Iske baad poochunga kaunsa {next}."),
+    "not_undone": (" I couldn't undo {names}, because the cart changed in the meantime or the undo didn't "
+                   "go through. Your cart now has: {lines}.",
+                   " {names} undo nahi ho paya, kyunki beech mein cart badal gaya ya undo poora nahi hua. "
+                   "Cart mein abhi hai: {lines}."),
+    "inherited": ("You told me in another chat to avoid {terms}, so that applies here too.",
+                  "Aapne doosri chat mein {terms} avoid karne ko kaha tha, woh yahan bhi lagu hai."),
+    "resynced": ("You used another chat (or a message was interrupted) since I showed that order, so here "
+                 "is your cart as it is now.",
+                 "Us order ke baad aapne doosri chat use ki (ya ek message beech mein ruk gaya), isliye "
+                 "cart abhi jaisa hai woh dikha raha hoon."),
+    "resynced_empty": ("You used another chat (or a message was interrupted) since I showed that order, and "
+                       "your cart is now empty, so there is nothing to place.",
+                       "Us order ke baad cart badal gaya aur ab khaali hai, isliye place karne ko kuch "
+                       "nahi."),
     "ask_rest": (" Should I add just {rest}?", " Sirf {rest} add kar doon?"),
     "concurrent": (" Your cart also changed elsewhere while I was adding: it now has {lines}.",
                    " Main add kar raha tha tab cart kahin aur se bhi badla: ab usme {lines} hai."),
@@ -366,6 +383,9 @@ class Genie:
         if hinglish is not None:
             conv.language = "hinglish" if hinglish else "en"
         await self._ensure_ready(t)
+        reply = await self._sync(t)
+        if reply is not None:
+            return reply
 
         rules = scan(t.text)
         await self._apply_rules(t, rules)
@@ -415,6 +435,45 @@ class Genie:
             return self._say(conv, "degraded")
         return await self._act(t, intent, rules)
 
+    async def _sync(self, t: _Turn) -> str | None:
+        """Set by the host before a turn. `resync`: the cart may have changed out of this conversation's
+        sight (another chat ran since, or the last turn was interrupted), so it is read again and any
+        pending confirmation is dropped: a yes can then never approve an order this chat no longer shows.
+        `inherited`: restrictions stated in the user's other chats, applied here like new ones."""
+        conv = t.conv
+        dropped = False
+        if conv.resync:
+            conv.resync = False
+            v = await self._call(t, "view_cart", {}, "planner")
+            if v.ok:
+                self._learn_cart(conv, v.data)
+            if conv.preview is not None or conv.approval is not None or conv.action is not None:
+                self._clear_consent(conv)
+                conv.action, conv.pending_order, conv.prompt_id = None, None, None
+                dropped = True
+                await t.em.emit(
+                    "notice",
+                    "The earlier question no longer applies; the cart was re-read.",
+                    check="resynced",
+                )
+        inherited, conv.inherited = conv.inherited, []
+        if inherited:
+            terms = self._and(conv, [x.replace("diet:", "").replace("_", " ") for x in inherited])
+            await t.em.emit(
+                "safety",
+                f"Applying restrictions from your other chats: {terms}.",
+                check="restrictions",
+                added=inherited,
+                inherited=True,
+            )
+            t.notes.append(self._say(conv, "inherited", terms=terms))
+            await self._restrictions_changed(t)
+        if dropped and consent.read(t.text)[0] == "yes":  # a yes meant for an order this chat no longer shows
+            if conv.cart_lines():
+                return await self._preview(t, prefix=self._say(conv, "resynced"))
+            return self._say(conv, "resynced_empty")
+        return None
+
     async def _ensure_ready(self, t: _Turn) -> None:
         if self._guard is None:
             self._tools = await t.gw.list_tools()
@@ -424,6 +483,7 @@ class Genie:
             if not r.ok:
                 raise RuntimeError("profile unavailable")
             t.conv.profile = {k: v for k, v in r.data.items() if k != "deliver_to"}
+            t.conv.profile_at = self.clock()
 
     async def _settle(self, t: _Turn, reply: str, failed: bool) -> str:
         """End of turn. A preview held through an unrelated message ("is it spicy?") is offered again only
@@ -634,7 +694,7 @@ class Genie:
                 return await self._add_lines(t, a.data["lines"])
             if a.kind == "cancel_order":
                 return await self._cancel(t)
-            r = await self._call(t, "clear_cart", {"reset_limits": True}, "planner")  # raise_limit
+            r = await self._call(t, "clear_cart", {"reset_limits": ["max_total"]}, "planner")  # raise_limit
             if not r.ok:
                 return self._say(conv, "couldnt_change", reason=r.error.get("message", r.code))
             self._learn_cart(t.conv, r.data)
@@ -704,9 +764,11 @@ class Genie:
             "preview",
             f"Order from {d['restaurant_name']}: ₹{d['total']}, about {d['eta_minutes']} min.",
             restaurant=d["restaurant_name"],
+            restaurant_id=d.get("restaurant_id"),
             items=d["items"],
             total=d["total"],
             eta_minutes=d["eta_minutes"],
+            expires_in_seconds=d.get("expires_in_seconds"),
             deliver_to=d.get("deliver_to"),
             checks=d.get("checks"),
             approvals_required=d.get("approvals_required"),
@@ -787,7 +849,7 @@ class Genie:
         self._clear_consent(conv)
         conv.cart = {"items": [], "total": 0}
         conv.requested, conv.authorised = [], []
-        await t.em.emit("order_status", f"Order {d['status']}.", **self._order_view(d))
+        await t.em.emit("order_status", f"Order {d['status']}.", source="placed", **self._order_view(d))
         at = _ist(d.get("estimated_delivery_at"))
         when = self._say(conv, "when", at=at) if at else ""
         return self._say(conv, "placed", restaurant=d["restaurant_name"], total=_rs(d["total"]), when=when)
@@ -860,8 +922,10 @@ class Genie:
             "safety", f"You picked {o.name}.", check="user_selection", dish=o.name, alternative=o.alternative
         )
         po, conv.pending_order = conv.pending_order, None
-        if po is not None:  # the one open choice of a multi-dish request: add everything together
+        if po is not None:  # an open choice of a multi-dish request: ask the next one, or add everything
             lines = [list(x) for x in po["lines"]] + [[o.dish_id, po["quantity"], o.name, o.price]]
+            if po.get("queue"):
+                return await self._ask_next_choice(t, lines, po["queue"])
             return await self._order_lines(t, lines, o.restaurant_id)
         qty = next((int(r.get("quantity") or 1) for r in conv.requested), 1) if not o.alternative else 1
         return await self._add(t, o.dish_id, qty)
@@ -902,6 +966,7 @@ class Genie:
             cart=tuple(f"{line['quantity']} x {line['name']}" for line in conv.cart_lines()),
             last_question=conv.last_question,
         )
+        await t.em.emit("activity", "Understanding your message.", stage="understanding")
         for model in self.models:
             if t.model_calls >= self.max_model_calls:
                 break
@@ -1144,6 +1209,15 @@ class Genie:
         lines = "; ".join(self._fmt(o) for o in conv.options)
         return self._say(conv, "options", lines=lines, n=len(conv.options))
 
+    async def _ask_next_choice(self, t: _Turn, lines: list[Line], queue: list[dict[str, Any]]) -> str:
+        """One question for the next dish with several kinds; the lines resolved so far wait with it."""
+        first, rest = queue[0], queue[1:]
+        reply = await self._ask_choice(t, first["dish"], [Option(**k) for k in first["kinds"]])
+        t.conv.pending_order = {"lines": lines, "quantity": first["quantity"], "queue": rest}
+        if rest:
+            reply += self._say(t.conv, "then_ask", next=rest[0]["dish"])
+        return reply
+
     async def _ask_choice(self, t: _Turn, wanted: str, kinds: list[Option]) -> str:
         conv = t.conv
         conv.options = [
@@ -1188,21 +1262,23 @@ class Genie:
         if full:
             rid = current if current in full else full[0]
             lines: list[Line] = []
-            open_choice: tuple[dict[str, Any], list[Option]] | None = None
+            queue: list[dict[str, Any]] = []  # dishes with several kinds here: each is asked, never guessed
             for it, _, by_r in searches:
                 best, kinds = _pick(by_r[rid], it["dish"])
-                if best is None and open_choice is None:
-                    open_choice = (it, kinds)  # ask about the first ambiguous dish only
+                if best is None:
+                    queue.append(
+                        {
+                            "dish": it["dish"],
+                            "quantity": it["quantity"],
+                            "kinds": [dict(k.__dict__) for k in kinds],
+                        }
+                    )
                     continue
-                best = best or kinds[0]  # a later ambiguous dish: the top-ranked kind, named in the summary
                 lines.append([best.dish_id, it["quantity"], best.name, best.price])
                 if best.dish_id not in conv.authorised:
                     conv.authorised.append(best.dish_id)
-            if open_choice is not None:
-                it, kinds = open_choice
-                reply = await self._ask_choice(t, it["dish"], kinds)
-                conv.pending_order = {"lines": lines, "quantity": it["quantity"]}
-                return reply
+            if queue:
+                return await self._ask_next_choice(t, lines, queue)
             return await self._order_lines(t, lines, rid)
 
         await t.em.emit(
@@ -1226,8 +1302,14 @@ class Genie:
         for k in cover[best_r]:
             it, _, by_r = searches[k]
             best, kinds = _pick(by_r[best_r], it["dish"])
-            best = best or kinds[0]
+            if best is None:  # several kinds: say so and let the user name one, never pick for them
+                names = self._and(conv, [o.name for o in kinds[:3]])
+                reasons.append(self._say(conv, "several_kinds", dish=it["dish"].capitalize(), kinds=names))
+                continue
             have.append([best.dish_id, it["quantity"], best.name, best.price])
+        if not have:
+            conv.phase = "idle"
+            return await self._ask(t, self._say(conv, "multi_none", missing=" ".join(reasons)))
         name = next(o.restaurant_name for o in searches[cover[best_r][0]][2][best_r]) or "That restaurant"
         over = self._over_limit(conv, have, best_r)
         if over:
@@ -1443,16 +1525,18 @@ class Genie:
     ) -> str:
         conv = t.conv
         name, r = failure
-        restored = True
-        for did, _, _, _ in reversed(done):
-            u = await self._call(
-                t, "update_cart_item", {"dish_id": did, "quantity": prior.get(did, 0)}, "planner"
-            )
+        # Undo by delta, never by setting a quantity: an edit made meanwhile by another device or client
+        # (to the same dish or another) survives, and only what this request added is taken back. A delta
+        # that would go below zero is refused by the server, and an undo that times out is never resent;
+        # both are reported as not undone.
+        not_undone: list[str] = []
+        for did, qty, nm, _ in reversed(done):
+            u = await self._call(t, "update_cart_item", {"dish_id": did, "delta": -int(qty)}, "planner")
             if u.ok:
                 self._learn_cart(conv, u.data)
             else:
-                restored = False
-                break
+                not_undone.append(nm)
+        restored = not not_undone
         if not restored:
             v = await self._call(t, "view_cart", {}, "planner")
             if v.ok:
@@ -1463,7 +1547,8 @@ class Genie:
             if restored
             else f"Couldn't add {name}.",
             check="all_or_nothing",
-            undone=[ln[2] for ln in done] if restored else [],
+            undone=[ln[2] for ln in done if ln[2] not in not_undone],
+            not_undone=not_undone,
         )
         if r is None:
             msg = self._say(conv, "lost", what=f"adding {name}", lines=self._cart_text(conv))
@@ -1472,7 +1557,9 @@ class Genie:
         if done and restored:
             msg += self._say(conv, "rolled_back_empty" if replace else "rolled_back")
         elif not restored:
-            msg += self._say(conv, "rollback_failed", lines=self._cart_text(conv))
+            msg += self._say(
+                conv, "not_undone", names=self._and(conv, not_undone), lines=self._cart_text(conv)
+            )
         rest = [ln for ln in lines if ln[2] != name]
         if r is not None and restored and rest:
             question = msg + self._say(conv, "ask_rest", rest=self._lines_text(conv, rest))
@@ -1592,6 +1679,7 @@ class Genie:
             f"Profile: diet={conv.diet or p.get('diet')}; avoid={avoid or 'none'}; "
             f"city={p.get('city')}. Cart: {', '.join(ln['name'] for ln in conv.cart_lines()) or 'empty'}."
         )
+        await t.em.emit("activity", "Looking into your question.", stage="assist")
         for model in self.models:
             messages: list[Message] = [Message("user", f"{context}\n\nUser: {t.text}")]
             for _ in range(self.max_assist_steps):
@@ -1655,7 +1743,9 @@ class Genie:
                 return self._say(conv, "no_order")
             return f"I couldn't check your order: {r.error.get('message', r.code)}"
         conv.last_order_id = r.data["order_id"]
-        await t.em.emit("order_status", f"Order {r.data['status']}.", **self._order_view(r.data))
+        await t.em.emit(
+            "order_status", f"Order {r.data['status']}.", source="track", **self._order_view(r.data)
+        )
         name = r.data["restaurant_name"]
         if r.data.get("message"):  # the server's own words for the status
             return self._say(conv, "status_message", restaurant=name, message=r.data["message"])
@@ -1671,7 +1761,9 @@ class Genie:
         r = await self._call(t, "cancel_order", {"order_id": conv.last_order_id}, "planner")
         if not r.ok:
             return f"I couldn't cancel it: {r.error.get('message', r.code)}"
-        await t.em.emit("order_status", f"Order {r.data['status']}.", **self._order_view(r.data))
+        await t.em.emit(
+            "order_status", f"Order {r.data['status']}.", source="cancel", **self._order_view(r.data)
+        )
         return self._say(conv, "cancelled", restaurant=r.data["restaurant_name"])
 
     async def _ask(self, t: _Turn, question: str) -> str:
@@ -1721,7 +1813,7 @@ class Genie:
             code=r.code,
             uncertain=r.uncertain,
             ms=ms,
-            result=_trim(r.data),
+            result=_trim(r.data, items=30),  # a whole menu (25 dishes) for the frontend's cards
         )
         return r
 
@@ -1961,12 +2053,12 @@ def _describe(name: str, args: dict[str, Any]) -> str:
     }.get(name, f"Calling {name}.")
 
 
-def _trim(data: Any, limit: int = 6000) -> Any:
+def _trim(data: Any, limit: int = 6000, items: int = 10) -> Any:
     """Keep tool results small for events and prompts: long lists are cut."""
     if isinstance(data, dict):
-        return {k: _trim(v, limit) for k, v in data.items()}
+        return {k: _trim(v, limit, items) for k, v in data.items()}
     if isinstance(data, list):
-        return [_trim(v, limit) for v in data[:10]]
+        return [_trim(v, limit, items) for v in data[:items]]
     if isinstance(data, str):
         return data[:limit]
     return data

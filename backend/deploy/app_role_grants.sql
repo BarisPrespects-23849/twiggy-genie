@@ -33,3 +33,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON cart_items, cart_idempotency TO :"app_ro
 GRANT SELECT, INSERT, UPDATE ON orders TO :"app_role";
 GRANT SELECT, INSERT ON order_items, order_events TO :"app_role";
 GRANT USAGE ON SEQUENCE order_events_id_seq TO :"app_role";
+
+-- Genie conversations (Phase 4D). Deleting a conversation cascades to its turns and events as the table
+-- owner, so the app needs DELETE only on conversations. Events are append-only; turns are updated once
+-- when they finish. Chat restrictions are cleared by UPDATE, never deleted by the app.
+GRANT SELECT, INSERT, UPDATE, DELETE ON conversations TO :"app_role";
+GRANT SELECT, INSERT, UPDATE ON conversation_turns, chat_restrictions TO :"app_role";
+GRANT SELECT, INSERT ON conversation_events TO :"app_role";
+GRANT USAGE ON SEQUENCE conversation_events_id_seq TO :"app_role";

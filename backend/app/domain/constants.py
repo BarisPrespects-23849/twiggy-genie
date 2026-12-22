@@ -11,7 +11,7 @@ VEG_TYPES: Final[tuple[str, ...]] = ("veg", "egg", "nonveg")
 # The dataset's complete allergen vocabulary. There is no "fish": Fish Fry lists none.
 ALLERGENS: Final[tuple[str, ...]] = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
 
-TOKEN_KINDS: Final[tuple[str, ...]] = ("session", "mcp", "eval")
+TOKEN_KINDS: Final[tuple[str, ...]] = ("session", "mcp", "eval", "genie")  # genie: per-turn, server-side only
 
 # The six served cities, with the city-centre point used as an address when none is given.
 CITY_CENTRES: Final[dict[str, tuple[float, float]]] = {

@@ -16,8 +16,10 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import anyio
+import httpx2
 from mcp import Client
 from mcp.client.oauth import BearerAuth
+from mcp.client.streamable_http import streamable_http_client
 
 READ_ONLY = frozenset({"search_restaurants", "get_menu", "view_cart", "track_order", "get_profile"})
 
@@ -58,6 +60,26 @@ class McpGateway:
     ) -> AsyncIterator["McpGateway"]:
         auth = BearerAuth(token, allow_insecure_http=allow_insecure_http)
         async with Client(url, auth=auth, read_timeout_seconds=timeout_s) as client:  # type: ignore[arg-type]
+            yield cls(client, timeout_s)
+
+    @classmethod
+    @asynccontextmanager
+    async def connect_asgi(
+        cls, app: Any, token: str, *, url: str = "http://127.0.0.1/mcp", timeout_s: float = 15.0
+    ) -> AsyncIterator["McpGateway"]:
+        """The same MCP client, carried in-process to the app's own /mcp endpoint: every call still goes
+        through the HTTP route, the Host check, bearer authentication and the tool's schema, exactly as an
+        external client's would, but without a loopback socket or knowing the server's port. The token
+        is held only by this client for the life of the context."""
+        http = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=httpx2.Timeout(timeout_s),
+        )
+        async with (
+            http,
+            Client(streamable_http_client(url, http_client=http), read_timeout_seconds=timeout_s) as client,
+        ):  # type: ignore[arg-type]
             yield cls(client, timeout_s)
 
     async def list_tools(self) -> list[dict[str, Any]]:
