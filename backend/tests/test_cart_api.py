@@ -410,6 +410,14 @@ def test_constraints_only_tighten_until_explicitly_reset(client: TestClient) -> 
     assert c["constraints"]["max_total"] is None and c["applied"]["diet"] == "veg"
     assert c["last_action"]["constraint_changes"] == ["spending limit removed (up to ₹400)"]
     assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
+    # From the production hotfix: no reset route drops the stated diet or allergy.
+    client.patch("/api/cart/constraints", json={"constraints": {"max_total": 400}}, headers=auth(token))
+    r = client.delete("/api/cart/constraints", headers=auth(token))  # names nothing: refused, nothing changed
+    assert r.status_code == 422 and cart(client, token)["constraints"]["max_total"] == 400
+    c = client.delete("/api/cart?reset_constraints=true", headers=auth(token)).json()
+    assert c["constraints"]["max_total"] is None  # the spending limit goes
+    assert c["applied"]["diet"] == "veg" and "soy" in c["applied"]["allergens"]  # safety stays
+    assert add(client, token, D0002, expect=422)["error"]["code"] == "DIET_CONFLICT"
 
 
 def test_tightening_below_the_cart_flags_items_and_never_removes_them(client: TestClient) -> None:

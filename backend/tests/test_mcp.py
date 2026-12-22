@@ -600,6 +600,15 @@ async def test_an_agent_can_drop_a_limit_but_never_a_safety_restriction(server: 
         assert (await t.ok("view_cart"))["limits"]["avoid_allergens"] == ["soy"]
 
 
+async def test_a_reset_never_drops_a_stated_allergy_or_diet(server: SimpleNamespace) -> None:
+    async with mcp(server, new_token(server, diet="nonveg", budget=2000)) as t:
+        limits = {"diet": "veg", "avoid_allergens": ["soy"], "max_total": 1000}
+        assert (await t.ok("add_to_cart", dish_id="D0001", limits=limits))["items"]
+        cart = await t.ok("clear_cart", reset_limits=["max_total", "max_eta_minutes", "max_spice"])
+        assert cart.get("limits") == {"diet": "veg", "avoid_allergens": ["soy"]}
+        await t.err("add_to_cart", "DIET_CONFLICT", dish_id="D0002")
+
+
 async def test_over_budget_needs_an_issued_acknowledgement_token(server: SimpleNamespace) -> None:
     async with mcp(server, new_token(server, budget=500)) as t:
         await t.ok("add_to_cart", dish_id="D0005", quantity=2)  # 572 > 500
