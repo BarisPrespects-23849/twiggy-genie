@@ -42,11 +42,13 @@ def to_contents(messages: tuple[Message, ...]) -> list[types.Content]:
     return out
 
 
-def to_config(r: LLMRequest) -> types.GenerateContentConfig:
+def to_config(r: LLMRequest, *, timeout_s: float | None = None) -> types.GenerateContentConfig:
     cfg: dict[str, Any] = {
         "max_output_tokens": r.max_output_tokens,
         "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
     }
+    if timeout_s is not None:  # merged over the client's options: the single attempt set there stays
+        cfg["http_options"] = types.HttpOptions(timeout=max(int(timeout_s * 1000), 1))
     if r.system:
         cfg["system_instruction"] = r.system
     if r.temperature is not None:
@@ -132,6 +134,7 @@ def classify(err: errors.APIError) -> ProviderError:
 
 class GeminiProvider:
     def __init__(self, api_key: str, *, timeout_s: float = 30.0, client: Any = None):
+        self._timeout_s = timeout_s
         self._client = client or genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
@@ -140,10 +143,12 @@ class GeminiProvider:
         )
 
     def generate(self, request: LLMRequest) -> LLMResponse:
+        left = None if request.deadline is None else min(self._timeout_s, request.deadline.remaining())
+        config = to_config(request, timeout_s=left)
         t0 = time.perf_counter()
         try:
             resp = self._client.models.generate_content(
-                model=request.model, contents=to_contents(request.messages), config=to_config(request)
+                model=request.model, contents=to_contents(request.messages), config=config
             )
         except errors.APIError as err:
             raise classify(err) from None

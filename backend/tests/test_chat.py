@@ -62,8 +62,8 @@ def _free_port() -> int:
 class Server:
     """One app process (as far as the app can tell): its own Genie, runner and in-memory state."""
 
-    def __init__(self, settings: Any, clock: ManualClock, switch: Switch) -> None:
-        genie, _ = genie_with(switch, strict_replies=True)  # type: ignore[arg-type]
+    def __init__(self, settings: Any, clock: ManualClock, switch: Switch, genie: Any = None) -> None:
+        genie = genie or genie_with(switch, strict_replies=True)[0]  # type: ignore[arg-type]
         self.app = create_app(settings, clock=clock, genie=genie)
         self.clock, self.switch = clock, switch
         self.port = _free_port()
@@ -389,6 +389,29 @@ async def test_events_arrive_while_the_turn_is_still_running(
                 got.append(e)
         assert got[-1]["type"] == "turn.completed" and "checkout.preview" in types(got)
         print(f"\n  first event after {first_ms:.1f} ms; {len(got)} events")
+
+
+async def test_an_open_stream_holds_no_database_connection(server: Server, switch: Switch) -> None:
+    """The pool has ten connections. Each stream used to keep the one its token check had used, so the tenth
+    open chat froze the whole API, /mcp included."""
+    gate = Gate({ONE: ONE_INTENT}, hold=ONE)
+    switch.brain = gate
+    pool = server.app.state.session_factory.kw["bind"].pool
+    async with user(server) as u:
+        cid = await u.new()
+        async with u.http.stream("POST", f"/api/conversations/{cid}/messages", json=body(ONE)) as r:
+            events = sse(r)
+            assert (await anext(events))["type"] == "message.received"
+            async with u.http.stream("GET", f"/api/conversations/{cid}/events", params={"after": 0}) as again:
+                follower = sse(again)
+                assert (await anext(follower))["type"] == "message.received"
+                assert await asyncio.to_thread(gate.entered.wait, 5)  # the model is being waited for
+                await asyncio.sleep(0.2)
+                held = pool.checkedout()
+                gate.release.set()
+                assert [e async for e in follower][-1]["type"] == "turn.completed"
+            assert [e async for e in events][-1]["type"] == "turn.completed"
+        assert held == 0
 
 
 async def test_reconnecting_midway_resumes_without_gaps_or_repeats(

@@ -17,8 +17,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
 from app.api.deps import DB, AppSettings, Now, SessionPrincipal
 from app.chat.runner import TurnRunner, frame
@@ -53,6 +55,12 @@ def _runner(request: Request) -> TurnRunner:
     if runner is None:
         raise AppError(503, "UNAVAILABLE", "Chat is starting.")
     return runner
+
+
+async def _release(db: Session) -> None:
+    """Give the connection back before streaming. The request's session is otherwise kept until the response
+    ends, so a few open chats waiting for a model would use up the pool for the whole API."""
+    await anyio.to_thread.run_sync(db.close)
 
 
 def _out(conv: Conversation, running: uuid.UUID | None = None) -> ConversationOut:
@@ -153,7 +161,9 @@ async def send_message(
     principal: SessionPrincipal,
     request: Request,
     settings: AppSettings,
+    db: DB,
 ) -> StreamingResponse:
+    await _release(db)  # the token check is done, and the runner uses its own short sessions
     runner = _runner(request)
     if not request.app.state.rate_limiter.allow(
         f"chat:{principal.user_id}", settings.chat_messages_per_minute
@@ -205,13 +215,19 @@ async def stream_events(
     start = after
     if start is None and last_event_id and last_event_id.isdigit():
         start = int(last_event_id)
-    store.get(db, principal.user_id, conversation_id)  # 404 before the stream starts
-    running = store.running_turn(db, principal.user_id, conversation_id, now)
+
+    def look_up() -> uuid.UUID | None:
+        store.get(db, principal.user_id, conversation_id)  # 404 before the stream starts
+        running = store.running_turn(db, principal.user_id, conversation_id, now)
+        return running.id if running else None
+
+    running_turn = await anyio.to_thread.run_sync(look_up)
+    await _release(db)
     events = runner.stream(
         principal.user_id,
         conversation_id,
         after=start or 0,
-        until_turn=running.id if running else None,
+        until_turn=running_turn,
     )
     return StreamingResponse(events, media_type="text/event-stream", headers=SSE_HEADERS)
 

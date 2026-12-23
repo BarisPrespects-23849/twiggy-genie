@@ -16,7 +16,8 @@ ErrorKind = Literal[
     "blocked",  # safety block or empty candidate
     "capability",  # the request needs something the model does not support
     "malformed",  # the model's own output is unusable: broken JSON or a tool that was not offered
-    "late",  # answered after its deadline, or when nobody waited any more: never used
+    "late",  # answered after its deadline: never used
+    "cancelled",  # nobody waited any more (another answer won, or the turn ended): never used
 ]
 
 
@@ -59,6 +60,7 @@ class LLMRequest:
     max_output_tokens: int = 1024
     temperature: float | None = None
     deadline: Deadline | None = field(default=None, compare=False, repr=False)  # shared time limit
+    max_slot_wait_s: float | None = None  # how long to wait for our own quota; None: the pacer's bound
 
 
 @dataclass(frozen=True)

@@ -205,16 +205,12 @@ class TurnRunner:
         except asyncio.CancelledError:
             status, error_code = "interrupted", "SHUTDOWN"
             raise
-        except Exception as exc:  # noqa: BLE001 - infrastructure (token, MCP connection): the turn fails, cleanly
+        except Exception:  # noqa: BLE001 - infrastructure (token, MCP connection): the turn fails, cleanly
             log.exception("genie turn failed before completing")
             status, error_code = "failed", "UNAVAILABLE"
-            await self._publish(
-                cid,
-                turn.id,
-                "error",
-                "Genie could not reach the ordering service. Nothing was changed by this message.",
-                {"code": "UNAVAILABLE", "message": f"{type(exc).__name__}", "recoverable": True},
-            )
+            what = "Genie could not reach the ordering service. Nothing was changed by this message."
+            data = {"code": "UNAVAILABLE", "message": what, "recoverable": True}
+            await self._publish(cid, turn.id, "error", what, data)
         finally:
             with anyio.CancelScope(shield=True):
                 await self._finish(user_id, claim, conv, result, status, error_code, token_id)

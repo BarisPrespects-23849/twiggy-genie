@@ -1,0 +1,201 @@
+"""The chat API while providers are slow or down (Phase 4E.4): real uvicorn, SSE, MCP and Postgres, two
+mocked providers. Repeated messages, races for one confirmation, disconnects, many users at once."""
+
+import asyncio
+import re
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import Engine, text
+
+from app.core.clock import ManualClock
+from app.genie.health import ModelHealth
+from app.genie.pacing import Ledger
+from tests.test_chat import (  # noqa: F401
+    Server,
+    Switch,
+    User,
+    _clean,
+    anyio_backend,
+    body,
+    last,
+    parse,
+    prompt,
+    scalar,
+    signup,
+    sse,
+    switch,
+    tools,
+    types,
+    user,
+)
+from tests.test_genie_routed_turns import DOSA, VADA, always, routed
+
+pytestmark = pytest.mark.anyio
+PROVIDER_WORDS = re.compile(r"gemini|groq|gpt|google|openai|org_|secret|\b(?:403|429|503)\b", re.I)
+
+
+@pytest.fixture(scope="module")
+def running(settings: Any, engine: Engine) -> Iterator[SimpleNamespace]:
+    genie, models = routed(always("ok"), always("ok"), strict_replies=True, progress_after_s=0.3)
+    server = Server(settings, ManualClock(datetime.now(UTC)), Switch(), genie=genie).start()
+    yield SimpleNamespace(server=server, genie=genie, models=models)
+    server.stop()
+
+
+@pytest.fixture
+def chat(running: SimpleNamespace) -> SimpleNamespace:
+    """Each test sets how the providers behave, starting from closed circuits and unused quotas."""
+
+    def behave(google: Any, groq: Any, last_resort: Any = None) -> None:
+        for name, act in (("lite", google), ("old", last_resort or google), ("oss", groq)):
+            model = getattr(running.models, name)
+            model.act, model.bodies = act, []
+
+    running.genie.llm.health = ModelHealth()
+    running.genie.llm.pacer.ledger = Ledger(None, None)
+    return SimpleNamespace(server=running.server, behave=behave, models=running.models, genie=running.genie)
+
+
+async def test_progress_is_streamed_while_a_provider_is_slow_and_names_nobody(
+    chat: SimpleNamespace, engine: Engine
+) -> None:
+    chat.behave(always(1.0, "ok"), always(503))
+    async with user(chat.server) as u:
+        cid = await u.new()
+        t0, seen = time.perf_counter(), []
+        async with u.http.stream("POST", f"/api/conversations/{cid}/messages", json=body(DOSA)) as r:
+            async for e in sse(r):
+                seen.append((time.perf_counter() - t0, e))
+        waits = [at for at, e in seen if e["data"].get("details", {}).get("stage") == "waiting"]
+        first_tool = [at for at, e in seen if e["type"] == "tool.started"][1]
+        assert len(waits) >= 2 and waits[0] < 0.8 < first_tool  # sent during the wait, not after it
+        assert not PROVIDER_WORDS.search(str([e for _, e in seen]))
+        assert seen[-1][1]["data"]["status"] == "completed"
+        assert await u.events(cid, after=0) == [e for _, e in seen]  # the log holds what was streamed
+
+
+async def test_an_outage_is_reported_without_provider_details(chat: SimpleNamespace) -> None:
+    chat.behave(always(403), always(429), always(503))
+    async with user(chat.server) as u:
+        cid = await u.new()
+        ev = await u.send(cid, DOSA)
+        assert "error" not in types(ev) and last(ev, "turn.completed")["status"] == "completed"
+        assert [e["data"]["check"] for e in ev if e["data"].get("kind") == "notice"] == ["MODEL_UNAVAILABLE"]
+        assert not PROVIDER_WORDS.search(str(ev))
+
+
+async def test_a_message_sent_twice_during_a_race_is_handled_once(
+    chat: SimpleNamespace, engine: Engine
+) -> None:
+    chat.behave(always(0.7, "ok"), always(0.3, "ok"))
+    async with user(chat.server) as u:
+        cid, mid = await u.new(), uuid.uuid4().hex
+        url = f"/api/conversations/{cid}/messages"
+        first = asyncio.create_task(u.http.post(url, json=body(DOSA, mid=mid)))
+        await asyncio.sleep(0.1)
+        again = [asyncio.create_task(u.http.post(url, json=body(DOSA, mid=mid))) for _ in range(4)]
+        other = await u.http.post(url, json=body(VADA))
+        assert other.status_code == 409  # one turn at a time
+        done = await asyncio.gather(first, *again)
+        assert all(r.status_code == 200 for r in done)
+        assert tools(parse(done[0].text)).count("add_to_cart") == 1
+        assert [i["quantity"] for i in (await u.tool("view_cart"))["items"]] == [1]
+        await asyncio.sleep(0.5)
+        assert [i["quantity"] for i in (await u.tool("view_cart"))["items"]] == [1]
+    assert scalar(engine, "SELECT count(*) FROM conversation_turns") == 1
+    assert len(chat.models.lite.bodies) == len(chat.models.oss.bodies) == 1
+
+
+async def test_racing_confirmations_place_one_order(chat: SimpleNamespace, engine: Engine) -> None:
+    chat.behave(always(503), always("ok"))
+    async with user(chat.server) as u:
+        cid = await u.new()
+        p = prompt(await u.send(cid, DOSA))
+        url = f"/api/conversations/{cid}/messages"
+        got = await asyncio.gather(*(u.http.post(url, json=body("yes", p)) for _ in range(6)))
+        assert {r.status_code for r in got} <= {200, 409} and any(r.status_code == 200 for r in got)
+        placed = sum(types(parse(r.text)).count("order.placed") for r in got if r.status_code == 200)
+        assert placed == 1
+        ev = await u.send(cid, "yes", reply=p)  # and once more, late
+        assert "order.placed" not in types(ev)
+    assert scalar(engine, "SELECT count(*) FROM orders") == 1
+
+
+async def test_a_yes_sent_after_an_unread_message_places_nothing(
+    chat: SimpleNamespace, engine: Engine
+) -> None:
+    """The order waits, the user asks for a change while every model is down, then says yes."""
+    chat.behave(lambda n: "ok" if n == 1 else 503, always(503), always(503))
+    async with user(chat.server) as u:
+        cid = await u.new()
+        p = prompt(await u.send(cid, DOSA))
+        ev = await u.send(cid, VADA)
+        assert last(ev, "turn.completed")["prompt_id"] is None and "confirmation.requested" not in types(ev)
+        for reply in (p, None):
+            assert "order.placed" not in types(await u.send(cid, "yes", reply=reply))
+        assert scalar(engine, "SELECT count(*) FROM orders") == 0
+        p = prompt(await u.send(cid, "checkout"))  # still works without a model
+        assert "order.placed" in types(await u.send(cid, "yes", reply=p))
+
+
+async def test_a_browser_that_leaves_during_a_race_changes_nothing(
+    chat: SimpleNamespace, engine: Engine
+) -> None:
+    chat.behave(always(1.0, "ok"), always(0.2, "ok"))
+    async with user(chat.server) as u:
+        cid = await u.new()
+        async with u.http.stream("POST", f"/api/conversations/{cid}/messages", json=body(DOSA)) as r:
+            async for e in sse(r):
+                if e["type"] == "agent.activity":
+                    break
+        ev = await u.events(cid, after=0)  # reconnects, and follows the turn to its end
+        assert types(ev)[-1] == "turn.completed" and tools(ev).count("add_to_cart") == 1
+        await asyncio.sleep(0.5)
+        assert [i["quantity"] for i in (await u.tool("view_cart"))["items"]] == [1]
+
+
+async def test_many_users_while_the_first_provider_hangs(chat: SimpleNamespace, engine: Engine) -> None:
+    """Bounded threads, bounded waits, and the rest of the API stays quick."""
+    chat.behave(always(1.4, "ok"), always(0.1, "ok"))
+    server = chat.server
+    tokens = await asyncio.gather(*(asyncio.to_thread(signup, server.base) for _ in range(12)))
+    users = [User(server, t) for t in tokens]
+    conversations = await asyncio.gather(*(u.new() for u in users))
+    slowest, stop, peak = 0.0, False, 0
+
+    async def watch() -> None:
+        nonlocal slowest, peak
+        async with httpx.AsyncClient(base_url=server.base) as http:
+            while not stop:
+                t0 = time.perf_counter()
+                assert (await http.get("/health")).status_code == 200
+                slowest = max(slowest, time.perf_counter() - t0)
+                peak = max(peak, sum(t.name.startswith("genie-model") for t in threading.enumerate()))
+                await asyncio.sleep(0.05)
+
+    watching = asyncio.create_task(watch())
+    t0 = time.perf_counter()
+    got = await asyncio.gather(*(u.send(c, DOSA) for u, c in zip(users, conversations, strict=True)))
+    took = time.perf_counter() - t0
+    stop = True
+    await watching
+    for u in users:
+        await u.close()
+    assert all(last(ev, "turn.completed")["status"] == "completed" for ev in got)
+    adds = [tools(ev).count("add_to_cart") for ev in got]
+    assert max(adds) == 1 and sum(adds) >= 6
+    with engine.connect() as conn:
+        lines = conn.execute(text("SELECT quantity FROM cart_items")).scalars().all()
+    assert lines == [1] * sum(adds)  # one line of one for every user who was answered
+    sent = [len(m.bodies) for m in vars(chat.models).values()]
+    assert sum(sent) <= 2 * len(users) and peak <= 32 and slowest < 1.0 and took < 8
+    print(f"\n  12 users in {took:.1f} s, requests {sent}, {peak} model threads")
+    print(f"  slowest /health {slowest * 1000:.0f} ms")

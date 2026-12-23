@@ -293,7 +293,9 @@ class Translator:
             case "error":
                 code = str(d.get("code") or "ERROR")
                 if code.startswith("MODEL_"):  # a provider hiccup Genie recovers from: progress, not an error
-                    return [("agent.activity", s, {"kind": "notice", "check": code, "details": {}})]
+                    # one public code: which provider failed, and how, is for the server's log
+                    data = {"kind": "notice", "check": "MODEL_UNAVAILABLE", "details": {}}
+                    return [("agent.activity", s, data)]
                 return [("error", s, {"code": code, "message": s, "recoverable": code != "UNCERTAIN"})]
             case _:  # turn_finished: the runner records turn.completed itself, with the final status
                 return []

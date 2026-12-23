@@ -97,7 +97,7 @@ class PendingApproval:
 
 @dataclass
 class PendingAction:
-    kind: Literal["switch_restaurant", "raise_limit", "cancel_order", "partial_order"]
+    kind: Literal["switch_restaurant", "raise_limit", "cancel_order", "partial_order", "unknown_allergy"]
     data: dict[str, Any]
     asked_turn: int
     confirmed_turn: int | None = None
@@ -133,6 +133,10 @@ class Conversation:
     pending_order: dict[str, Any] | None = None
     pending_safety: list[str] = field(default_factory=list)  # terms asked about ("should I avoid egg?")
     ingredient_asked: int = 0  # times Genie asked which ingredient caused a reaction, without an answer
+    # The user reacts to something nobody could name. Genie then suggests nothing, and adds a dish only after
+    # a yes to that dish (`risk_accepted`: dish ids).
+    unknown_allergy: bool = False
+    risk_accepted: list[str] = field(default_factory=list)
     # Terms asked about and not answered yet: left out of every search and blocked at the preview, but not
     # recorded as a restriction (never sent to the cart's limits or the user's other chats).
     unconfirmed: list[str] = field(default_factory=list)

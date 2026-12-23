@@ -3,7 +3,10 @@
 A provider call runs in a worker thread that can't be killed. So a deadline does two things: it bounds how
 long the call may take (providers use `remaining()` as their timeout), and it marks an answer that arrives
 too late, or that nobody waits for any more, as unusable. `LLMClient` checks it before sending and again
-before returning, so a late answer never reaches the code that calls tools.
+before returning, so such an answer never reaches the code that calls tools.
+
+The two reasons are kept apart, because only one says something about the model: `expired` means it was too
+slow, `cancelled` that the turn ended or another model answered first.
 """
 
 import threading
@@ -19,6 +22,14 @@ class Deadline:
 
     def remaining(self) -> float:
         return 0.0 if self._cancelled.is_set() else max(self._ends - self._clock(), 0.0)
+
+    @property
+    def expired(self) -> bool:
+        return self._clock() >= self._ends
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
 
     @property
     def over(self) -> bool:

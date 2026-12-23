@@ -27,9 +27,11 @@ from typing import Any
 from app.core.config import BACKEND_DIR, REPO_ROOT
 from app.genie.agent import Genie
 from app.genie.config import get_genie_settings
+from app.genie.health import ModelHealth
 from app.genie.models import REGISTRY
 from app.genie.pacing import Ledger
 from app.genie.providers.mock import ScriptedProvider
+from app.genie.routing import Policy
 from app.genie.telemetry import Telemetry
 from scripts.genie_eval import report as rep
 from scripts.genie_eval.coverage import coverage
@@ -62,6 +64,7 @@ RESULTS = REPO_ROOT / "evals" / "results"
 STATE = BACKEND_DIR / ".genie"
 LEDGER = STATE / "eval-4e-ledger.json"
 BENCH_LEDGER = STATE / "bench-ledger.json"
+FALLBACK = "openai/gpt-oss-120b"
 FIRST_LIVE_RUN = "run1"
 
 
@@ -254,6 +257,9 @@ def parser() -> argparse.ArgumentParser:
         help="standard: the 40 intents and our 15; generalisation: unseen wordings; holdout: the frozen set. "
         "The last two are scored apart",
     )
+    ap.add_argument(
+        "--routed", action="store_true", help="dry runs: read messages through the router, with short limits"
+    )
     ap.add_argument("--only", nargs="*", help="dry runs: only these scenario ids")
     ap.add_argument("--limit", type=int, help="stop after this many scenarios (continue with --resume)")
     ap.add_argument("--resume", action="store_true")
@@ -285,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
 
     locked: LockedLedger | None = None
     pace: Pace | None = None
+    if a.live and a.routed:
+        raise UnsafeRun("routing has no approved live evaluation yet")
     if a.live:
         check_live_arguments(a, today)
         check_first_run(a.out, a.run)
@@ -331,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
         journal.add(
             "header", run=a.run, mode="live" if a.live else "dry-run", set=a.set, date=today,
             fingerprint=code,
-            revision=revision(),
+            revision=revision(), **({"routed": True} if a.routed else {}),
             model_script=None if a.live else a.mock, models=list(models),
             request_cap=CAP,
             pacing=None if pace is None else {"rpm": pace.rpm, "min_interval_s": a.min_interval},
@@ -343,7 +351,14 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901, PLR0915 - a linea
 
     telemetry = Telemetry()
     client = EvalClient(provider, ledger, telemetry, paced=a.live)
-    genie = Genie(client, models=models, strict_replies=True, trace=client.on_trace)  # else as factory.py
+    routing = None
+    if a.routed:
+        routing = Policy((models[0], FALLBACK), models[1], read_deadline_s=2, second_after_s=0.1,
+                         last_resort_min_s=0.2)  # fmt: skip
+        client.health = ModelHealth(trip_after=10**6, overtaken_after=10**6)  # every message is a race
+    genie = Genie(  # else as factory.py
+        client, models=models, strict_replies=True, trace=client.on_trace, routing=routing
+    )
     client.answer_within_s = genie.model_timeout_s
     print(f"{'LIVE' if a.live else 'DRY RUN (' + a.mock + ' script, no network)'}: "
           f"{len(todo)} scenarios to run, {len(finished)} already done; "

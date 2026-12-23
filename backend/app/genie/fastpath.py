@@ -13,7 +13,15 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 Action = Literal[
-    "confirm", "decline", "track", "cancel_order", "set_quantity", "remove_item", "clear_cart", "ask"
+    "confirm",
+    "decline",
+    "track",
+    "cancel_order",
+    "set_quantity",
+    "remove_item",
+    "clear_cart",
+    "checkout",
+    "ask",
 ]
 
 
@@ -77,6 +85,7 @@ _CANCEL_ORDER = re.compile(
     r"^(please )?(cancel (my|the) order|order cancel (kar do|karo)|mera order cancel kar do)$"
 )
 _CLEAR = re.compile(r"^(clear|empty) (my |the )?cart$|^cart (khali|clear) (kar do|karo)$")
+_CHECKOUT = re.compile(r"^(please )?check ?out( (please|karo|kar do|now))?$")
 _MAKE_IT = re.compile(r"^(make (it|that|this) |kar do |)(?P<n>\w+)( (please|pls))?$")
 _N_KAR_DO = re.compile(r"^(?P<n>\w+) (kar do|karo)$")
 _ONE_MORE = re.compile(r"^(add )?(one more|ek aur|aur ek)( please)?$")
@@ -114,6 +123,8 @@ def route(message: str, *, awaiting_confirmation: bool, cart: list[CartLine]) ->
         return FastPath("cancel_order")
     if _CLEAR.match(text):
         return FastPath("clear_cart")
+    if _CHECKOUT.match(text):
+        return FastPath("checkout")  # shows the order summary; placing it still needs a later yes
 
     last = cart[-1] if cart else None
     m = _N_KAR_DO.match(text) or (_MAKE_IT.match(text) if text.startswith(("make ", "kar do ")) else None)

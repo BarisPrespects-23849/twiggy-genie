@@ -1,6 +1,7 @@
 """One record per model attempt: no prompt or response text, no keys, only what we need to measure."""
 
 import json
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -15,7 +16,7 @@ class CallRecord:
     purpose: str
     model: str
     attempt: int
-    outcome: str  # "ok", "late" or an error kind
+    outcome: str  # "ok", "late", "cancelled" or an error kind
     latency_ms: float
     input_tokens: int = 0
     output_tokens: int = 0
@@ -29,12 +30,22 @@ class CallRecord:
 
 
 class Telemetry:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, *, keep: int | None = None):
+        """`keep`: only the latest records stay in memory (a server that runs for weeks)."""
         self.path = path
+        self.keep = keep
         self.records: list[CallRecord] = []
+        self._latest = threading.local()
+
+    def latest(self) -> CallRecord | None:
+        """The last attempt this thread recorded: requests may run side by side."""
+        return getattr(self._latest, "record", None)
 
     def _write(self, rec: CallRecord) -> CallRecord:
+        self._latest.record = rec
         self.records.append(rec)
+        if self.keep is not None and len(self.records) > self.keep:
+            del self.records[: -self.keep]
         if self.path:
             with self.path.open("a") as f:
                 f.write(json.dumps(asdict(rec)) + "\n")
@@ -48,7 +59,7 @@ class Telemetry:
         resp: LLMResponse,
         *,
         paced_ms: float = 0.0,
-        late: bool = False,  # answered, and used up tokens, but too late to be used
+        unused: str | None = None,  # "late" or "cancelled": it used up tokens, but nobody could use it
     ) -> CallRecord:
         u = resp.usage
         cost = estimated_cost_usd(spec, u.input_tokens, u.output_tokens + u.thinking_tokens)
@@ -58,7 +69,7 @@ class Telemetry:
                 purpose,
                 spec.id,
                 attempt,
-                "late" if late else "ok",
+                unused or "ok",
                 round(resp.latency_ms, 1),
                 u.input_tokens,
                 u.output_tokens,

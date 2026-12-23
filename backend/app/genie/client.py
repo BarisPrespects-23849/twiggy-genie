@@ -4,14 +4,16 @@ Failures surface as ProviderError with a kind the orchestrator can act on (fall 
 ask the user to retry, or carry on without the model for deterministic turns). Nothing is retried
 unless the error is transient, and every retry is paced and counted like a first attempt.
 
-A request may carry a deadline. It is not sent once that has passed, and an answer that arrives later is
-counted but raised as `late`, so nothing downstream can act on it.
+A request may carry a deadline. It is not sent once that has passed or was cancelled, and an answer that
+arrives later is counted but raised as `late` or `cancelled`, so nothing downstream can act on it. Only
+`late` counts against the model: losing a race says nothing about its health.
 """
 
 import time
 from collections.abc import Callable
 from typing import Protocol
 
+from app.genie.deadline import Deadline
 from app.genie.health import ModelHealth
 from app.genie.llm import LLMRequest, LLMResponse, ProviderError
 from app.genie.models import validate
@@ -21,6 +23,15 @@ from app.genie.telemetry import Telemetry
 
 class Provider(Protocol):
     def generate(self, request: LLMRequest) -> LLMResponse: ...
+
+
+def _over(deadline: Deadline | None) -> ProviderError | None:
+    """Why nobody can use an answer any more, or None. Too slow is too slow, also if it was cancelled then."""
+    if deadline is None or not deadline.over:
+        return None
+    if deadline.expired:
+        return ProviderError("late", "the deadline has passed")
+    return ProviderError("cancelled", "nobody waits for this answer any more")
 
 
 class LLMClient:
@@ -41,10 +52,13 @@ class LLMClient:
     def generate(self, request: LLMRequest, *, purpose: str) -> LLMResponse:
         spec, deadline = validate(request), request.deadline
         for attempt in range(self.max_retries + 1):
-            if deadline is not None and deadline.over:
-                raise ProviderError("late", "the deadline passed before sending")
+            if (over := _over(deadline)) is not None:
+                raise over
             waiting = time.perf_counter()
-            self.pacer.acquire(spec, request, purpose)
+            slot = self.pacer.acquire(spec, request, purpose)
+            if (over := _over(deadline)) is not None:  # it ended while this request waited for its slot
+                self.pacer.give_back(slot)
+                raise over
             paced_ms = (time.perf_counter() - waiting) * 1000
             t0 = time.perf_counter()
             try:
@@ -59,14 +73,15 @@ class LLMClient:
                     raise
                 self.pacer.sleep(wait)
                 continue
-            late = deadline is not None and deadline.over
-            rec = self.telemetry.ok(spec, purpose, attempt, resp, paced_ms=paced_ms, late=late)
-            if late:
-                err = ProviderError("late", "answered after the deadline")
-                self.health.failed(spec.id, err)
-                raise err
+            over = _over(deadline)
+            rec = self.telemetry.ok(
+                spec, purpose, attempt, resp, paced_ms=paced_ms, unused=over.kind if over else None
+            )
             u = resp.usage
             tokens = u.input_tokens + u.output_tokens + u.thinking_tokens
+            if over is not None:
+                self.health.discarded(spec.id, over, tokens, rec.est_cost_usd_if_paid)
+                raise over
             self.health.ok(spec.id, resp.latency_ms, tokens, rec.est_cost_usd_if_paid)
             return resp
         raise AssertionError("unreachable")

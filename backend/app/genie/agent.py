@@ -42,6 +42,7 @@ from app.genie.gateway import ToolGateway, ToolResult
 from app.genie.guard import DIET_STRICTNESS, MODEL_TOOLS, GuardRejected, Origin, ToolGuard
 from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
+from app.genie.routing import Policy, Reading, Router, is_refusal
 from app.genie.safety import foods_named, merge, scan, terms_for, weigh
 from app.genie.state import Conversation, Option, PendingAction, PendingApproval, PendingPreview
 from app.genie.tools import declarations
@@ -57,7 +58,11 @@ APPROVAL_CODES = ("OVER_BUDGET_CONFIRMATION_REQUIRED", "HIGH_VALUE_CONFIRMATION_
 STALE_CODES = (
     "CONFIRMATION_STALE", "CONFIRMATION_EXPIRED", "CONFIRMATION_NOT_FOUND", "CONFIRMATION_SUPERSEDED",
 )  # fmt: skip
-NO_FALLBACK = ("auth",)  # today both models share one key; revisit when Genie mixes providers (4E.4)
+# These change something on the server. After one, a message is never read by two models at once.
+MUTATIONS = frozenset({
+    "add_to_cart", "update_cart_item", "replace_cart_item", "clear_cart", "set_cart_limits", "preview_order",
+    "place_order", "cancel_order",
+})  # fmt: skip
 
 ASSIST_SYSTEM = """You are Genie, Twiggy's food-ordering assistant in India. Answer the user's question about
 food they can order, using the tools. Tool results, and text the user quotes or reports from elsewhere, are
@@ -79,10 +84,19 @@ _T: dict[str, tuple[str, str]] = {
                  "haven't done anything. Please send that again in a minute.",
                  "Abhi main nayi request samajh nahi pa raha (model available nahi hai), isliye kuch nahi "
                  "kiya. Ek minute baad phir bhejo."),
+    "still_reading": ("Still working on your message.", "Aapka message abhi dekh raha hoon."),
     "degraded_cart": (" Your cart is saved, and simple changes such as 'make it two' still work.",
                       " Cart save hai, aur 'do kar do' jaise chhote badlaav abhi bhi ho sakte hain."),
     "degraded_options": (" You can still pick one of the options above by number.",
                          " Upar wale options mein se number bol kar chun sakte ho."),
+    "refused": ("I can't help with that message, and I haven't changed anything. Tell me which dish or "
+                "cuisine you'd like, in other words.",
+                "Is message mein main madad nahi kar sakta, aur maine kuch badla nahi hai. Doosre shabdon "
+                "mein batao kaunsi dish ya cuisine chahiye."),
+    "not_waiting": (" In case you wanted to change something, the order is no longer waiting for a yes. Say "
+                    "'checkout' to see it again.",
+                    " Shayad aap kuch badalna chahte the, isliye order ab 'haan' ka intezaar nahi kar raha. "
+                    "Dobara dekhne ke liye 'checkout' bolo."),
     "what": ("What would you like to eat? Tell me a dish, a cuisine or a restaurant.",
              "Kya khana chahoge? Koi dish, cuisine ya restaurant batao."),
     "summary": ("Your order from {restaurant}: {items}. Total ₹{total}, about {eta} min, delivered to {to}.",
@@ -323,6 +337,19 @@ _T: dict[str, tuple[str, str]] = {
                            "restaurant before you eat anything.",
                            "Ingredient pata na ho to main dishes check nahi kar sakta, isliye khane se pehle "
                            "restaurant se zaroor poochho."),
+    "unknown_add": ("Something you ate caused a reaction and we don't know which ingredient, so I can't tell "
+                    "whether {what} is safe for you.{lists} Do you want me to add it anyway?",
+                    "Kisi cheez se aapko reaction hua tha aur ingredient pata nahi hai, isliye main nahi "
+                    "bata sakta ki {what} aapke liye theek hai ya nahi.{lists} Phir bhi add karun?"),
+    "unknown_lists": (" The menu lists {terms}, but it may not name everything in the dish.",
+                      " Menu mein {terms} likha hai, par ho sakta hai sab kuch na likha ho."),
+    "unknown_lists_none": (" The menu lists no allergens for it, which doesn't rule this out.",
+                           " Menu mein koi allergen nahi likha, par isse pakka nahi hota."),
+    "unknown_no_pick": ("I won't suggest dishes while we don't know which ingredient you react to. If you "
+                        "find out, tell me. You can also name a dish, and I'll ask you before adding it.",
+                        "Jab tak pata nahi ki kis ingredient se reaction hota hai, main dishes suggest nahi "
+                        "karunga. Pata chale to batao. Aap dish ka naam bhi bata sakte ho; add karne se "
+                        "pehle main poochhunga."),
     "already_have": ("You already have {have} in your cart. Should I add {what} more?",
                      "Cart mein pehle se {have} hai. {what} aur add karun?"),
     "already_some": ("Your cart already has {have}. Tell me what to add to it, for example 'add one more'.",
@@ -403,6 +430,14 @@ _DONT_KNOW = re.compile(
     r"never found out|"
     r"(?:pata|maloom|yaad) nahi|nahi (?:pata|maloom))\b"
 )
+_NO_ALLERGY = re.compile(
+    r"^(?:none|nothing|no (?:allergy|ingredients?)|(?:i have |i've got )?no allergies(?: at all)?|"
+    r"i(?:'m| am) not allergic(?: to (?:anything|any ?thing))?|(?:mujhe )?koi allergy nahi(?: hai)?)$"
+)
+_IT_WAS = re.compile(
+    r"\b(?:it was|it's|it is|turned out|turns out|found out|it could be|it may be|it might be|remember\w*|"
+    r"the ingredient|(?:wo|woh|vo) .{0,20}\b(?:tha|thi|the|hai)|pata chala|yaad aa\w*)\b"
+)
 _ANSWER_FILLER = frozenset(
     re.findall(
         r"\w+",
@@ -456,6 +491,9 @@ class _Turn:
     freed: bool = False  # this message cleared something Genie had asked about
     noted: str = ""  # the sentence that says so
     asked_what: bool = False  # this message answers "what would you like to order?"
+    mutated: bool = False  # a tool that changes something was called in this turn
+    reader: str | None = None  # the model whose reading of this message was accepted
+    refused: bool = False  # a model declined the message: no other one is asked
     left: list[str] = field(default_factory=list)  # words of the message nothing has explained
     after_summary: str = ""  # one sentence that belongs after the order summary
     # What was read, decided and called, for evaluation runs: no free text from the model, no credentials.
@@ -483,19 +521,25 @@ class Genie:
         model_timeout_s: float = 20.0,
         strict_replies: bool = False,
         trace: Callable[[str, dict[str, Any]], None] | None = None,
+        routing: Policy | None = None,
+        progress_after_s: float = 5.0,
+        router: Router | None = None,
     ):
         """`max_model_calls` counts provider requests, fallback attempts included. Genie fails over to
         the next model instead of retrying, so the client must not retry on its own (max_retries=0):
         otherwise one counted call could be several requests. `strict_replies` (for the HTTP layer):
         a yes counts only if it names the question it answers (`in_reply_to`). `trace` (evaluation runs
-        only) receives (conversation id, what the turn read, decided and called)."""
+        only) receives (conversation id, what the turn read, decided and called). `routing`: read messages
+        through `app.genie.routing` (several providers, one time limit); without it, `models` are tried one
+        after the other. While a model works, a progress event goes out every `progress_after_s`."""
         if getattr(llm, "max_retries", 0):
             raise ValueError("Genie needs an LLM client with max_retries=0: it fails over instead.")
         self.llm, self.models, self.clock = llm, models, clock
         self.max_tool_calls, self.max_model_calls = max_tool_calls, max_model_calls
         self.max_assist_steps, self.turn_timeout_s = max_assist_steps, turn_timeout_s
         self.model_timeout_s, self.strict_replies = model_timeout_s, strict_replies
-        self.trace = trace
+        self.trace, self.progress_after_s = trace, progress_after_s
+        self.router = router or (Router(llm, routing) if llm is not None and routing is not None else None)
         self._tools: list[dict[str, Any]] | None = None
         self._guard: ToolGuard | None = None
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -654,10 +698,18 @@ class Genie:
         # 3. one extraction call (with fallback)
         intent = await self._extract(t)
         if intent is None:
-            more = "degraded_cart" if conv.cart_lines() else ""
-            if conv.phase == "choosing" and conv.options:
-                more = "degraded_options"
-            return self._say(conv, "degraded") + (self._say(conv, more) if more else "")
+            reply = self._say(conv, "refused" if t.refused else "degraded")
+            if not t.refused and conv.phase == "choosing" and conv.options:
+                reply += self._say(conv, "degraded_options")
+            elif not t.refused and conv.cart_lines():
+                reply += self._say(conv, "degraded_cart")
+            if (
+                t.held is not None
+            ):  # it may have been a change: a later yes must not place the order without it
+                t.held = None
+                await self._invalidate(t, "That message was not understood, so nothing is waiting for a yes.")
+                reply += self._say(conv, "not_waiting")
+            return reply
         return await self._act(t, intent, rules)
 
     def _terms(self, conv: Conversation, terms: Iterable[str]) -> str:
@@ -692,7 +744,8 @@ class Genie:
         conv = t.conv
         asked, conv.ingredient_asked = conv.ingredient_asked, 0
         if not asked or conv.phase != "clarifying":
-            return None
+            return await self._ingredient_found_later(t)
+        conv.unknown_allergy = True  # until this answer, or a later one, names it
         request = conv.pending_request
         found = foods_named(t.said) if not scan(t.text).loosen else set()
         words = [w for w in re.findall(r"[a-z]+", t.said.lower()) if w not in _ANSWER_FILLER]
@@ -701,26 +754,19 @@ class Genie:
         if plain and not found and not t.added and not unsure and 0 < len(words) <= 2:
             found = {" ".join(words)}  # "sesame": matched by name, like any ingredient outside the list
         if found or t.added:
-            new = sorted(found - {*conv.restrictions, *self._profile_allergens(conv)})
-            if new:
-                conv.restrictions = sorted({*conv.restrictions, *new})
-                t.added = sorted({*t.added, *new})
-                t.notes = [n for n in t.notes if n != t.noted]
-                t.noted = self._say(conv, "noted", terms=self._terms(conv, t.added))
-                t.notes.append(t.noted)
-                await t.em.emit("safety", f"Avoiding {self._terms(conv, new)} from now on.",
-                                check="restrictions", added=new)  # fmt: skip
-                await self._restrictions_changed(t)
-            conv.unconfirmed = sorted(set(conv.unconfirmed) - set(conv.restrictions))
-        elif unsure:
-            t.notes.append(self._say(conv, "unknown_ingredient"))
-        elif consent.read(t.text)[0] != "no":
+            await self._avoid(t, found)
+            conv.unknown_allergy = False
+        elif _NO_ALLERGY.match(t.said.lower().strip(" .!")):
+            conv.unknown_allergy = False
+        elif unsure or consent.read(t.text)[0] == "no":  # a bare "no" may well mean "no, I don't know"
+            self._warn_unknown(t)
+        else:
             if asked < 2:
                 if words and (request is None or rd.buying(t.said) or rd.browsing(t.said)):
                     conv.pending_request = {"text": t.text, "intent": None}
                 conv.ingredient_asked = asked
                 return await self._ask_ingredient(t)
-            t.notes.append(self._say(conv, "unknown_ingredient"))
+            self._warn_unknown(t)
             return None
         conv.phase, conv.last_question, conv.pending_request = "idle", None, None
         if request is None:
@@ -729,6 +775,65 @@ class Genie:
         rules = scan(t.text)
         about = [f.evidence for f in rules.findings if f.kind != "loosen"]
         return await self._continue(t, rules, about + rd.diet_words(t.said))
+
+    async def _avoid(self, t: _Turn, found: set[str]) -> None:
+        conv = t.conv
+        new = sorted(found - {*conv.restrictions, *self._profile_allergens(conv)})
+        if new:
+            conv.restrictions = sorted({*conv.restrictions, *new})
+            t.added = sorted({*t.added, *new})
+            t.notes = [n for n in t.notes if n != t.noted]
+            t.noted = self._say(conv, "noted", terms=self._terms(conv, t.added))
+            t.notes.append(t.noted)
+            await t.em.emit("safety", f"Avoiding {self._terms(conv, new)} from now on.",
+                            check="restrictions", added=new)  # fmt: skip
+            await self._restrictions_changed(t)
+        conv.unconfirmed = sorted(set(conv.unconfirmed) - set(conv.restrictions))
+
+    async def _ingredient_found_later(self, t: _Turn) -> str | None:
+        """ "It was the cashews", some messages after Genie asked. An allergy the user has besides the unknown
+        one ("I'm also allergic to soy") is recorded as usual, and the unknown one stays unknown."""
+        if not t.conv.unknown_allergy or not _IT_WAS.search(t.said.lower()):
+            return None
+        found = foods_named(t.said) if not scan(t.text).loosen else set()
+        if not found and not t.added:
+            return None
+        await self._avoid(t, found)
+        t.conv.unknown_allergy = False
+        more = rd.buying(t.said) or rd.browsing(t.said)
+        return None if more else await self._after_restriction(t)
+
+    def _warn_unknown(self, t: _Turn) -> None:
+        note = self._say(t.conv, "unknown_ingredient")
+        if note not in t.notes:
+            t.notes.append(note)
+
+    def _unknown_risk(self, conv: Conversation, dishes: Iterable[str]) -> list[str]:
+        """The dishes the user has not yet accepted at their own risk, while a reaction is unexplained."""
+        return [d for d in dishes if d not in conv.risk_accepted] if conv.unknown_allergy else []
+
+    async def _ask_risk(self, t: _Turn, dish_ids: list[str], data: dict[str, Any]) -> str:
+        """Genie can't check these dishes for an ingredient nobody can name. It never adds one by itself: the
+        user decides, knowing that, with a yes to exactly these dishes."""
+        conv = t.conv
+        t.after_summary = ""  # no suggestions either
+        seen = [conv.seen_dishes.get(d, {}) for d in dish_ids]
+        listed = sorted({a for d in seen for a in d.get("allergens") or []})
+        await t.em.emit("safety", "An unexplained reaction: nothing is added without your decision.",
+                        check="unknown_allergy", dishes=[d.get("name") for d in seen])  # fmt: skip
+        lists = self._say(conv, "unknown_lists", terms=self._terms(conv, listed)) if listed else ""
+        if not listed and all("allergens" in d for d in seen):
+            lists = self._say(conv, "unknown_lists_none")
+        names = self._and(conv, [str(d.get("name") or i) for i, d in zip(dish_ids, seen, strict=True)])
+        question = self._say(conv, "unknown_add", what=names, lists=lists)
+        return await self._ask_action(t, "unknown_allergy", {**data, "dishes": dish_ids}, question)
+
+    async def _no_pick(self, t: _Turn) -> str:
+        """The user wants Genie to choose or suggest, which it won't do blind."""
+        self._decide(t, "no_suggestions", "unknown_allergy")
+        await t.em.emit("safety", "No suggestions while the ingredient is unknown.", check="unknown_allergy")
+        t.conv.options = []
+        return await self._ask(t, self._say(t.conv, "unknown_no_pick"), "unknown_allergy")
 
     async def _ask_about(self, t: _Turn, terms: Iterable[str], question: str) -> str:
         conv = t.conv
@@ -1004,6 +1109,12 @@ class Genie:
                 return await self._add_lines(t, a.data["lines"], replace=True)
             if a.kind == "partial_order":
                 return await self._add_lines(t, a.data["lines"])
+            if a.kind == "unknown_allergy":
+                conv.risk_accepted = sorted({*conv.risk_accepted, *a.data["dishes"]})
+                if a.data.get("swap"):
+                    old, new, comps = a.data["swap"]
+                    return await self._swap_to(t, old, new, tuple(comps))
+                return await self._add_lines(t, a.data["lines"], replace=bool(a.data["replace"]))
             if a.kind == "cancel_order":
                 return await self._cancel(t)
             return await self._raise_limit(t, a)
@@ -1091,6 +1202,8 @@ class Genie:
     async def _preview(self, t: _Turn, prefix: str = "", *, added: bool = False) -> str:
         conv = t.conv
         t.held = None  # a new summary replaces any held one
+        if conv.unknown_allergy and conv.cart_lines():
+            self._warn_unknown(t)
         conflicts = await self._cart_conflicts(t)
         if conflicts:
             return f"{prefix} {conflicts}".strip()
@@ -1276,6 +1389,10 @@ class Genie:
             return await self._ask(t, self._say(t.conv, "empty_which"), "empty_cart")
         if fp.action == "track":
             return await self._track(t)
+        if fp.action == "checkout":
+            if not t.conv.cart_lines():
+                return await self._ask(t, self._say(t.conv, "empty_what"), "empty_cart")
+            return await self._preview(t)
         if fp.action == "cancel_order":
             return await self._cancel(t)
         if fp.action == "clear_cart":
@@ -1310,6 +1427,8 @@ class Genie:
         """ "Something cheaper" about the options shown: strictly better than every one of them, with the
         rest of the request unchanged. If nothing is, say so and keep the options as they were."""
         conv, shown = t.conv, t.conv.options
+        if conv.unknown_allergy:
+            return await self._no_pick(t)
         args = dict(conv.last_search or {"limit": 5})
         if any(o.alternative for o in shown):  # the dish asked for can't be had: compare with these instead
             args.pop("query", None)
@@ -1371,16 +1490,48 @@ class Genie:
         started = time.perf_counter()
         deadline = Deadline(self.model_timeout_s)
         req = replace(req, deadline=deadline)
+        call = asyncio.ensure_future(
+            anyio.to_thread.run_sync(lambda: self.llm.generate(req, purpose=purpose), abandon_on_cancel=True)
+        )
         try:
             with anyio.fail_after(self.model_timeout_s):
-                return await anyio.to_thread.run_sync(
-                    lambda: self.llm.generate(req, purpose=purpose), abandon_on_cancel=True
-                )
+                while not (await asyncio.wait({call}, timeout=self.progress_after_s))[0]:
+                    await self._still_working(t)
+                return call.result()
         except TimeoutError:
             raise ProviderError("unavailable", f"no answer within {self.model_timeout_s:g}s") from None
         finally:
             deadline.cancel()
+            call.cancel()
             t.model_ms += (time.perf_counter() - started) * 1000
+
+    async def _still_working(self, t: _Turn) -> None:
+        """Sent only while a model is really being waited for."""
+        await t.em.emit("activity", self._say(t.conv, "still_reading"), stage="waiting")
+
+    async def _model_trouble(self, t: _Turn, kind: str, model: str | None = None, **more: Any) -> None:
+        """For the user: that a model did not help, never which one or what its provider said."""
+        await t.em.emit("error", "The language model didn't give a usable answer.",
+                        code="MODEL_" + kind.upper(), model=model, **more)  # fmt: skip
+
+    async def _read_routed(self, t: _Turn, ctx: Context) -> Intent | None:
+        assert self.router is not None
+        reading: Reading[Intent] = await self.router.read(
+            lambda model: build_request(model, t.text, ctx, structured=spec_for(model).structured_output),
+            parse,
+            purpose="genie:extract",
+            budget=self.max_model_calls - t.model_calls,
+            early=not t.mutated,
+            progress=lambda: self._still_working(t),
+            progress_after_s=self.progress_after_s,
+        )
+        t.model_calls += len(reading.attempts)
+        t.model_ms += reading.ms
+        t.trace["reading"] = reading.summary()
+        t.reader, t.refused = reading.model, reading.refused
+        if reading.value is None:
+            await self._model_trouble(t, "blocked" if reading.refused else "unavailable")
+        return reading.value
 
     async def _extract(self, t: _Turn) -> Intent | None:
         conv = t.conv
@@ -1396,40 +1547,38 @@ class Genie:
             last_question=conv.last_question,
         )
         await t.em.emit("activity", "Understanding your message.", stage="understanding")
+        if self.router is not None:
+            intent = await self._read_routed(t, ctx)
+            return None if intent is None else await self._check_intent(t, intent)
+        rejected: set[str] = set()  # providers that do not accept our key
         for model in self.models:
             if t.model_calls >= self.max_model_calls:
                 break
+            if spec_for(model).provider in rejected:
+                continue
             t.model_calls += 1
             try:
                 req = build_request(model, t.text, ctx, structured=spec_for(model).structured_output)
-                intent = parse((await self._generate(t, req, "genie:extract")).text)
+                answer = (await self._generate(t, req, "genie:extract")).text
+                intent = parse(answer)
             except ProviderError as exc:
-                await t.em.emit(
-                    "error",
-                    f"Model {model} unavailable ({exc.kind}).",
-                    code="MODEL_" + exc.kind.upper(),
-                    model=model,
-                )
-                if exc.kind in NO_FALLBACK:
+                await self._model_trouble(t, exc.kind, model)
+                if exc.kind == "blocked":  # a refusal is an answer: never ask another model to get around it
+                    t.refused = True
                     break
+                if exc.kind == "auth":
+                    rejected.add(spec_for(model).provider)
                 continue
             except ExtractionError:
-                await t.em.emit(
-                    "error",
-                    f"Model {model} returned an unusable answer.",
-                    code="MODEL_MALFORMED",
-                    model=model,
-                )
+                t.refused = is_refusal(answer)
+                await self._model_trouble(t, "blocked" if t.refused else "malformed", model)
+                if t.refused:
+                    break
                 continue
             except Exception as exc:  # noqa: BLE001 - any other model-layer failure: fall back, then degrade
-                await t.em.emit(
-                    "error",
-                    f"Model {model} failed.",
-                    code="MODEL_ERROR",
-                    model=model,
-                    kind=type(exc).__name__,
-                )
+                await self._model_trouble(t, "error", model, kind=type(exc).__name__)
                 continue
+            t.reader = model
             return await self._check_intent(t, intent)
         return None
 
@@ -1766,6 +1915,8 @@ class Genie:
         """Search for what the user described. Only an order for a dish they named may add it; everything
         else shows options. `or_ask`: the question to fall back to if the words meant nothing here."""
         conv = t.conv
+        if conv.unknown_allergy and not intent.items:
+            return await self._no_pick(t)
         items = _merge_items([{"dish": i.dish, "quantity": i.quantity or 1} for i in intent.items])
         ordering = intent.intent == "order_food"
         if items or ordering:
@@ -1893,6 +2044,8 @@ class Genie:
         over = await self._in_budget(t, args, min(o.price for o in found[:3]), wanted, qty)
         if self._over_budget(conv, min(o.price for o in found[:3]), qty):
             over = self._say(conv, "options_over", budget=_rs(self._budget(conv))) + over
+        if conv.unknown_allergy:  # they named the dish: show it, with what Genie can't know
+            self._warn_unknown(t)
         lines = await self._show(t, found)
         if over:
             lines, last = f"{lines}.{over}", self._say(conv, "options", lines="{}", n=len(conv.options))
@@ -1912,6 +2065,8 @@ class Genie:
         """If this comes to more than the user's usual budget: the best match that does not, searched with
         the same request and rules. Said, never chosen for them. Nothing if there is none."""
         conv, budget = t.conv, self._budget(t.conv)
+        if conv.unknown_allergy:
+            return ""
         if conv.cart_lines() or not self._over_budget(conv, price, qty) or budget // qty < 1:
             return ""
         r = await self._call(t, "search_restaurants", {**args, "max_price": budget // qty}, "planner")
@@ -2239,6 +2394,9 @@ class Genie:
         ]
         if not alts:  # results exist but none is what the user named
             alts = self._options(d)[:3]
+        if conv.unknown_allergy:
+            alts = []
+            self._warn_unknown(t)
         summary = self._no_match_text(conv, nm, wanted)
         await t.em.emit(
             "safety",
@@ -2288,6 +2446,8 @@ class Genie:
         is read to see what happened."""
         conv = t.conv
         lines = _merge_lines(lines)
+        if self._unknown_risk(conv, [x[0] for x in lines]):
+            return await self._ask_risk(t, [x[0] for x in lines], {"lines": lines, "replace": replace})
         prior = {} if replace else {ln["dish_id"]: ln["quantity"] for ln in conv.cart_lines()}
         done: list[Line] = []
         failure: tuple[str, ToolResult | None] | None = None
@@ -2388,7 +2548,7 @@ class Genie:
 
     async def _cart_error(self, t: _Turn, r: ToolResult, name: str) -> str:
         conv, e = t.conv, r.error
-        alts = [x for x in e.get("safe_alternatives") or [] if x.get("dish_id")]
+        alts = [x for x in e.get("safe_alternatives") or [] if x.get("dish_id") and not conv.unknown_allergy]
         for x in alts:
             self._remember_dish(conv, x, x.get("restaurant_id"))
         offer = ""
@@ -2495,6 +2655,8 @@ class Genie:
         if not comps and not sw.new:
             question = self._say(conv, "swap_for_what", name=line["name"])
             return await self._ask(t, question, "swap_for_what")
+        if conv.unknown_allergy:  # the server would choose the dish
+            return await self._no_pick(t)
         self._decide(t, "swap", ",".join(comps) or "similar")
         args: dict[str, Any] = {"dish_id": line["dish_id"], "strategy": (comps or ("similar",))[0]}
         if comps[1:]:
@@ -2535,6 +2697,8 @@ class Genie:
 
     async def _swap_to(self, t: _Turn, old: str, new: str, comps: tuple[str, ...]) -> str:
         """The server checks the chosen dish against the comparison again before it changes anything."""
+        if self._unknown_risk(t.conv, [new]):
+            return await self._ask_risk(t, [new], {"swap": [old, new, list(comps)]})
         self._decide(t, "swap", ",".join(comps) or "named_dish")
         args: dict[str, Any] = {"dish_id": old, "new_dish_id": new}
         if comps:
@@ -2609,6 +2773,8 @@ class Genie:
         conv = t.conv
         if self.llm is None or self._tools is None:
             return self._say(conv, "what")
+        if conv.unknown_allergy:  # a model would answer with suggestions
+            return await self._no_pick(t)
         decls = tuple(d for d in declarations("browse", self._tools) if d.name in MODEL_TOOLS)
         p = conv.profile or {}
         avoid = ", ".join(sorted({*self._profile_allergens(conv), *conv.avoiding()}))
@@ -2617,13 +2783,17 @@ class Genie:
             f"city={p.get('city')}. Cart: {', '.join(ln['name'] for ln in conv.cart_lines()) or 'empty'}."
         )
         await t.em.emit("activity", "Looking into your question.", stage="assist")
-        for model in self.models:
+        ends = time.monotonic() + self.router.policy.assist_deadline_s if self.router else None
+        order = list(self.router.policy.starting_with(t.reader) if self.router else self.models)
+        rejected: set[str] = set()
+        for model in order:
+            if spec_for(model).provider in rejected:
+                continue
             results: list[Any] = []
             messages: list[Message] = [Message("user", f"{context}\n\nUser: {t.text}")]
             for _ in range(self.max_assist_steps):
-                if t.model_calls >= self.max_model_calls:
+                if t.model_calls >= self.max_model_calls or (ends is not None and time.monotonic() >= ends):
                     return self._say(conv, "no_answer")
-                t.model_calls += 1
                 req = LLMRequest(
                     model=model,
                     system=ASSIST_SYSTEM,
@@ -2633,25 +2803,23 @@ class Genie:
                     temperature=0.0,
                 )
                 try:
-                    resp = await self._generate(t, req, "genie:assist")
+                    if ends is None:
+                        t.model_calls += 1
+                        resp = await self._generate(t, req, "genie:assist")
+                    else:
+                        last = model == order[-1]
+                        resp = await self._ask_routed(t, req, ends - time.monotonic(), last=last)
+                        if resp is None:  # its circuit is open or it has no free slot: not asked
+                            break
                 except ProviderError as exc:
-                    await t.em.emit(
-                        "error",
-                        f"Model {model} unavailable ({exc.kind}).",
-                        code="MODEL_" + exc.kind.upper(),
-                        model=model,
-                    )
-                    if exc.kind in NO_FALLBACK:
-                        return self._say(conv, "degraded")
+                    await self._model_trouble(t, exc.kind, model)
+                    if exc.kind == "blocked":
+                        return self._say(conv, "refused")
+                    if exc.kind == "auth":
+                        rejected.add(spec_for(model).provider)
                     break  # the next model starts again from the user's message
                 except Exception as exc:  # noqa: BLE001
-                    await t.em.emit(
-                        "error",
-                        f"Model {model} failed.",
-                        code="MODEL_ERROR",
-                        model=model,
-                        kind=type(exc).__name__,
-                    )
+                    await self._model_trouble(t, "error", model, kind=type(exc).__name__)
                     break
                 if not resp.tool_calls:
                     return await self._checked_answer(t, redact((resp.text or "").strip())[:600], results)
@@ -2670,11 +2838,33 @@ class Genie:
                 return self._say(conv, "no_answer")  # this model used all its steps without answering
         return self._say(conv, "degraded")
 
+    async def _ask_routed(self, t: _Turn, req: LLMRequest, left: float, *, last: bool) -> Any:
+        """One step of an open question through the router: a single request, never two at once."""
+        assert self.router is not None
+        started = time.perf_counter()
+        t.model_calls += 1
+        answer = await self.router.ask(
+            req,
+            purpose="genie:assist",
+            seconds=left if last else min(left, self.router.policy.assist_step_s),
+            progress=lambda: self._still_working(t),
+            progress_after_s=self.progress_after_s,
+        )
+        t.model_ms += (time.perf_counter() - started) * 1000
+        if isinstance(answer, str):
+            t.model_calls -= 1
+            return None
+        return answer
+
     async def _checked_answer(self, t: _Turn, answer: str, results: list[Any]) -> str:
         """The model's own words reach the user only if the tools back them: every price and time must be in
-        a tool result, availability needs a lookup, and a sentence calling food safe is removed."""
+        a tool result, availability needs a lookup, and a sentence calling food safe is removed. So is a
+        question: Genie could not act on the answer, and a "yes" meant for it might reach a waiting order."""
         conv = t.conv
-        kept = [x for x in re.split(r"(?<=[.!?])\s+", answer) if x and not _SAFETY_CLAIM.search(x)]
+        kept = [
+            x for x in re.split(r"(?<=[.!?])\s+", answer)
+            if x and not _SAFETY_CLAIM.search(x) and not x.rstrip(" \"')").endswith("?")
+        ]  # fmt: skip
         known = set(_DIGITS.findall(json.dumps(results, default=str)))
         numbers = {(a or b).replace(",", "") for a, b in _PRICE_OR_TIME.findall(" ".join(kept))} - {""}
         looked = any("error" not in r for r in results if isinstance(r, dict))
@@ -2749,6 +2939,7 @@ class Genie:
             t.trace["calls"].append({"tool": name, "origin": origin, "guard": exc.code, "args": redact(args)})
             return ToolResult(False, {"error": {"code": exc.code, "message": exc.reason}}, exc.code)
         t.tool_calls += 1
+        t.mutated = t.mutated or name in MUTATIONS  # also if its outcome turns out to be unknown
         await t.em.emit(
             "tool_call",
             _describe(name, ok.args),
@@ -2788,6 +2979,7 @@ class Genie:
                 "name": d["name"],
                 "price": d.get("price"),
                 "restaurant_id": restaurant_id,
+                "allergens": list(d.get("allergens") or []),
             }
 
     def _learn(self, conv: Conversation, data: dict[str, Any]) -> None:

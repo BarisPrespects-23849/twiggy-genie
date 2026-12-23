@@ -190,6 +190,8 @@ def from_completion(
     if not done.choices:
         raise ProviderError("malformed", "no choice in the answer")
     choice, u = done.choices[0], done.usage
+    if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+        raise ProviderError("blocked", "the provider declined to answer")
     text = _visible(choice.message.content or "")
     if request.response_schema is not None:
         # Broken JSON is left as it is: the caller's validation rejects it and reports a malformed answer.

@@ -8,6 +8,9 @@ or refusing; it never sends a request it expects to be rejected for quota.
 Requests/day is approximated as a rolling 24 hours (Google resets at midnight Pacific), which is
 stricter, never looser. Tokens are estimated from request size before sending (chars / 3). Where a quota may
 count the answer too (`counts_output`), its longest possible length is reserved as well.
+
+Checking and reserving a slot is one step, so requests sent at the same time cannot exceed a quota together.
+Whatever was sent keeps its slot, also if nobody used the answer.
 """
 
 import json
@@ -19,7 +22,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from app.genie.llm import LLMRequest, ProviderError
-from app.genie.models import ModelSpec, Quota, output_limit
+from app.genie.models import ModelSpec, Quota, output_limit, spec_for
 
 
 @dataclass(frozen=True)
@@ -49,11 +52,22 @@ class Ledger:
         with self._lock:
             if self.budget is not None and self.count() >= self.budget:
                 raise ProviderError("quota_exhausted", f"local request budget of {self.budget} is used up")
+            if self.path is None and self.budget is None:  # nothing looks further back than a day
+                self.attempts = [a for a in self.attempts if a.ts > attempt.ts - 86_400]
             self.attempts.append(attempt)
-            if self.path:
-                tmp = self.path.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"attempts": [asdict(a) for a in self.attempts]}, indent=1))
-                os.replace(tmp, self.path)
+            self._save()
+
+    def remove(self, attempt: Attempt) -> None:
+        """A reserved request that was never sent."""
+        with self._lock:
+            self.attempts = [a for a in self.attempts if a is not attempt]
+            self._save()
+
+    def _save(self) -> None:
+        if self.path:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"attempts": [asdict(a) for a in self.attempts]}, indent=1))
+            os.replace(tmp, self.path)
 
 
 def estimate_tokens(request: LLMRequest) -> int:
@@ -83,10 +97,22 @@ class Pacer:
     ):
         self.quotas = dict(quotas or {})
         self.ledger, self.clock, self.sleep, self.max_wait_s = ledger, clock, sleep, max_wait_s
+        self._lock = threading.Lock()
+
+    def _estimate(self, spec: ModelSpec, request: LLMRequest) -> int:
+        room = output_limit(spec, request) if self.quotas.get(spec.id, spec.quota).counts_output else 0
+        return estimate_tokens(request) + room
+
+    def wait_for(self, request: LLMRequest) -> float:
+        """Seconds until this request would have a slot (0: now). Reserves nothing. Raises if it never will
+        today."""
+        spec = spec_for(request.model)
+        with self._lock:
+            return self.wait_needed(spec, self._estimate(spec, request))
 
     def wait_needed(self, spec: ModelSpec, est_tokens: int) -> float:
         now, quota = self.clock(), self.quotas.get(spec.id, spec.quota)
-        mine = [a for a in self.ledger.attempts if a.model == spec.id]
+        mine = sorted((a for a in self.ledger.attempts if a.model == spec.id), key=lambda a: a.ts)
         today = [a for a in mine if a.ts > now - 86_400]
         if len(today) >= quota.rpd:
             raise ProviderError("quota_exhausted", f"{spec.id}: requests/day quota of {quota.rpd} reached")
@@ -106,19 +132,30 @@ class Pacer:
                 break
             waits.append(a.ts + 60 - now)
             used -= a.est_tokens
+        if minute:
+            waits.append(minute[-1].ts - now)  # a request already waiting for its slot goes first
         return max(waits)
 
-    def acquire(self, spec: ModelSpec, request: LLMRequest, purpose: str) -> None:
-        est = estimate_tokens(request)
-        if self.quotas.get(spec.id, spec.quota).counts_output:
-            est += output_limit(spec, request)
-        wait = self.wait_needed(spec, est)
-        if request.deadline is not None and wait >= request.deadline.remaining():
-            raise ProviderError("rate_limited", f"{spec.id}: no slot before the deadline", retry_after=wait)
-        if wait > self.max_wait_s:
-            raise ProviderError(
-                "rate_limited", f"{spec.id}: next slot in {wait:.0f}s, above the {self.max_wait_s:.0f}s bound"
-            )
+    def acquire(self, spec: ModelSpec, request: LLMRequest, purpose: str) -> Attempt:
+        """Reserve a slot, then wait until it starts. Raises if that is further away than allowed."""
+        est = self._estimate(spec, request)
+        bound = self.max_wait_s if request.max_slot_wait_s is None else request.max_slot_wait_s
+        with self._lock:
+            wait = self.wait_needed(spec, est)
+            if request.deadline is not None and wait >= request.deadline.remaining():
+                raise ProviderError(
+                    "rate_limited", f"{spec.id}: no slot before the deadline", retry_after=wait
+                )
+            if wait > bound:
+                raise ProviderError(
+                    "rate_limited", f"{spec.id}: next slot in {wait:.0f}s, above the {bound:.0f}s bound"
+                )
+            slot = Attempt(ts=self.clock() + wait, model=spec.id, purpose=purpose, est_tokens=est)
+            self.ledger.record(slot)
         if wait > 0:
             self.sleep(wait)
-        self.ledger.record(Attempt(ts=self.clock(), model=spec.id, purpose=purpose, est_tokens=est))
+        return slot
+
+    def give_back(self, slot: Attempt) -> None:
+        """The request was called off before it was sent."""
+        self.ledger.remove(slot)

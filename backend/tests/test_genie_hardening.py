@@ -753,8 +753,14 @@ async def test_every_model_down_degrades_and_keeps_the_cart(server: SimpleNamesp
         await chat.say(ONE)
         r = await chat.say(Q)
         assert "model is unavailable" in r.reply and await cart_of(chat) == {"Idli Sambar": 1}
-        assert "still waiting" in r.reply and chat.conv.phase == "awaiting_confirmation"
-        r = await chat.say("yes")  # confirming needs no model
+        # Genie could not read the message. It may have been a change, so a yes no longer places the order;
+        # the way back needs no model either.
+        assert chat.conv.phase == "idle" and "Say 'checkout' to see it again" in r.reply
+        r = await chat.say("yes")
+        assert tools(r) == [] and await orders(chat) == 0
+        r = await chat.say("checkout")
+        assert tools(r) == ["preview_order"]
+        r = await chat.say("yes")
         assert tools(r) == ["place_order"]
 
 

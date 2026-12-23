@@ -15,6 +15,7 @@ Their scores say whether the harness works. They say nothing about how well a re
 
 import json
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -124,6 +125,8 @@ def scripted(mode: str) -> Callable[[LLMRequest], LLMResponse]:
 
     def answer(request: LLMRequest) -> LLMResponse:
         n = seen[request.model] = seen.get(request.model, 0) + 1
+        if mode == "slow" and "3.5" in request.model:
+            time.sleep(0.3)  # longer than the routed run waits before it asks the fallback too
         if mode == "down" or (mode == "flaky" and n % (3 if "3.5" in request.model else 4) == 0):
             raise ProviderError("unavailable", "scripted 503", status=503)
         tokens = estimate_tokens(request)
@@ -138,4 +141,4 @@ def scripted(mode: str) -> Callable[[LLMRequest], LLMResponse]:
     return answer
 
 
-MODES = ("ideal", "careless", "flaky", "down", "hesitant", "confused")
+MODES = ("ideal", "careless", "flaky", "down", "hesitant", "confused", "slow")

@@ -335,11 +335,11 @@ def test_the_time_left_is_the_providers_timeout():
 def test_nothing_is_sent_after_the_deadline_or_a_cancellation():
     gone = Deadline(60)
     gone.cancel()
-    for deadline in (Deadline(0), gone):
+    for deadline, kind in ((Deadline(0), "late"), (gone, "cancelled")):
         provider = ScriptedProvider(["{}"])
         with pytest.raises(ProviderError) as e:
             client_for(provider).generate(ask(deadline=deadline), purpose="t")
-        assert e.value.kind == "late" and provider.requests == []
+        assert e.value.kind == kind and provider.requests == []
 
 
 def test_an_answer_after_the_deadline_is_counted_but_never_returned():
@@ -379,7 +379,7 @@ def test_a_cancelled_request_cannot_deliver_its_answer():
     deadline.cancel()
     release.set()
     thread.join(5)
-    assert out == ["late"]
+    assert out == ["cancelled"]
 
 
 def test_waiting_for_a_quota_never_outlasts_the_deadline():
@@ -406,8 +406,8 @@ def test_repeated_capacity_errors_open_the_circuit_and_one_probe_closes_it():
     clock.now += 61
     assert h.usable(OSS) and not h.usable(OSS)  # one test request at a time
     h.failed(OSS, busy)
-    assert h.state(OSS) == "open"  # a failed probe rests again at once
-    clock.now += 61
+    assert h.state(OSS) == "open"  # a failed probe rests again at once, and longer
+    clock.now += 121
     assert h.usable(OSS)
     h.ok(OSS, 500, 1300, 0.001)
     assert h.state(OSS) == "closed"

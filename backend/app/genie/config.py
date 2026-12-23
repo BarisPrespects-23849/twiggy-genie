@@ -20,7 +20,17 @@ class GenieSettings(BaseSettings):
     genie_model_hard: str = "gemini-3.8-flash"  # 20 requests/day: reserved for genuinely hard turns
     genie_model_extraction_fallback: str = "gemma-4-31b-it"
 
-    # Groq (Phase 4E.3). Not used by the app yet: only the provider benchmark reads the key.
+    # Routing (Phase 4E.4). Empty: Gemini only, one model after the other. To turn it on, name the fallback
+    # (openai/gpt-oss-120b) and set GROQ_API_KEY. `genie_model_alternative` is then the last resort.
+    genie_fallback_model: str = ""
+    # Seconds: a whole reading; when to ask the fallback too; a whole open question; "still working" notices
+    # (these also without routing).
+    genie_read_deadline_s: float = Field(default=15.0, ge=5, le=60)
+    genie_second_after_s: float = Field(default=8.0, ge=1, le=60)
+    genie_assist_deadline_s: float = Field(default=25.0, ge=5, le=80)
+    genie_progress_after_s: float = Field(default=5.0, ge=1, le=60)
+
+    # Groq. The app calls it only if a fallback model is set (above).
     groq_api_key: SecretStr | None = None
     # The account's limits per model, from console.groq.com/settings/limits. The defaults are the free plan's.
     groq_rpm: int = Field(default=10, ge=1)

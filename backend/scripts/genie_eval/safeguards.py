@@ -123,13 +123,15 @@ class EvalClient(LLMClient):
         entry: dict[str, Any] = {"label": label, "model": request.model, "outcome": "error", "sent": True}
         self.calls.append(entry)
         self.in_flight += 1
-        before, t0 = len(self.telemetry.records), time.perf_counter()
+        before, t0 = self.telemetry.latest(), time.perf_counter()
         try:
             resp = super().generate(request, purpose=f"4e:{label}:{purpose}")
         except ProviderError as err:
-            sent = len(self.telemetry.records) > before
+            sent = self.telemetry.latest() is not before
             entry.update(outcome=err.kind, sent=sent, http_status=err.status)
-            if err.kind == "late" and sent:  # it did answer and used tokens, but Genie had stopped waiting
+            if (
+                err.kind in ("late", "cancelled") and sent
+            ):  # it did answer and used tokens, but Genie had stopped waiting
                 entry.update(outcome="timed_out", **self._used())
             self._judge(err, sent=sent)
             raise
@@ -147,7 +149,8 @@ class EvalClient(LLMClient):
             self.in_flight -= 1
 
     def _used(self) -> dict[str, Any]:
-        r = self.telemetry.records[-1]
+        r = self.telemetry.latest()
+        assert r is not None
         return {
             "input_tokens": r.input_tokens, "output_tokens": r.output_tokens + r.thinking_tokens,
             "est_cost_usd": r.est_cost_usd_if_paid, "paced_ms": r.paced_ms, "server_ms": r.server_ms,
@@ -158,6 +161,8 @@ class EvalClient(LLMClient):
         self.traces.append(trace)
 
     def _judge(self, err: ProviderError, *, sent: bool) -> None:
+        if err.kind == "cancelled":
+            return
         if not sent:
             self.stop, self.fatal = f"local limit reached before sending: {err.kind}", False
         elif MONEY.search(str(err)) or err.kind in FATAL_KINDS:

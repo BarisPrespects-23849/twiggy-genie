@@ -185,7 +185,11 @@ async def test_not_knowing_the_ingredient_is_answered_honestly(server: SimpleNam
     async with Chat(server, genie, token_for(server)) as chat:
         await chat.say(HIVES)
         r = await chat.say("not sure")
-        assert "can't check dishes for it" in r.reply and chat.conv.restrictions == []
+        # nothing is added on Genie's own decision: the user is told, and asked about this very dish
+        assert "can't tell whether" in r.reply and "add_to_cart" not in tools(r)
+        assert chat.conv.phase == "awaiting_action" and (await chat.tool("view_cart"))["items"] == []
+        r = await chat.say("yes")
+        assert tools(r) == ["add_to_cart", "preview_order"] and "ask the restaurant" in r.reply
         assert chat.conv.phase == "awaiting_confirmation" and await orders(chat) == 0
 
 
