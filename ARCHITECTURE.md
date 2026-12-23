@@ -1019,7 +1019,7 @@ Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Ge
 
 ## Genie: choosing between providers (Phase 4E.4)
 
-Off by default. `GENIE_FALLBACK_MODEL=openai/gpt-oss-120b` plus `GROQ_API_KEY` turns it on. Without either, Genie uses Gemini alone, one model after the other. Tested only with mocked providers so far.
+Off by default. `GENIE_FALLBACK_MODEL=openai/gpt-oss-120b` plus `GROQ_API_KEY` turns it on. Without either, Genie uses Gemini alone, one model after the other. Checked live once, with 21 requests ([results](evals/results/2026-12-23-phase4e-4b-live-analysis.md)).
 
 ```mermaid
 flowchart TD
@@ -1041,6 +1041,7 @@ flowchart TD
 - Only the reading of a message is sent twice. A reading has no tools and changes nothing.
 - `Router.read` returns one validated answer or none. Planning starts after it has returned, so a losing answer has nothing to reach.
 - A losing answer is cancelled if it was not sent yet. Otherwise it is discarded on arrival, and its tokens are counted.
+- A refusal is final. If it arrives together with a valid answer, the refusal counts, whoever was asked first. An answer that comes later is discarded.
 - After any call that changes something, `_Turn.mutated` is set, and that turn never has two requests out at once.
 - An open question, which does use tools, has one request out at a time. A new model starts from the user's message, and only if nothing was added.
 

@@ -1,6 +1,10 @@
 # Live verification plan for Phase 4E.4: 22 requests
 
-Status: **for approval. Nothing has been sent.**
+Status: **done on 2026-12-23** with 21 of the 22 requests ([results](../evals/results/2026-12-23-phase4e-4b-live-analysis.md)). The team approved the budget and asked for more, so the run differs from the plan below:
+
+- **Fresh wording:** 8 new cases, English and Hinglish, replaced most of the frozen ones. Gemini read 8 new and 3 old cases, Groq 5 new and 1 old.
+- **Part C** used the normal 8 seconds. Gemini's first answer was held back on this machine to force the second request, and one message was an ambiguous consent.
+- The script is `backend/scripts/verify_routing.py`. It can run live only once: it starts only from the request counts before this run.
 
 Two things are unmeasured with real models: the extraction prompt changed in Phase 4E.3B, and the router. This plan checks both, on this machine with a local database. It does not touch Neon or the deployed server.
 

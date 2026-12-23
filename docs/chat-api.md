@@ -22,6 +22,22 @@ the local server with a scripted model.
   **never places an order**. Buttons (`accept`, `decline`) tell you exactly what text to send.
 - Timestamps are UTC (`…Z`). Amounts are whole rupees.
 
+## What else the web app uses
+
+| For | Endpoints |
+|---|---|
+| Account | `POST /api/auth/signup`, `/login`, `/logout`. Sign-up and log-in return `{token, token_type, expires_at, user}` |
+| Profile | `GET /api/me`, `PATCH /api/me/profile`, `/api/me/addresses…`, `GET /api/cities` |
+| Browsing | `POST /api/catalogue/search`, `GET /api/restaurants/{id}/menu` |
+| Cart buttons | `GET /api/cart`, `POST /api/cart/items`, `PATCH` and `DELETE /api/cart/items/{ref}`. Send an `Idempotency-Key` with each change |
+| Orders | `GET /api/orders`, `GET /api/orders/{id}` (poll it for live tracking), `POST /api/orders/{id}/cancel` |
+
+- **Place orders through the chat**, not `/api/checkout`, so that the user sees one flow for previews and approvals.
+- After a change made with a cart button, a waiting order in the chat is no longer valid. Genie notices and shows a new preview.
+- **CORS:** the app's origin must be in `CORS_ORIGINS` exactly. Allowed headers: `Authorization`, `Content-Type`, `Idempotency-Key`, `Last-Event-ID`. JavaScript can read `X-Turn-Id`.
+- The browser never calls `/mcp`, which refuses browser origins.
+- A turn can take up to 90 seconds. Don't set a shorter client timeout, and don't put a buffering proxy in between.
+
 ## Endpoints
 
 | Method and path | What it does | Success |
