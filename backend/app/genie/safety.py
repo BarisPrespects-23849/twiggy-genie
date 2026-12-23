@@ -196,6 +196,50 @@ _ONGOING = re.compile(
     r"never\s+(?:touch|eat|go\s+near)|(?:don't|dont|can't|cant|haven't|won't)\s+(?:touch\w*|go\s+near|eat|eaten|have)\s+"
     r"(?:it|them|that|those|any|the\s+stuff))\b|\b(?:door|dur)\s+(?:rehta|rehti|rahta|rahti)\b"
 )
+# The body reacting as it does each time ("my throat closes up"), not a state that may have any cause ("my
+# throat is swollen, get me some soup").
+_PART = (
+    r"(?:(?:my|the|his|her|their|our)\s+)?"
+    r"(?:throat|tongue|lips?|face|eyes?|mouth|airways?|gal[ae]|hoth|chehra)"
+)
+_SWIFTLY = (
+    r"(?:(?:just|always|really|literally|instantly|immediately|usually|then|will|would|can|totally)\s+)*"
+)
+_HAPPENS = (
+    rf"(?:{_PART}\s+{_SWIFTLY}(?:clos(?:es?|ed|ing)|shuts?|swell(?:s|ed|ing)?|swollen|tighten(?:s|ed)?|itch(?:es|ed)?|"
+    rf"puff(?:s|ed)?|balloon(?:s|ed)?|seiz(?:es?|ed)|constricts?|tingles?|blows? up|"
+    rf"(?:gets?|got|goes|went|becomes?|became|starts?|started|turns?|turned|feels?|felt)\s+(?:to\s+)?(?:\w+\s+)?"
+    rf"(?:clos\w*|shut|swell\w*|swollen|tight\w*|itch\w*|puff\w*|numb|tingl\w*))|"
+    rf"\b(?:i|he|she|they|we)\s+{_SWIFTLY}(?:can't|cannot|cant|couldn't|could not|can not|stop(?:s|ped)?|"
+    rf"struggles? to)\s+breath\w*|"
+    rf"\b(?:i|he|she|they|we)\s+{_SWIFTLY}(?:swell(?:s|ed)?(?:\s+up)?|breaks? out|broke out|"
+    rf"c[oa]mes? (?:out|up) in|go(?:es)? into (?:shock|anaphyla\w*))|"
+    rf"\b(?:i'm|im|i am|i|he|she|he's|she's)\s+{_SWIFTLY}"
+    rf"(?:(?:end(?:s|ed)?\s+up|land(?:s|ed)?|be|straight|off)\s+)?(?:in|at|to)\s+(?:the\s+|a\s+)?(?:hospital|er|icu|a&e|emergency)\b|"
+    rf"\b(?:hives|anaphyla\w*|epi-?\s?pens?)\b|"
+    rf"gal[ae]\s+(?:\w+\s+)?(?:band|sooj\w*|suj\w*)|sa{{1,2}}ns\s+(?:\w+\s+){{0,2}}?(?:ruk\w*|phool\w*|band))"
+)
+_DENIED = re.compile(r"\b(?:no|not|never|without|don't|dont|didn't|doesn't)\s+(?:[\w']+\s+){0,3}$")
+_HAPPENS_RE = re.compile(rf"{_B}{_HAPPENS}")
+_EXPOSED = (  # "anything with cashews", "one bite of kaju", "if there's prawn in it"
+    r"(?:(?:anything|something|food|foods|dish|dishes|things?|sweets?)\s+(?:with|containing|made\s+(?:with|of)|"
+    r"that\s+has|having|cooked\s+in)|(?:(?:one|a|even|single|tiny|small|little|the)\s+)*(?:bite|bit|trace|hint|drop|"
+    r"crumb|taste|touch|spoon|piece)s?\s+of|(?:if|when|whenever)\s+(?:there(?:'s|\s+is)|(?:it|food|a\s+dish)\s+has)|"
+    r"thod[aei]\s+(?:sa|si|se)\s+bhi)"
+)
+_BODY_RE = re.compile(rf"{_B}(?:{_PART}|hives|anaphyla\w*){_E}")
+_EXPOSED_RE = re.compile(rf"{_B}{_EXPOSED}{_E}")
+_THEN_HAPPENS = r"\s*(?:,|=|-+>?|:)?\s*(?:(?:and|then|means?|equals?|matlab|aur|toh?|bas)\s+){0,2}"
+_DESCRIBED += [
+    rf"{_B}{_PART}\s+{_SWIFTLY}(?:clos\w+|shuts?|swell\w*|tighten\w*|itch\w*|puff\w*|balloon\w*)(?:\s+(?:up|shut))?\s+"
+    rf"(?:with|from|after|if|when|whenever)\s+(?:(?:i|he|she)\s+(?:eat|eats|have|has|touch|touches)\s+)?"
+    rf"(?P<list>{_FOODS})",
+    # "anything with cashews and my throat closes up", "peanuts, my tongue swells" only after such an opening
+    rf"{_B}(?:even\s+)?{_EXPOSED}\s+(?:even\s+)?(?P<list>{_FOODS})(?:\s+(?:in\s+it|at\s+all))?{_THEN_HAPPENS}{_HAPPENS}",
+    rf"(?P<list>{_FOODS})\s*(?:=|->|\b(?:and|then|means?|equals?|matlab|aur)\b)\s*{_HAPPENS}",
+    rf"(?P<list>{_FOODS})\s+{_OFTEN}(?:clos(?:es?|ed)|shuts?|swells?|tightens?|seals?)\s+(?:up\s+)?(?:my|his|her|their)\s+"
+    rf"(?:throat|tongue|lips?|face|eyes?|mouth|airways?)",
+]
 _ATE = re.compile(
     r"\b(?:ate|eat|eaten|eating|had|meal|food|dish|lunch|dinner|snack|curry|restaurant|takeaway|kha\w*|khay\w*|"
     r"after (?:the|that|those|some|a|your)|sauce|used|made my|gave me|put me|landed me|sent me|left me)\b"
@@ -509,6 +553,17 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
         ):
             clarify.append("which_allergen")  # "something I ate here gave me hives"
             findings.append(Finding("which", (), _clause_with(_REACTED, segment)))
+        unread = _unread_warning(work, segment)
+        if unread is not None:  # a reaction no rule above could place: never pass over it
+            known, clause = unread
+            if new := known - exclude - seg_excluded:
+                hold |= new
+                ask |= new
+                clarify.append("someone_else" if about_other(clause) else "confirm")
+                findings.append(Finding("confirm", tuple(sorted(new)), clause))
+            elif not known and not (seg_excluded or hold or "which_allergen" in clarify):
+                clarify.append("which_allergen")
+                findings.append(Finding("which", (), clause))
         exclude |= seg_excluded
         previous_excluded = bool(seg_excluded)
 
@@ -531,6 +586,21 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
         frozenset(exclude), frozenset(loosen), frozenset(ask), chosen, tuple(findings),
         frozenset(inferred & exclude), frozenset(hold),
     )  # fmt: skip
+
+
+def _unread_warning(work: str, segment: str) -> tuple[set[str], str] | None:
+    """A reaction in the user's words that no pattern has taken (`work`: the segment with those blanked out):
+    the ingredients named beside it, if any, and the clause. None: there is no such reaction."""
+    m = _HAPPENS_RE.search(work)
+    if m is None or _DENIED.search(work[: m.start()]):
+        return None
+    start = work.rfind(",", 0, m.start()) + 1
+    end = work.find(",", m.end())
+    clause = work[start : end if end >= 0 else len(work)]
+    known = {t for f in _FOOD_RE.finditer(clause) for t in _made_of(f.group(0))}
+    if not known and not (_BODY_RE.search(clause) or _EXPOSED_RE.search(segment)):
+        return None  # "I'm at the hospital, get me some food": nothing eaten is blamed
+    return known, segment[start : end if end >= 0 else len(segment)].strip()
 
 
 def _clause_with(rx: re.Pattern[str], segment: str) -> str:
@@ -580,7 +650,7 @@ def weigh(
       asks for the ingredient. A term in force, or one the rules already took or asked about, is left as is.
     """
     residual = _normalise(read_message(utterance).own)
-    for known in (*(f.evidence for f in rules.findings if f.kind != "quoted"), *dishes):
+    for known in (*(f.evidence for f in rules.findings if f.kind not in ("quoted", "which")), *dishes):
         residual = residual.replace(_normalise(known), " . ")
     settled = set(in_force) | rules.exclude | rules.ask
     rest = list(unexplained)

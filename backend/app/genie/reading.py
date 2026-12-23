@@ -459,6 +459,42 @@ def browsing(text: str) -> bool:
     return (bool(_ASK.search(t)) or text.strip().endswith("?")) and not _BUY.search(t)
 
 
+_PLACES = r"(?:restaurants?|places?|outlets?|kitchens?|shops?|jagah|dukaan|dukan|hotels?|dhabas?)"
+_ELSEWHERE = re.compile(
+    rf"\b(?:another|a different|any other|some other|(?:dus|doos)r[aei]|kis[ie] aur|koi aur|alag)\s+"
+    rf"(?:\w+\s+)?{_PLACES}\b|"
+    rf"\b(?:somewhere else|elsewhere|kahin aur|kahi aur|(?:change|switch) (?:the )?{_PLACES}|"
+    rf"not from (?:here|there|this {_PLACES}|the same {_PLACES}))\b"
+)
+# "not from another restaurant", "if they don't have it, try another place": no request to leave
+_STAYING = re.compile(
+    r"\b(?:if|unless|agar|warna)\b[^.;!?]*$|"
+    r"\b(?:not|don't|dont|never|without|no need|instead of|rather than)\s+(?:[\w']+\s+){0,4}$"
+)
+_STAYING_AFTER = re.compile(r"^\s*(?:se\s+|ka\s+|ki\s+)?(?:nahi|nahin|mat)\b")
+
+
+def elsewhere(text: str) -> bool:
+    """The user asks for a restaurant other than the cart's, without naming one."""
+    t = _norm(text)
+    return any(
+        not _STAYING.search(t[: m.start()]) and not _STAYING_AFTER.match(t[m.end() :])
+        for m in _ELSEWHERE.finditer(t)
+    )
+
+
+def no_place_name(name: str) -> bool:
+    """What the model gives as a restaurant's name only points at one: "another restaurant", "here"."""
+    return bool(
+        re.fullmatch(
+            rf"(?:(?:the|a|an|from|same|this|that|current|my|another|different|any|some|other|yahi|wahi|usi|isi|"
+            rf"(?:dus|doos)r[aei]|kis[ie]|koi|aur|kahin|alag)\s+)*(?:{_PLACES}|here|there|same|one|else|elsewhere|"
+            r"somewhere else|kahin aur|yahan|wahan|yahin|wahin|cart)",
+            _norm(name).strip(),
+        )
+    )
+
+
 def buying(text: str) -> bool:
     return bool(_BUY.search(_norm(text))) and not browsing(text) and not text.strip().endswith("?")
 

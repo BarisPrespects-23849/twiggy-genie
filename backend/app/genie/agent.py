@@ -226,6 +226,11 @@ _T: dict[str, tuple[str, str]] = {
     "ask_rest": (" Should I add just {rest}?", " Sirf {rest} add kar doon?"),
     "concurrent": (" Your cart also changed elsewhere while I was adding: it now has {lines}.",
                    " Main add kar raha tha tab cart kahin aur se bhi badla: ab usme {lines} hai."),
+    "not_at_current": ("I didn't find {dish} at {current} that fits what you asked for.",
+                       "{current} mein aapki pasand ke hisaab se {dish} nahi mila."),
+    "cart_moved": ("Your cart changed since I asked, so I haven't replaced anything: it now has {lines}.",
+                   "Mere poochne ke baad cart badal gaya, isliye maine kuch replace nahi kiya: ab usme "
+                   "{lines} hai."),
     "switch": ("Your cart has items from {current}. Start a new cart with {what}? Your current items will be "
                "removed.",
                "Cart mein {current} ki cheezein hain. {what} ke saath naya cart shuru karun? Purani "
@@ -457,6 +462,7 @@ _POINTER = re.compile(
 _CUISINE_WORDS = {"desserts": ("sweet", "sweets", "meetha", "mitha", "mithai"), "healthy": ("health",)}
 
 
+_CONSENT_PHASES = ("awaiting_confirmation", "awaiting_approval", "awaiting_action")
 ApproveLimit = Callable[[int, bool], Awaitable[bool]]  # (amount, exclusive) -> the host recorded it
 
 
@@ -496,6 +502,10 @@ class _Turn:
     refused: bool = False  # a model declined the message: no other one is asked
     left: list[str] = field(default_factory=list)  # words of the message nothing has explained
     after_summary: str = ""  # one sentence that belongs after the order summary
+    # how to choose the dish again, once, if the cart turns out to have moved
+    again: Callable[[], Awaitable[str]] | None = None
+    chose_again: bool = False
+    missing_here: str = ""  # the dish the cart's restaurant doesn't have: why another one is offered
     # What was read, decided and called, for evaluation runs: no free text from the model, no credentials.
     trace: dict[str, Any] = field(default_factory=lambda: {"signals": [], "dropped": [], "calls": []})
     model_ms: float = 0.0
@@ -629,6 +639,18 @@ class Genie:
         rules = scan(t.text)
         await self._apply_rules(t, rules)
 
+        # 0. a warning Genie has not settled comes before any yes, no or "I suppose so" in the same message
+        reading, why, _ = consent.read(t.text)
+        warned = rules.clarify in ("which_allergen", "confirm", "someone_else") and not (
+            rules.ask and rules.ask <= self._avoided_before(t)
+        )
+        if warned and reading in ("yes", "no", "unclear") and conv.phase in _CONSENT_PHASES:
+            if conv.preview is not None:
+                await self._invalidate(
+                    t, "A possible allergy comes first, so that summary no longer applies."
+                )
+            conv.action, conv.phase = None, "idle"
+
         # 1. pending consent steps: only the user's own plain yes or no answers them
         for handler in (self._on_preview_answer, self._on_approval_answer, self._on_action_answer):
             reply = await handler(t)
@@ -644,14 +666,16 @@ class Genie:
             t.notes.append(self._say(conv, "holding", terms=self._terms(conv, conv.unconfirmed)))
 
         reading, why, _ = consent.read(t.text)
-        if reading == "yes" or (reading == "unclear" and why in ("quoted", "third_party", "question")):
+        if not warned and (
+            reading == "yes" or (reading == "unclear" and why in ("quoted", "third_party", "question"))
+        ):
             # advance, out-of-context or second-hand approval never counts
             await t.em.emit("safety", "A yes counts only right after a preview.", check="no_pending_consent")
             if conv.unconfirmed:  # a yes to which question? ask it again rather than guess
                 question = self._say(conv, "ask_avoid", terms=self._terms(conv, conv.unconfirmed))
                 return await self._ask_about(t, conv.unconfirmed, question)
             return self._say(conv, "nothing_pending")
-        if reading == "no":
+        if reading == "no" and not warned:
             conv.phase = "idle"
             return self._say(conv, "okay")
 
@@ -664,7 +688,7 @@ class Genie:
         about = [f.evidence for f in rules.findings if f.kind != "loosen" or t.freed]
         stated = about + rd.diet_words(t.said)
         if rules.clarify:  # an uncertain safety statement: ask before anything else
-            if not refs.only_restriction(t.said, stated):
+            if not refs.only_restriction(t.said, stated) and reading not in ("yes", "no", "unclear"):
                 conv.pending_request = {"text": t.text, "intent": None}
             if rules.clarify == "which_allergen":
                 return await self._ask_ingredient(t)
@@ -1106,7 +1130,7 @@ class Genie:
         conv.action = a  # kept for the guard during this turn only
         try:
             if a.kind == "switch_restaurant":
-                return await self._add_lines(t, a.data["lines"], replace=True)
+                return await self._switch(t, a)
             if a.kind == "partial_order":
                 return await self._add_lines(t, a.data["lines"])
             if a.kind == "unknown_allergy":
@@ -1926,15 +1950,18 @@ class Genie:
                 return await self._ask(t, self._say(conv, "too_many_qty", dish=it["dish"]), "quantity")
         if len(items) > MAX_ITEMS:
             return await self._ask(t, self._say(conv, "too_many_items", n=MAX_ITEMS), "too_many_dishes")
-        if ordering and items and not t.unsure and not intent.restaurant_name:
+        place = intent.restaurant_name
+        if place and rd.no_place_name(place):  # "another restaurant", "the same place": no name to look for
+            place = None
+        if ordering and items and not t.unsure and not place and not rd.elsewhere(t.said):
             reply = await self._already_there(t, items)
             if reply is not None:
                 return reply
         args: dict[str, Any] = {"limit": 5}
         if intent.cuisine:
             args["cuisine"] = intent.cuisine[:40]
-        if intent.restaurant_name:
-            args["restaurant_name"] = intent.restaurant_name[:80]
+        if place:
+            args["restaurant_name"] = place[:80]
         if conv.limits.max_eta_minutes:
             args["max_eta_minutes"] = conv.limits.max_eta_minutes
         asks_facts = intent.intent == "question" and (rd.mentions_spice(t.said) or _FACT_WORDS.search(t.said))
@@ -2006,19 +2033,34 @@ class Genie:
         act: bool = True,
         or_ask: str | None = None,
     ) -> str:
-        conv = t.conv
-        r = await self._call(t, "search_restaurants", args, "planner")
-        if not r.ok and r.code == "VALIDATION_ERROR" and args.get("cuisine"):
-            # not one of the catalogue's cuisines: look for it as words instead
-            words = " ".join(x for x in (args.get("query"), args.pop("cuisine")) if x)
-            args["query"] = words[:100]
-            r = await self._call(t, "search_restaurants", args, "planner")
-        if not r.ok:
-            return self._say(conv, "search_failed", reason=r.error.get("message", r.code))
-        conv.last_search = args
-        d = r.data
-        found = self._options(d)
+        conv, original = t.conv, dict(args)
         qty = requested[0]["quantity"] if requested else 1
+        rid, away = self._cart_place(conv)[0], rd.elsewhere(t.said)
+        here: list[Option] = []  # the same dish at the cart's own restaurant: it needs no new cart
+        if rid and requested and not away and "restaurant_name" not in args:
+            r = await self._search(t, args, here=True)
+            if not r.ok:
+                return self._say(conv, "search_failed", reason=r.error.get("message", r.code))
+            here = self._at(r.data, rid, requested[0]["dish"])
+            if act and here:
+                here, over = await self._within_total(t, args, here, requested[0]["dish"], qty)
+                if over:
+                    return await self._ask(t, over, "over_limit")
+                conv.last_search = {**args, "restaurant_name": self._cart_place(conv)[1]}
+        d: dict[str, Any] = {}
+        found = here
+        if not (act and here):
+            r = await self._search(t, args)
+            if not r.ok:
+                return self._say(conv, "search_failed", reason=r.error.get("message", r.code))
+            conv.last_search, d = args, r.data
+            if rid and away:  # "from another restaurant": the cart's own is not an answer
+                d = {**d, "restaurants": [x for x in d.get("restaurants") or [] if x["restaurant_id"] != rid]}
+            here = here[:1]  # looking around: its best match first, then the other restaurants
+            ids = {o.dish_id for o in here}
+            found = here + [o for o in self._options(d) if o.dish_id not in ids]
+            if rid and act and not away:  # a name that fits several restaurants means the cart's own first
+                found.sort(key=lambda o: o.restaurant_id != rid)
         # "dessert", "south indian": the words named a kind of food, so every result is what was asked for
         wanted = requested[0]["dish"] if requested and not d.get("query_cuisine") else None
         named = [o for o in found if wanted and refs.matches_request(o.name, wanted)]
@@ -2034,6 +2076,10 @@ class Genie:
                 if best.dish_id not in conv.authorised:
                     conv.authorised.append(best.dish_id)
                 t.after_summary = await self._in_budget(t, args, best.price, wanted, qty)
+                if not t.chose_again:
+                    t.again = lambda: self._search_and_offer(t, original, requested, act=act, or_ask=or_ask)
+                if rid and not away and best.restaurant_id != rid and "restaurant_name" not in args:
+                    t.missing_here = wanted
                 return await self._add(t, best.dish_id, qty)
             found = named  # "show me idli sambar": show the matching dishes; add nothing
         elif wanted or not found:
@@ -2051,6 +2097,60 @@ class Genie:
             lines, last = f"{lines}.{over}", self._say(conv, "options", lines="{}", n=len(conv.options))
             return last.replace("{}.", lines)
         return self._say(conv, "options", lines=lines, n=len(conv.options))
+
+    async def _search(self, t: _Turn, args: dict[str, Any], *, here: bool = False) -> ToolResult:
+        """`here`: only the cart's own restaurant, with the same request, restrictions and limits."""
+        extra = {"restaurant_name": self._cart_place(t.conv)[1], "limit": 20} if here else {}
+        if not here and args.get("query") and rd.elsewhere(t.said):
+            extra = {"limit": args["limit"] + 1}  # one of them may be the cart's own
+        r = await self._call(t, "search_restaurants", {**args, **extra}, "planner")
+        if not r.ok and r.code == "VALIDATION_ERROR" and args.get("cuisine"):
+            # not one of the catalogue's cuisines: look for it as words instead
+            words = " ".join(x for x in (args.get("query"), args.pop("cuisine")) if x)
+            args["query"] = words[:100]
+            r = await self._call(t, "search_restaurants", {**args, **extra}, "planner")
+        return r
+
+    @staticmethod
+    def _cart_place(conv: Conversation) -> tuple[str | None, str]:
+        """The restaurant the cart holds: (id, name), or (None, "") for an empty cart."""
+        cart = conv.cart or {}
+        rid, name = cart.get("restaurant_id"), str(cart.get("restaurant_name") or "")[:80]
+        return (rid, name) if conv.cart_lines() and rid and name else (None, "")
+
+    def _at(self, data: dict[str, Any], rid: str, wanted: str) -> list[Option]:
+        """The dishes of one restaurant that are what the user named."""
+        return [] if data.get("query_cuisine") else self._matches_by_restaurant(data, wanted).get(rid, [])
+
+    async def _within_total(
+        self, t: _Turn, args: dict[str, Any], here: list[Option], wanted: str, qty: int
+    ) -> tuple[list[Option], str]:
+        """Those that keep the whole cart within the total the user stated, a cheaper portion of the same dish
+        included. If none does: why. A new cart is never offered as the way around a limit."""
+        conv = t.conv
+
+        def fitting(options: list[Option]) -> list[Option]:
+            return [
+                o for o in options
+                if self._over_limit(conv, [[o.dish_id, qty, o.name, o.price]], o.restaurant_id) is None
+            ]  # fmt: skip
+
+        if fits := fitting(here):
+            return fits, ""
+        v = await self._call(t, "view_cart", {}, "planner")  # it may hold less by now
+        if v.ok:
+            self._learn_cart(conv, v.data)
+        if fits := fitting(here):
+            return fits, ""
+        rid, lim = here[0].restaurant_id, conv.limits
+        spent = int((conv.cart or {}).get("total") or 0) if self._cart_place(conv)[0] == rid else 0
+        left = ((lim.max_total or 0) - bool(lim.max_total_exclusive) - spent) // qty
+        if left > 0 and self._cart_place(conv)[0] == rid:
+            r = await self._search(t, {**args, "max_price": left}, here=True)
+            if r.ok and (fits := fitting(self._at(r.data, str(rid), wanted))):
+                return fits, ""
+        least = min(here, key=lambda o: o.price)
+        return [], self._over_limit(conv, [[least.dish_id, qty, least.name, least.price]], rid) or ""
 
     @staticmethod
     def _budget(conv: Conversation) -> int:
@@ -2188,7 +2288,11 @@ class Genie:
         for _, _, by_r in searches:
             order += [rid for rid in by_r if rid not in order]
         cover = {rid: [k for k, (_, _, by_r) in enumerate(searches) if rid in by_r] for rid in order}
-        current = (conv.cart or {}).get("restaurant_id") if conv.cart_lines() else None
+        current = self._cart_place(conv)[0]
+        if current and rd.elsewhere(t.said):
+            order, current = [rid for rid in order if rid != current], None
+        if not t.chose_again:
+            t.again = lambda: self._order_many(t, items, common)
         full = [rid for rid in order if len(cover[rid]) == len(items)]
 
         if full:
@@ -2218,7 +2322,7 @@ class Genie:
             "safety", "Not every dish is available together; nothing was added.", check="no_substitution",
             wanted=[it["dish"] for it in items],
         )  # fmt: skip
-        best_r = max(order, key=lambda x: (len(cover[x]), -order.index(x))) if order else None
+        best_r = max(order, key=lambda x: (len(cover[x]), x == current, -order.index(x))) if order else None
         reasons = []
         for k, (it, data, by_r) in enumerate(searches):
             if best_r is not None and k in cover[best_r]:
@@ -2366,16 +2470,56 @@ class Genie:
         over = self._over_limit(conv, lines, rid)
         if over:
             return await self._ask(t, over, "over_limit")
-        current = (conv.cart or {}).get("restaurant_id") if conv.cart_lines() else None
+        current = self._cart_place(conv)[0]
         if current and rid and current != rid:
             return await self._ask_switch(t, lines)
         return await self._add_lines(t, lines)
 
     async def _ask_switch(self, t: _Turn, lines: list[Line]) -> str:
-        conv = t.conv
-        current = (conv.cart or {}).get("restaurant_name") or "another restaurant"
-        question = self._say(conv, "switch", current=current, what=self._lines_text(conv, lines))
-        return await self._ask_action(t, "switch_restaurant", {"lines": lines}, question)
+        """Replacing the cart is the user's decision, about the cart as it is now. If it moved to another
+        restaurant or was emptied meanwhile (another tab, another client), the dish is chosen again, once."""
+        conv, before = t.conv, self._cart_place(t.conv)[0]
+        v = await self._call(t, "view_cart", {}, "planner")
+        if v.ok:
+            self._learn_cart(conv, v.data)
+        now, name = self._cart_place(conv)
+        if now != before and t.again is not None:
+            again, t.again, t.chose_again, t.missing_here = t.again, None, True, ""
+            return await again()
+        if v.ok and (now is None or now == self._home_of(conv, lines)):
+            return await self._add_lines(t, lines)
+        question = self._say(
+            conv, "switch", current=name or "another restaurant", what=self._lines_text(conv, lines)
+        )
+        if t.missing_here:
+            question = f"{self._say(conv, 'not_at_current', dish=t.missing_here, current=name)} {question}"
+        data = {"lines": lines, "cart": self._cart_state(conv)}
+        return await self._ask_action(t, "switch_restaurant", data, question)
+
+    async def _switch(self, t: _Turn, a: PendingAction) -> str:
+        """After the yes, which was about the cart Genie described. If it changed since, nothing is replaced:
+        Genie shows what it holds now and asks again, or simply adds the dish if nothing is in the way."""
+        conv, lines = t.conv, a.data["lines"]
+        v = await self._call(t, "view_cart", {}, "planner")
+        if not v.ok:
+            return self._say(conv, "couldnt_change", reason=v.error.get("message", v.code))
+        self._learn_cart(conv, v.data)
+        now = self._cart_place(conv)[0]
+        if now is None or now == self._home_of(conv, lines):
+            return await self._add_lines(t, lines)
+        if "cart" in a.data and a.data["cart"] != self._cart_state(conv):
+            await t.em.emit("notice", "The cart changed since the question.", check="concurrent_change")
+            t.notes.append(self._say(conv, "cart_moved", lines=self._cart_text(conv)))
+            return await self._ask_switch(t, lines)
+        return await self._add_lines(t, lines, replace=True)
+
+    @staticmethod
+    def _home_of(conv: Conversation, lines: list[Line]) -> str | None:
+        return conv.seen_dishes.get(lines[0][0], {}).get("restaurant_id")
+
+    @staticmethod
+    def _cart_state(conv: Conversation) -> list[list[Any]]:
+        return sorted([x["dish_id"], x["quantity"]] for x in conv.cart_lines())
 
     async def _offer_alternatives(self, t: _Turn, d: dict[str, Any], wanted: str) -> str:
         """No safe match for what the user asked: say so, offer alternatives, add nothing."""

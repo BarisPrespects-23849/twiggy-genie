@@ -117,3 +117,35 @@ def test_browsing_is_not_buying() -> None:
 
 def test_qualities_no_menu_records() -> None:
     assert rd.unfilterable("a light lunch") == "light" and rd.unfilterable("a mild lunch") is None
+
+
+# ---------------------------------------------------------------- another restaurant
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a raita from another restaurant", True),
+        ("get it from somewhere else", True),
+        ("I don't like this one, get a raita from another place", True),
+        ("raita, but not from here", True),
+        ("dusre restaurant se ek raita", True),
+        ("ek raita kahin aur se", True),
+        ("a raita, not from another restaurant please", False),
+        ("don't switch restaurants, just add a raita", False),
+        ("kisi aur restaurant se nahi", False),
+        ("if they don't have raita, try another restaurant", False),
+        ("another raita please", False),
+        ("add a different dessert", False),
+        ("ek aur raita", False),
+    ],
+)
+def test_elsewhere_is_read_from_the_users_words(text: str, expected: bool) -> None:
+    assert rd.elsewhere(text) is expected
+
+
+def test_words_that_only_point_at_a_restaurant_are_not_its_name() -> None:
+    for x in ("another restaurant", "the same place", "here", "kisi aur restaurant", "this restaurant"):
+        assert rd.no_place_name(x), x
+    for x in ("Spice House 64", "The Dosa Place 9", "Kitchen Junction 3", "Another Kitchen 12"):
+        assert not rd.no_place_name(x), x

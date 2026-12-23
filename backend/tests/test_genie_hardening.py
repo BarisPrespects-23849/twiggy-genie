@@ -342,7 +342,12 @@ async def test_a_multi_request_from_another_restaurant_asks_before_switching(ser
         assert "add_to_cart" not in tools(r) and chat.conv.phase == "awaiting_action"
         assert await cart_of(chat) == {"Paneer Butter Masala": 1}
         r = await chat.say("yes")
-        assert tools(r) == ["add_to_cart", "add_to_cart", "preview_order"]
+        assert tools(r) == [
+            "view_cart",
+            "add_to_cart",
+            "add_to_cart",
+            "preview_order",
+        ]  # still the same cart?
         assert await cart_of(chat) == {"Idli Sambar": 2, "Medu Vada": 1}
 
 

@@ -898,8 +898,8 @@ async def test_switching_restaurant_needs_a_yes(server: SimpleNamespace) -> None
             pytest.skip("the first restaurant also sells gulab jamun")
         assert "replace_existing_restaurant" not in json.dumps([e.data for e in events(r, "tool_call")])
         r = await chat.say("yes")
-        call = events(r, "tool_call")[0].data
-        assert call["tool"] == "add_to_cart" and call["args"]["replace_existing_restaurant"] is True
+        assert tools(r)[:2] == ["view_cart", "add_to_cart"]  # the cart is still the one the yes was about
+        assert events(r, "tool_call")[1].data["args"]["replace_existing_restaurant"] is True
 
 
 async def test_swap_for_something_less_spicy(server: SimpleNamespace) -> None:
