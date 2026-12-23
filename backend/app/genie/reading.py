@@ -99,7 +99,7 @@ def unsupported_comparison(text: str) -> str | None:
 
 _QUALITY = re.compile(
     r"\b(?:light|lighter|heavy|filling|low[- ]calorie|low[- ]cal|high[- ]protein|low[- ]carb|keto|crispy|"
-    r"crunchy|homely|halka|halki)\b"
+    r"crunchy|homely|halka|halki|starters?|appeti[sz]ers?|main course|mains|side dish(?:es)?)\b"
 )
 
 
@@ -425,7 +425,19 @@ def mentions_spice(text: str) -> bool:
 # ---------------------------------------------------------------- browsing, buying, swapping
 
 _SHOW = re.compile(
-    r"\b(?:show|see|list|suggest\w*|options?|compare|browse|menu|dikha\w*|dekh\w*|suggestions?)\b"
+    r"\b(?:show|(?<!i )(?<!can )see(?! if\b)|(?:want|like|love) to see|can i see|suggest(?:ing|ions?)?|compare|"  # noqa: E501
+    r"browse|dikha\w*|dekh\w*)\b"
+)
+# "Menu" and "options" are things, not requests: they count in "the menu please" and "give me some options",
+# but not in "from the menu" or "the menu has pulao, get me one".
+_CHOICES = r"(?:menu|list|options?)"
+_CHOICES_MEANT = re.compile(
+    rf"(?<!on the )(?<!from the )(?<!off the )(?<!in the )(?<!of the )(?<!on your )(?<!from your )\b{_CHOICES}\b"  # noqa: E501
+    r"(?! (?:has|have|had|lists?|shows?|item)\b)"
+)
+_CHOICES_WANTED = re.compile(
+    r"\b(?:get|give|bring|send|want|need|like|have)\s+(?:me\s+|us\s+)?(?:(?!and\b|of\b|from\b|on\b|off\b|to\b)"
+    rf"[a-z']+\s+){{0,4}}?{_CHOICES}\b"
 )
 _ASK = re.compile(
     r"\b(?:what|what's|whats|which|recommend\w*|is there|are there|do you have|does|any ideas?|batao|"
@@ -440,7 +452,9 @@ _BUY = re.compile(
 def browsing(text: str) -> bool:
     """The user asks to see choices. Then nothing is added, whatever the model calls the message."""
     t = _norm(text)
-    if _SHOW.search(t):
+    if _SHOW.search(t) or _CHOICES_WANTED.search(t):
+        return True
+    if _CHOICES_MEANT.search(t) and not _BUY.search(t):
         return True
     return (bool(_ASK.search(t)) or text.strip().endswith("?")) and not _BUY.search(t)
 
@@ -451,20 +465,40 @@ def buying(text: str) -> bool:
 
 _OLD = r"(?P<old>.*?)"
 _SWAPS = [
-    re.compile(rf"\b(?:swap|replace|change|exchange|switch|bad(?:al|l)\w*)\s+{_OLD}\s+(?:for|with|to|by|into)\s+(?P<new>.+)$"),
+    re.compile(
+        rf"\b(?:swap|replace|change|exchange|switch|bad(?:al|l)\w*)\s+{_OLD}\s+(?:for|with|to|by|into)\s+(?P<new>.+)$"
+    ),
     re.compile(rf"^{_OLD}\s+(?:ki jagah|ke badle|ke bajay|hata ke|hata kar|hatake|hatakar)\s+(?P<new>.+)$"),
-    re.compile(r"(?:^|, |\. )(?P<old>isko|usko|ise|.*?(?=\s+ko\s))(?:\s+ko)?\s+(?P<new>.+?)\s+"
-        r"(?:se |mein |me )?(?:bad(?:al|l)\w*|replace|change|swap)\b.*$"),
+    re.compile(
+        r"(?:^|, |\. )(?P<old>isko|usko|ise|.*?(?=\s+ko\s))(?:\s+ko)?\s+(?P<new>.+?)\s+"
+        r"(?:se |mein |me )?(?:bad(?:al|l)\w*|replace|change|swap)\b.*$"
+    ),
     re.compile(r"\b(?P<old>[iu]ski|[iu]nki) jagah\s+(?P<new>.+)$"),
     re.compile(r"^(?P<new>.+?)\s+instead of\s+(?P<old>.+)$"),
     re.compile(rf"\b(?:swap|replace|exchange|badal do)\s+{_OLD}(?P<new>)$"),
-]  # fmt: skip
+    re.compile(r"^(?P<new>.+?)\s+in (?:place|exchange) (?:of|for)\s+(?!it\b|that\b|this\b)(?P<old>.+)$"),
+    re.compile(
+        rf"\b(?:remove|delete|drop|lose|take off|take out|scrap)\s+{_OLD}\s*(?:,|\band\b|\bthen\b)\s*(?:and\s+)?"  # noqa: E501
+        r"(?:then\s+)?(?:add|get|give|bring|send|put)\s+(?:me\s+|in\s+)?(?P<new>.+)$"
+    ),
+]
+# "The roll is too oily, a milder one in its place": the dish to go is in the earlier clause.
+# Only a swap if that clause names something in the cart ("no biryani? a dosa instead" is a new order).
+_SWAP_BEFORE = re.compile(
+    r"^(?P<old>.+?)[,.;]\s*(?P<new>[^,.;]+?)\s+(?:in (?:its|their|that) place|in place of "
+    r"(?:it|that|this|them)|instead|(?:uski|iski) jagah)$"
+)
+_ASKING = re.compile(
+    r"^(?:(?:how about|what about|maybe|and|so|then|please|can|could|you|i|we|just|let's|let|"
+    r"me|us|get|give|bring|send|add|have|want|need|take|i'll|i'd|like|do|swap|put|in)\s+)+"
+)
 
 
 @dataclass(frozen=True)
 class Swap:
     old: str  # the words for the dish to replace ("it", "the paneer")
     new: str  # the words for what should come instead ("something less spicy", "masala dosa")
+    named_before: bool = False  # `old` is a whole clause, a swap only if it names a dish in the cart
 
 
 def swap(text: str) -> Swap | None:
@@ -479,7 +513,108 @@ def swap(text: str) -> Swap | None:
             if new and all(number(w) is not None or w in _UNIT for w in new.split()):
                 return None
             return Swap(m["old"].strip(), new.strip())
+    m = _SWAP_BEFORE.search(re.sub(r"\s+(?:please|pls)$", "", t))
+    return Swap(m["old"].strip(), _ASKING.sub("", m["new"]).strip(), True) if m else None
+
+
+# ---------------------------------------------------------------- counts, removals, "one more"
+
+_IT = r"(?:it|that|this|them|those|these)"
+_COUNT_CHANGES = [
+    re.compile(rf"^(?P<what>.+?)\s*,?\s*\b(?:make|change|set)\s+{_IT}\s+(?:to\s+)?(?P<n>\w+)$"),
+    re.compile(
+        r"^(?:.*?\b)??(?:make|change|set|increase|reduce|bump)\s+(?P<what>.+?)\s+(?:to\s+)?(?P<n>\w+)$"
+    ),
+    re.compile(r"^(?P<what>.+?)\s+(?:ko\s+)?(?P<n>\w+)\s+(?:kar do|kar dena|kar dijiye|karo|kardo)$"),
+]
+_MORE_OF = [
+    re.compile(
+        r"^(?:.*\s)?(?P<n>\w+)\s+(?:more|extra|aur)\s+(?:of\s+)?(?:the\s+|that\s+)?(?P<what>[a-z][a-z ]+)$"
+    ),
+    re.compile(r"^(?:.*\s)?(?P<n>another)\s+(?P<what>[a-z][a-z ]+)$"),
+    re.compile(r"^(?P<what>[a-z][a-z ]+?)\s+(?P<n>\w+)\s+(?:aur|more)$"),
+]
+_REMOVE = [
+    re.compile(r"^(?:.*\s)?(?:remove|delete|drop|lose|scrap|take off|take out|get rid of|hata do|hatao|nikal do)\s+"  # noqa: E501
+               r"(?P<what>[a-z][a-z ]+)$"),
+    re.compile(r"^(?:.*\s)?take\s+(?P<what>(?:the|that|my)\s[a-z ]+?)\s+(?:off|out)$"),
+    re.compile(r"^(?:.*\s)?(?:don't|dont|do not|no longer)\s+(?:want|need)\s+(?P<what>(?:the|that|my)\s[a-z ]+?)"  # noqa: E501
+               r"(?:\s+(?:any ?more|now))?$"),
+    re.compile(r"^(?P<what>[a-z][a-z ]+?)\s+(?:ko\s+)?(?:hata do|hatao|hata dena|nikal do|rehne do)$"),
+]  # fmt: skip
+_SORT_OF = re.compile(
+    r"\b(?:dish|dishes|something|anything|thing|things|kind|type|other|different|option|options)\b"
+)
+_POLITE_END = re.compile(r"(?:\s+(?:please|pls|plz|now|bhai|yaar|too|also|bhi|chahiye|bhej do|de do|dedo))+$")
+
+
+@dataclass(frozen=True)
+class CountChange:
+    what: str  # the words for the line ("the second one", "raita", "it")
+    n: int
+    more: bool = False  # `n` is added to the line, not its new count
+
+
+def _plain(text: str) -> str:
+    t = re.sub(r"[.,]+$", "", _norm(own_words(text)))
+    return re.sub(r"^[\s.,]+", "", _POLITE_END.sub("", re.sub(r"[.,]+$", "", t)))
+
+
+def count_change(text: str) -> CountChange | None:
+    """ "The second one, make that three", "change the raita to two", "one more naan": the whole message
+    changes the count of something already ordered. The caller checks that it names a line of the cart."""
+    t = _plain(text)
+    if re.search(r"\b(?:don't|dont|do not|never|instead)\b", t):
+        return None
+    for rx in _COUNT_CHANGES:
+        m = rx.search(t)
+        n = number(m["n"]) if m else None
+        if m and n is not None and 1 <= n <= 20 and m["n"] not in ("a", "an", "single"):
+            return CountChange(m["what"].strip(" ,"), n)
+    for rx in _MORE_OF:
+        m = rx.search(t)
+        if m and not _SORT_OF.search(m["what"]) and not re.search(r"\b(?:and|aur|or|with)\b", m["what"]):
+            n = 1 if m["n"] == "another" else number(m["n"])
+            if n is not None and 1 <= n <= 20:
+                return CountChange(m["what"].strip(), n, more=True)
     return None
+
+
+def removal(text: str) -> str | None:
+    """The words for the one thing to take out of the cart, when that is the whole message."""
+    t = _plain(text)
+    m = next((m for rx in _REMOVE if (m := rx.search(t))), None)
+    if m is None or re.fullmatch(r"(?:drop|lose|scrap) (?:it|that|this)", t):  # "drop it": forget it, perhaps
+        return None
+    if re.search(r"\b(?:and|aur|add|allerg\w*|restrictions?|limit)\b", m["what"]):
+        return None
+    return m["what"].strip()
+
+
+_REMOVES = re.compile(
+    r"\b(?:remov\w*|delet\w*|drop\w*|tak(?:e|ing)|cancel\w*|without|no|not|don't|dont|skip\w*|leav\w*|rid|lose|"
+    r"scrap|scratch|forget|minus|zero|nix|instead|hata\w*|nikal\w*|rehne|nahi|nahin|mat|out|off|less|fewer)\b"
+)
+_EDITS = re.compile(
+    r"\b(?:make|change|set|reduce|increase|bump|cut|double|half|halve|only|just|fewer|less|swap\w*|replac\w*|"
+    r"kar do|kardo|karo|dugna|aadha)\b"
+)
+_ADDS = re.compile(r"\b(?:add|more|another|extra|also|too|aur|bhi|again|phir se)\b")
+
+
+def removes(text: str) -> bool:
+    t = _norm(text)
+    return bool(_REMOVES.search(t) or _NON_LATIN.search(t))
+
+
+def edits(text: str) -> bool:
+    """The words describe a change to something already there, not only a new order."""
+    return bool(_EDITS.search(_norm(text))) or removes(text)
+
+
+def adds(text: str) -> bool:
+    """The user says the food comes on top of what they have ("add", "one more", "also")."""
+    return bool(_ADDS.search(_norm(text)))
 
 
 _NOT_A_DISH = _set("""
@@ -487,7 +622,7 @@ _NOT_A_DISH = _set("""
     that is which more less option alternative similar it this se ho jo dusra doosra alag same but
     also bit little thoda on in from there here cart my order food ones delivered arrives comes
     please to eat hai ka ki ke ko main mein kisi swap change isko usko ise use iski uski inki unki inko unko
-    iske uske inka yeh ye wo woh last one's
+    iske uske inka yeh ye wo woh last one's starter starters appetizer appetizers appetiser mains
 """)
 _NOT_A_DISH |= {k for w in _NOT_A_DISH for k in dish_key(w)}  # also as dish_key leaves them ("arrive")
 

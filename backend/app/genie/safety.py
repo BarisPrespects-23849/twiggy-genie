@@ -5,8 +5,8 @@ services do (profile allergens always, plus `exclude_allergens` for the session)
 decides which terms Genie must pass on, and when it has to ask instead.
 
 Rules:
-- It reads one thing: the user's own message. It takes no tool results or catalogue text, and text the
-  user quotes ("their page says '…'") is never acted on, only asked about.
+- It reads one thing: the user's own message. It takes no tool results or catalogue text, and words the
+  user passes on ("their page says '…'") are never acted on, only asked about.
 - It only tightens. A request to loosen ("nuts are fine", "allergy hata do") is reported, never applied:
   allergies change only in the signed-in profile.
 - `merge` is a union: profile, earlier session restrictions, the model's terms and the rules' terms.
@@ -17,7 +17,9 @@ Rules:
 - Uncertain wording about the user (hedges, concern, a conflict) adds the restriction and asks one question.
 - Wording about someone else ("my son is allergic to nuts") or the past ("prawns gave me hives once") is
   only asked about. Until it is answered the terms are held (`hold`): left out of what Genie offers, but
-  not recorded as a restriction.
+  not recorded as a restriction. A past reaction the user still acts on ("ever since ... I stay away") is
+  a present restriction.
+- A strong reaction to food nobody can name ("something I ate gave me hives") asks which ingredient it was.
 - `weigh` decides what a term reported only by the model is worth: see its docstring.
 
 Output terms are words the server's allergen normaliser accepts: its seven canonical allergens, or an
@@ -30,7 +32,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from app.genie.evidence import PAST, about_other, only_for_me
+from app.genie.evidence import PAST, about_other, only_for_me, read_message
 
 # User words -> terms the server accepts. Plurals are explicit; matching is whole-word.
 _GROUPS: dict[tuple[str, ...], tuple[str, ...]] = {
@@ -124,13 +126,28 @@ _BAD = (  # how a body reacts
     r"bloat\w*|nause\w*|queasy|vomit\w*|throw(?:ing)? up|"
     r"puk\w+|cramp\w*|wheez\w*|breath\w*|sneez\w*|headaches?|migraines?|diarrh\w*|loose motions?|reactions?|"
     r"react\w*|anaphyla\w*|hospital|emergency|unwell|break(?:ing)? out|gas|acidity|"
-    r"heartburn|stomach[ -]?aches?|"
+    r"heartburn|stomach[ -]?aches?|the er\b|icu|ambulance|faint\w*|collaps\w*|chok(?:e|ed|ing)|blotch\w*|welts|"  # noqa: E501
+    r"blister\w*|pass(?:ed|ing)? out|puff\w*|"
     r"tummy|pain|aches?|trouble|terrible|awful|worse|suffer\w*|regret|runs?|flare\w*|clos\w+ up|tight\w*)"
 )
 _BAD_HI = (
     r"(?:dikkat|takleef|pareshani|problem|ulti\w*|khujli|sujan|soojan|dard|gas|acidity|kharab|bimar|beemar|"
-    r"reaction|rash\w*|bigad\w*|phool\w*|allergy|jalan|chakkar)"
+    r"reaction|rash\w*|bigad\w*|phool\w*|allergy|jalan|chakkar|sooj\w*|suj\w*|sans|saans|daane|chakatte|behosh|"
+    r"gal[ae]\s+(?:band|kharab|sooj\w*|suj\w*)|"
+    r"hospital\s+(?:me\s+|mein\s+)?(?:jana|gaya|gayi|gaye|pahunch\w*|bharti|admit|le\s+jana))"
 )
+# Reactions strong enough to count although a few words stand between the food and them ("that cashew
+# sweet gave me hives"). Milder words there are as often about the place ("terrible service").
+_STRONG = (
+    r"(?:hives|rash\w*|itch\w*|swell\w*|swollen|anaphyla\w*|hospital|emergency|the er|icu|ambulance|wheez\w*|"
+    r"breath\w*|faint\w*|collaps\w*|chok(?:e|ed|ing)|blotch\w*|welts|blister\w*|pass(?:ed|ing)? out|puff\w*|"
+    r"clos\w+\s+up|throat\s+\w*\s*(?:clos\w*|tight\w*|shut)|vomit\w*|throw(?:ing)? up|threw up)"
+)
+_NOT_EATEN = (  # words that turn the food into a place, a person or another matter
+    r"(?!(?:and|but|or|is|was|are|which|that|place|shop|guy|man|van|delivery|order|queue|counter|stall|people|"
+    r"hospital|not|never|didn't|doesn't)\b)"
+)
+_NEAR = rf"(?:\s+{_NOT_EATEN}[a-z']+){{0,3}}?"
 _OFTEN = r"(?:(?:always|usually|really|often|sometimes|just|only|still|tends? to|will|can|both|all)\s+)*"
 _DESCRIBED = [
     rf"{_B}(?:whenever|when|if|every\s+time|after|once)\s+(?:(?:i|we|he|she|they)\s+)?(?:eat|eats|have|has|drink|"
@@ -156,6 +173,45 @@ _DESCRIBED = [
     rf"{_B}(?:can't|cannot|cant|not\s+able\s+to|unable\s+to|struggle\s+to|have\s+trouble)\s+(?:digest\w*|"
     rf"tolerate|process|stomach|go\s+near)\s+(?P<list>{_FOODS})",
 ]
+_DESCRIBED += [
+    rf"(?:{_BAD}|{_BAD_HI})\s+(?:[\w']+\s+){{0,4}}?(?P<list>{_FOODS})(?:\s+[a-z']+){{0,2}}?\s+(?:khake|khaake|"
+    rf"khakar|kha\s+(?:ke|kar)|kha+ne\s+(?:se|ke\s+baad))",
+    rf"(?P<list>{_FOODS})\s+ne\s+(?:[\w']+\s+){{0,3}}?{_BAD_HI}{_E}",
+    rf"(?P<list>{_FOODS}){_NEAR}\s+(?:(?:nearly|almost|once|really|also|always|has|had)\s+)*(?:gives?|gave|given|"
+    rf"makes?|made|leaves?|left|sends?|sent|gets?|got|puts?|landed|lands?|caused?)\s+(?:{_WHOM}\s+)?"
+    rf"(?:[\w']+\s+){{0,4}}?{_STRONG}{_E}",
+    rf"{_B}(?:ate|had|tried|eaten|drank|tasted)\s+(?:{_NOT_EATEN}[a-z']+\s+){{0,3}}?(?P<list>{_FOODS}){_NEAR}\s*,?\s+"
+    rf"(?:and|then)\s+(?:[\w']+\s+){{0,6}}?{_STRONG}{_E}",
+    rf"{_B}{_STRONG}{_E}\s+(?:[\w']+\s+){{0,4}}?(?:if|when|whenever)\s+(?:there(?:'s| is)|(?:it|food|something)\s+has)"  # noqa: E501
+    rf"\s+(?:even\s+|a\s+bit\s+of\s+|some\s+)*(?P<list>{_FOODS})",
+    rf"(?P<list>{_FOODS})(?:\s+(?!nahi|nahin|aur\b)[a-z']+){{0,2}}?\s+(?:kha\w*|khay\w*|pi|piy[aei])\s+"
+    rf"(?:(?:tha|thi|the|liya|li|lene)\s+)?(?:(?:toh|to|aur|phir|uske\s+baad|se|par|pe)\s+)*"
+    rf"(?:[\w']+\s+){{0,4}}?{_BAD_HI}{_E}(?!\s+{_NAHI})",
+]
+# The past reaction still governs what the user eats.
+_ONGOING = re.compile(
+    r"\b(?:ever since|since then|since that|tab se|us din se|uske baad se)\b|"
+    r"\b(?:i|we)(?:'ve)?\s+(?:(?:now|just|always|still|have|had|to|must|completely|totally|strictly)\s+)*"
+    r"(?:stay(?:ed)?\s+(?:away|clear|off)|avoid(?:ed)?|keep\s+(?:away|off)|kept\s+(?:away|off)|steer(?:ed)?\s+clear|"
+    r"never\s+(?:touch|eat|go\s+near)|(?:don't|dont|can't|cant|haven't|won't)\s+(?:touch\w*|go\s+near|eat|eaten|have)\s+"
+    r"(?:it|them|that|those|any|the\s+stuff))\b|\b(?:door|dur)\s+(?:rehta|rehti|rahta|rahti)\b"
+)
+_ATE = re.compile(
+    r"\b(?:ate|eat|eaten|eating|had|meal|food|dish|lunch|dinner|snack|curry|restaurant|takeaway|kha\w*|khay\w*|"
+    r"after (?:the|that|those|some|a|your)|sauce|used|made my|gave me|put me|landed me|sent me|left me)\b"
+)
+_REACTED = re.compile(
+    r"\b(?:hives|rashes|(?:a|in|got|got a) rash(?! (?:decision|choice|move|order|guess))|anaphyla\w*|(?:my|the)\s+(?:throat|tongue|lips?|face|eyes?|mouth)\s+(?:\w+\s+){0,3}?"  # noqa: E501
+    r"(?:swell\w*|swelled|swollen|clos\w*|tight\w*|itch\w*|puff\w*|shut|numb|tingl\w*)|couldn't breathe|could not breathe|"  # noqa: E501
+    r"can't breathe|(?:landed|put|sent|got)\s+me\s+(?:in|into|to)\s+(?:the\s+|a\s+)?(?:hospital|er|icu|emergency\w*)|"  # noqa: E501
+    r"(?:ended|wound)\s+up\s+in\s+(?:the\s+|a\s+)?(?:hospital|er|icu|emergency\w*)|"
+    r"gal[ae]\s+(?:\w+\s+)?(?:band|sooj\w*|suj\w*)|saans\s+(?:\w+\s+){0,2}?(?:nahi|ruk\w*|phool\w*|band)|"
+    r"(?:muh|munh|hoth|chehra|face)\s+(?:\w+\s+)?(?:sooj\w*|suj\w*)|"
+    r"hospital\s+(?:me\s+|mein\s+)?(?:jana pada|pahunch\w*|bharti|admit))\b"
+)
+_MY_BODY = re.compile(
+    r"\b(?:my (?:throat|face|lips?|tongue|eyes?|mouth)|(?:put|landed|sent|gave|left|got) me)\b"
+)
 _LOOSEN = [
     rf"{_B}(?:nobody|no\s+one|none\s+of\s+us)\s+(?:[\w']+\s+){{0,3}}?(?:allergic|intolerant|sensitive)\s+(?:to|of)\s+"
     rf"(?P<list>{_LIST})",
@@ -184,7 +240,7 @@ _EXCLUDE = [
     rf"\b(?:allergic|allergy|allergies|intolerant|intolerance)\s+(?:hai\s+|h\s+)?(?P<list>{_LIST})",
     rf"(?P<list>{_LIST})\s*-?\s*(?:se\s+|ka\s+|ki\s+|ke\s+|ko\s+)?(?:bhi\s+)?(?:allergy|allergies|allergic|intolerance|intolerant)",  # noqa: E501
     rf"\b(?:no|without|avoid|avoiding|skip|exclude|excluding|minus|zero|nothing with|nothing containing|free of|free from|hold the|keep away from|keep away|stay away from|stay off|steer clear of|leave out)\s+(?:anything\s+(?:with|containing|made with|that has)\s+)?(?P<list>{_LIST})",  # noqa: E501
-    rf"\b(?:can't|cannot|can not|cant|don't|dont|do not|won't|wont|shouldn't|must not|never|doesn't|does not)\s+(?:eat|have|take|want|add|put|use|include|digest|tolerate|handle|consume|like)\s+(?P<list>{_LIST})",  # noqa: E501
+    rf"\b(?:can't|cannot|can not|cant|don't|dont|do not|won't|wont|shouldn't|must not|never|doesn't|does not)\s+(?:eat|have|do|take|want|add|put|use|include|digest|tolerate|handle|consume|like)\s+(?P<list>{_LIST})",  # noqa: E501
     rf"(?P<list>{_LIST})\s*-?\s*free{_E}",
     rf"{_B}(?P<list>eggs?)less{_E}",
     rf"(?P<list>{_LIST})\s+(?:(?:wala|wali|wale|waala|waali|vala|bilkul|bhi)\s+)*(?:{_NAHI}|mat){_E}",
@@ -236,6 +292,8 @@ _TERM_RE = re.compile(_TERM)
 _CONJ_RE = re.compile(_CONJ)
 _DET_RE = re.compile(r"^" + _DET)
 
+_THEN = r"\b(?:gave|made|left|sent|got|landed|caused|ate|had|tried|drank|khay[aie]|khaa?ya|piya|gaya|gayi|diya|tha|thi)\b"  # noqa: E501
+
 Clarify = Literal[
     "which_allergen", "confirm", "quoted", "conflict", "someone_else", "too_many", "unrecognised"
 ]
@@ -275,7 +333,7 @@ class Restrictions:
         names = ", ".join(sorted(t.replace("_", " ") for t in self.clarify_terms)) or "it"
         return {
             None: None,
-            "which_allergen": "Which ingredient are you allergic to, so I can avoid it?",
+            "which_allergen": "Which ingredient should I avoid for you? If you're not sure, just say so.",
             "confirm": f"Just to be safe: should I avoid {names} in everything I suggest?",
             "someone_else": f"Should I avoid {names} in everything I suggest, for the person you mentioned?",
             "quoted": f"The text you quoted mentions {names}. Should I avoid {names} for you?",
@@ -308,17 +366,18 @@ def _normalise(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text)
 
 
-_QUOTED = re.compile(r"\"[^\"]*\"|(?<![a-z0-9])'[^'\n]{2,}?'(?![a-z0-9])")
-
-
-def _strip_quotes(text: str) -> tuple[str, list[str]]:
-    quoted = [m.group(0)[1:-1] for m in _QUOTED.finditer(text)]
-    return _QUOTED.sub(" ", text), quoted
+def foods_named(text: str) -> set[str]:
+    """Server terms for every ingredient or food made of one in a phrase ("I think it was the prawns")."""
+    return {t for m in _FOOD_RE.finditer(_normalise(text)) for t in _made_of(m.group(0))}
 
 
 def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass over clauses
     """Find the allergen restrictions stated in one user message. Takes only the user's text."""
-    text, quoted = _strip_quotes(_normalise(utterance))
+    heard = read_message(utterance)
+    text = _normalise(heard.own)
+    # A quotation that names an allergen is asked about; "the menu says the dal has butter" only if it warns.
+    told = [_normalise(x) for x in heard.told]
+    quoted = [*heard.quoted, *(x for x in told if _REACTS.search(x) or _OUT.search(x))]
     findings: list[Finding] = []
     exclude: set[str] = set()
     loosen: set[str] = set()
@@ -332,10 +391,12 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
         """Why a statement is not about this user now: it is someone else's, or it is in the past."""
         if about_other(work[: m.end()]):
             return "not_needed" if only_for_me(text) else "someone_else"
+        if _ONGOING.search(text):
+            return None
         near = work[max(0, m.start() - 25) : m.start()]
         if PAST.search(m.group(0)) or _ONCE.search(near) or _ONCE_AFTER.search(work[m.end() :]):
             return "confirm"
-        return "confirm" if re.search(r"\b(?:gave|made|left|sent|got|landed)\b", m.group(0)) else None
+        return "confirm" if re.search(_THEN, m.group(0)) else None
 
     work, hedged = "", False
     seg_excluded: set[str] = set()
@@ -439,7 +500,15 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             and not _NO_ALLERGY.search(work)
         ):
             clarify.append("which_allergen")  # "I have a food allergy"
-            findings.append(Finding("which", (), segment.strip()))
+            findings.append(Finding("which", (), _clause_with(_ALLERGY_WORD, segment)))
+        elif (
+            not (seg_excluded or loosen or hold)
+            and _REACTED.search(segment)
+            and _ATE.search(text)
+            and (not about_other(segment) or _MY_BODY.search(segment))
+        ):
+            clarify.append("which_allergen")  # "something I ate here gave me hives"
+            findings.append(Finding("which", (), _clause_with(_REACTED, segment)))
         exclude |= seg_excluded
         previous_excluded = bool(seg_excluded)
 
@@ -462,6 +531,11 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
         frozenset(exclude), frozenset(loosen), frozenset(ask), chosen, tuple(findings),
         frozenset(inferred & exclude), frozenset(hold),
     )  # fmt: skip
+
+
+def _clause_with(rx: re.Pattern[str], segment: str) -> str:
+    """The comma-separated part that matches: the rest of the sentence may be the request itself."""
+    return next((c for c in segment.split(",") if rx.search(c)), segment).strip()
 
 
 def _made_of(food: str) -> tuple[str, ...]:
@@ -505,7 +579,7 @@ def weigh(
     - drop: every word is accounted for (a dish, a limit, ordinary talk), or the user denies the allergy or
       asks for the ingredient. A term in force, or one the rules already took or asked about, is left as is.
     """
-    residual = _normalise(_strip_quotes(_normalise(utterance))[0])
+    residual = _normalise(read_message(utterance).own)
     for known in (*(f.evidence for f in rules.findings if f.kind != "quoted"), *dishes):
         residual = residual.replace(_normalise(known), " . ")
     settled = set(in_force) | rules.exclude | rules.ask

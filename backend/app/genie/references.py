@@ -50,6 +50,19 @@ def resolve_selection(message: str, count: int) -> int | None:
     return index if 0 <= index < count else None
 
 
+def order_named(question: str, names: list[str]) -> list[int]:
+    """The positions in `names`, in the order the question mentions them ("the biryani or the raita?"). A
+    name counts by a word it does not share with the others."""
+    said = _words(question)
+    found: list[tuple[int, int]] = []
+    for i, name in enumerate(names):
+        others = {w for j, x in enumerate(names) if j != i for w in _words(x)}
+        at = [said.index(w) for w in _words(name) if w not in others and w in said]
+        if at:
+            found.append((min(at), i))
+    return [i for _, i in sorted(found)]
+
+
 def is_remove_last(message: str) -> bool:
     return bool(_REMOVE_LAST.match(normalise(message)))
 

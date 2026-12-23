@@ -132,6 +132,7 @@ class Conversation:
     # "quantity": n} - the chosen option joins these lines (which were already resolved and checked).
     pending_order: dict[str, Any] | None = None
     pending_safety: list[str] = field(default_factory=list)  # terms asked about ("should I avoid egg?")
+    ingredient_asked: int = 0  # times Genie asked which ingredient caused a reaction, without an answer
     # Terms asked about and not answered yet: left out of every search and blocked at the preview, but not
     # recorded as a restriction (never sent to the cart's limits or the user's other chats).
     unconfirmed: list[str] = field(default_factory=list)
