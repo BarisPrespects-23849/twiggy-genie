@@ -62,9 +62,9 @@ Not passed on: a short quoted name (`add the "masala dosa"`), the user quoting t
 | Class | Example | What Genie does |
 |---|---|---|
 | **Stated** | "allergic to peanuts", "moongfali se allergy hai", "gluten free" | Avoids it: "Noted: I'll avoid peanut from now on" |
-| **Inferred** (a reaction or a condition is described) | "coeliac here", "prawns give me hives", "doodh hazam nahi hota" | Avoids it, and says it was understood: "From what you said, I'll avoid gluten from now on" |
+| **Inferred** (a reaction or a condition is described) | "coeliac here", "prawns give me hives", "anything with cashews and my throat closes up", "doodh hazam nahi hota" | Avoids it, and says it was understood: "From what you said, I'll avoid gluten from now on" |
 | **Uncertain** | "prawns might be a problem", "my flatmate has a peanut allergy and we're sharing", "I was allergic to egg as a kid" | Asks one question. Until it is answered the ingredient is left out of every search |
-| **Reaction, no ingredient named** | "something I ate here gave me hives" | Asks which ingredient before offering anything. If the user doesn't know, Genie suggests nothing by itself. It shows lists the user asks for, with a warning, and adds a dish only after a yes to that very dish (Phase 4E.4) |
+| **Reaction, no ingredient we recognise** | "something I ate here gave me hives", "kiwi and my throat closes up" | Asks which ingredient before offering anything. If the user doesn't know, Genie suggests nothing by itself. It shows lists the user asks for, with a warning, and adds a dish only after a yes to that very dish (Phase 4E.4) |
 | **Mentioned only** | "peanut chikki please", "extra cheese" | Not an allergy |
 | **Denied** | "no nut allergy", "peanuts don't bother me" | Not an allergy. A restriction already in force stays |
 

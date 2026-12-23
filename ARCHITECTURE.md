@@ -757,6 +757,17 @@ The cost is less flexibility for unusual phrasings. The live behaviour of this d
 
 The architecture is unchanged: deterministic first, code plans the calls, the guard checks every call, and the server enforces everything again. Phase 4C.1 closed the gaps listed in 4C.
 
+### One more dish with a cart open
+
+A new cart costs the user what they already chose, so it is the last resort:
+
+1. Genie searches the cart's own restaurant first, with the same words, restrictions and limits. If the dish is there, it is added. Several kinds: Genie asks among that restaurant's dishes.
+2. If it would break the total the user stated, Genie looks for a cheaper portion of the same dish there. If there is none, it says so. It never offers a new cart as a way around a limit.
+3. Only if the restaurant doesn't have a dish that fits does Genie name another one, say why, and ask.
+4. "From another restaurant", or a restaurant named by the user, skips step 1 and still needs a yes.
+
+**The cart can change meanwhile** (cart buttons, another client). If the server says that it holds another restaurant's food, Genie reads it and chooses once more. A yes to a new cart covers only the cart it was asked about: `_switch` compares the lines first and asks again if they differ. One gap remains: a change in the moment between that check and the replacement is not seen, because `add_to_cart` takes no cart version.
+
 ### Several dishes in one message
 
 `_order_many` handles up to 4 dishes (`MAX_ITEMS`) and up to 20 of each (`MAX_QUANTITY`). More is asked about, never capped silently. For "two idli sambar and a medu vada":
@@ -997,6 +1008,7 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 - **Common edits need no model.** `_said_edit()` handles count changes, removals and "one more" when the whole message is one edit and points to exactly one cart line. Anything less clear goes to the model or gets a question.
 - **Repeated orders.** `_already_there()` re-reads the cart before it says a dish is already in it, because another device may have changed the cart.
 - **Unnamed reactions are state.** `Conversation.ingredient_asked` keeps the question open for up to two turns. It has a default, so stored conversations need no migration.
+- **Warnings nobody can place.** `scan()` ends with `_unread_warning()`: a bodily reaction that no pattern has explained is asked about, with the ingredient beside it if one is named. Such a question comes before any yes, no or "I guess so" in the same message, and drops the waiting order. The remaining gap is a reaction described without the words we know for one; there, the model's reading is the only signal.
 - **Known limit:** attribution is recognised by English and Hinglish patterns. The server's rules don't depend on it.
 
 ## Genie: a second provider (Phase 4E.3)
