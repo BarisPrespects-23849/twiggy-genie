@@ -29,9 +29,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie orchestrator (Phase 4C): conversation state machine, English and Hinglish references, one clarifying question, guarded MCP tool calls, consent and approvals in code, failover, structured events | ✅ Built; tested only with mock models against a real local MCP server (no live model calls in 4C). Committed locally |
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
-| Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built, and measured live with 28 Groq requests ([below](#phase-4e3-groq-benchmark-2026-12-22)). Genie still uses Gemini only |
+| Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built, and measured live with 28 Groq requests ([below](#phase-4e3-groq-benchmark-2026-12-22)). Genie uses Gemini only unless routing is switched on |
 | Corrections after the benchmark (Phase 4E.3B): reported text, browsing versus ordering, cart edits, described reactions | ✅ Built and tested offline ([below](#phase-4e3b-corrections-after-the-groq-benchmark-offline-only)). The changed prompt has not been measured with a real model |
-| Automatic provider routing (Phase 4E.4) | ⏳ Planned: [docs/phase-4e4-routing-plan.md](docs/phase-4e4-routing-plan.md) |
+| Automatic provider routing (Phase 4E.4): Groq when Gemini is slow or down, at most 15 s per message, circuit breakers | ✅ Built and tested offline, **off by default** ([below](#phase-4e4-provider-routing-offline-only)). Not yet run with real models |
 | Genie web app (Next.js) | ⏳ After 4E.4 |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
@@ -62,7 +62,8 @@ Genie is a conversation engine in `backend/app/genie/agent.py`. It talks to the 
 - The cap is **4 provider requests per turn**, counting every fallback attempt. Extraction uses 1 (2 if the first model fails). An open question uses the bounded assist loop: at most 3 steps per model, restarting afresh on the fallback model, within the same cap of 4.
 - Each request has a 20-second timeout. The client must have `max_retries=0` (Genie refuses one that retries by itself), so a retry is always a visible fallback.
 - Per turn: at most 12 tool calls and 90 seconds.
-- Overload, exhausted quota, timeouts and malformed output fail over to the second model, then degrade to a plain message while deterministic actions (yes/no, numbers, "make it two", track, cancel) keep working.
+- Overload, exhausted quota, timeouts and malformed output fail over to the second model, then degrade to a plain message while deterministic actions (yes/no, numbers, "make it two", checkout, track, cancel) keep working. If a model refuses a message, no other model is asked.
+- **With routing on** (`GENIE_FALLBACK_MODEL`), one reading takes at most 15 seconds: Gemini first, Groq's GPT-OSS 120B if Gemini fails or hasn't answered after 8 seconds. The first valid answer is used. Messages may then be processed by Google or Groq.
 - A mutation that times out is never resent: Genie reads the cart or the order to find out what happened. On fallback, reads may repeat; an add never does.
 - Turns in one conversation are serialised, and a repeated message id returns the earlier reply.
 
@@ -271,7 +272,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-1,426 tests pass (2026-12-22), 122 of them added in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 804 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,556 tests pass (2026-12-23), 130 of them added in Phase 4E.4 (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 869 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -546,6 +547,7 @@ The messages name the problem, never the value.
 | `SIM_SPEED`, `EVAL_TOKEN_ENABLED`, rate limits | optional | Defaults: `1`, `true`, 20/min and 120/min per client IP |
 | `GENIE_LLM_ENABLED`, `GEMINI_API_KEY` | optional | Genie uses a model only when both are set (default off: deterministic replies only). Mark the key **sealed** |
 | `CHAT_MESSAGES_PER_MINUTE` | optional | Per signed-in user; default 20 |
+| `GENIE_FALLBACK_MODEL`, `GROQ_API_KEY` | optional | Provider routing, on only when both are set. Use `openai/gpt-oss-120b`. Mark the key **sealed**. The time limits (`GENIE_READ_DEADLINE_S` and others) are explained in `.env.example` |
 | `GENIE_MCP_URL` | optional | Where Genie calls `/mcp` in-process; default `http://127.0.0.1:8000/mcp`. A custom `MCP_ALLOWED_HOSTS` must keep `127.0.0.1:*` |
 
 Do **not** set `PORT` (Railway injects it), `DATABASE_URL_DIRECT` (migrations are not run from Railway) or `ALLOW_REMOTE_DATABASE`.
@@ -712,6 +714,25 @@ With correct scripted answers, all 13 cases pass for the model alone and 12 with
 - One run of 13 cases is a small sample, and Gemini has not run these cases.
 
 [Full analysis](evals/results/2026-12-22-phase4e3-bench-live-analysis.md) · [plan](docs/phase-4e3-groq-benchmark-plan.md)
+
+### Phase 4E.4: provider routing (offline only)
+
+In live run 2, one user waited 33 seconds to read that the model was unavailable. With routing on, a message is read within 15 seconds or Genie says that it can't.
+
+Gemini's and Groq's recorded answer times, replayed on a virtual clock:
+
+| | Median wait | Longest wait | Requests per message | Not read |
+|---|---|---|---|---|
+| Gemini only | 3.9 s | 38.4 s | 1.08 | 0.5% |
+| Routed, 6 messages a minute | 3.8 s | 9.2 s | 1.18 | 0 of 90 |
+| Gemini down, 2 messages a minute | 1.0 s | 2.4 s | 0.98 | 16% |
+
+- Only the reading of a message is ever sent twice, never an action. In 12 failure modes, a whole order had exactly one effect in the database.
+- All 18 regular dry evaluations give the same results as before. With routing on, the official set stays at 40/40 with the scripted models. 0 violations everywhere.
+- **In a long Gemini outage, Groq's free plan is the limit:** about 3 requests a minute and 75 a day, for all users together. After that, Genie falls back to its rules and says so.
+- Work on this found a serious older bug: 10 open chat streams stopped the whole API. It is fixed, and was never deployed.
+
+[Results and what is not measured](evals/results/2026-12-23-phase4e-4-routing-offline.md) · [how it works](ARCHITECTURE.md#genie-choosing-between-providers-phase-4e4) · [live verification plan](docs/phase-4e4-live-verification-plan.md)
 
 ### Phase 4E.3B: corrections after the Groq benchmark (offline only)
 
@@ -890,6 +911,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | 4E.3: Groq preparation | Read Groq's current documentation and SDK source, wrote the adapter, shared deadlines, model health and a frozen 13-case comparison, and tested them on mocked responses through the real SDK. Added a secret-scan rule for Groq keys, because the default rules missed one that stands alone. | The team set the scope: no live requests, no automatic routing yet, nothing committed before review. |
 | 2026-12-22 | 4E.3: live Groq benchmark | Ran the frozen comparison once (28 of 30 approved requests), locked the raw report, replayed the one safety failure offline through the real Genie, and recommended a fallback. The replay showed that the plan had understated that gap; the plan now says so. | The team approved the run after confirming the free plan and the limits. No fixes before the team's review. |
 | 2026-12-22 | 4E.3B: corrections after the benchmark | Separated the user's words from quoted and reported ones, made common cart edits model-free, widened the reaction rules, turned the benchmark into regression tests, and replayed the captured answers. Wrote the 4E.4 plan. | The team chose the four corrections and the fallback model. No live requests, nothing committed before review. |
+| 2026-12-23 | 4E.4: provider routing | Wrote the router, circuit breakers, shared quotas and time limits, the rules for an allergy nobody can name, and 130 tests. Checked the tests by breaking the code on purpose in 22 ways. Found and fixed the bug that let 10 open chats stop the API. Wrote the live verification plan. | The team chose the models, the 8 and 15 seconds, and that routing stays off until a live check. No live requests, nothing committed before review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -996,6 +1018,13 @@ Mistakes the AI made and corrected during the 4D hardening pass:
 - A new recovery test expected one approval token for a ₹2,860 order; there are two (over budget **and** above ₹2,000), which is the server being right.
 - Another test aged a `genie` token by moving only `expires_at`; a database CHECK requires expiry after creation, so the test now moves both.
 - A statement-count run showed 18 events instead of 17. It was test cross-talk (an earlier test leaves the shared mock model marked unavailable, so the turn fails over), not a behaviour change; the bound is written per event so it holds either way.
+
+Mistakes the AI made and corrected during Phase 4E.4:
+
+- **An improvement dropped a reassurance.** When an unread message ended a waiting order, the reply no longer said that the cart is saved. An existing test caught it in the full run.
+- The first tests could not see a request that ignores its own time limit, because in the simulation every request stopped exactly on time. Deliberately broken code showed the gap.
+- The first replay used Groq answer times typed in by hand. It now reads the recorded ones.
+- The plan said the tests must show no change with routing off. That was too simple: four behaviours changed on purpose, and the plan now names them.
 
 Mistakes the AI made and corrected during Phase 4E.3B:
 

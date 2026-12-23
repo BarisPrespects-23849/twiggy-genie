@@ -736,7 +736,9 @@ The server enforces all of these rules again. The guard exists so that a confuse
 
 | Failure | Response |
 |---|---|
-| Model overload, exhausted quota, rate limit, timeout (20 s per request), malformed or invalid output, unexpected exception | Fail over to the second model; if both fail, a plain "I couldn't understand that just now" while deterministic actions keep working. An `auth` error is not failed over. |
+| Model overload, exhausted quota, rate limit, timeout (20 s per request), malformed or invalid output, unexpected exception | Fail over to the next model; if none helps, Genie says it can't understand new requests right now, and deterministic actions keep working. An `auth` error rules out that provider only. With routing on, [Phase 4E.4](#genie-choosing-between-providers-phase-4e4) decides who is asked and when. |
+| The model refuses the message | Final. No other model is asked. |
+| No model could read a message while an order was waiting for a yes | The waiting confirmation is dropped, because the message may have been a change. "checkout" shows the order again. |
 | Tool timeout or transport error on a mutation | Never resent. Genie reads `view_cart` (or `track_order`) and tells the user what actually happened. |
 | Budget exhausted (12 tool calls, 4 model calls, 3 assist steps, 90 s per turn) | The turn stops with a plain message; the cart and the conversation stay as they were. |
 | A cart change refused by the server | "Nothing changed", and the still-valid cart is previewed again. |
@@ -809,10 +811,10 @@ The 4C text said both "one model call per turn" and "4 model calls per turn". Bo
 
 | Limit | Value |
 |---|---|
-| Extraction requests for a parseable message | 1 (2 if the primary fails over) |
+| Extraction requests for a parseable message | 1 (2 if the primary fails over; with routing on, at most 3) |
 | Provider requests per turn, all purposes, every fallback attempt included | **4** (`max_model_calls`) |
 | Assist loop (open questions only) | at most 3 steps per model; on failure it restarts afresh on the fallback model, inside the same cap of 4 |
-| Timeout per provider request | 20 s (`model_timeout_s`; the blocking SDK call runs in a worker thread, abandoned on timeout) |
+| Timeout per provider request | 20 s (`model_timeout_s`; the blocking SDK call runs in a worker thread, abandoned on timeout). With routing on: 15 s for the whole reading, 25 s for an open question |
 | Client retries | must be 0: `Genie` refuses an `LLMClient` with `max_retries` set, so a retry is always a visible fallback |
 | Per turn | 12 tool calls, 90 s |
 
@@ -999,21 +1001,88 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 
 ## Genie: a second provider (Phase 4E.3)
 
-Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app still uses Gemini only. Choosing between providers automatically is Phase 4E.4 ([plan](docs/phase-4e4-routing-plan.md)).
+Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app uses Gemini only, unless routing is switched on ([Phase 4E.4](#genie-choosing-between-providers-phase-4e4)).
 
 | Part | What it does |
 |---|---|
 | `providers/groq.py` | Everything specific to Groq: strict schemas, tool-call ids, reasoning settings, error classes, rate-limit headers |
 | `providers/dispatch.py` | Sends a request to the provider that serves its model. Never picks the model |
 | `deadline.py` | A time limit that several requests can share, and that can be cancelled |
-| `health.py` | Per model: outcomes, latency, tokens, list-price cost, and an open, probing or closed circuit. It observes; nothing routes on it yet |
+| `health.py` | Per model: outcomes, latency, tokens, list-price cost, and an open, probing or closed circuit. The router consults it; without routing it only observes |
 | `models.py` | Provider, limits, prices and reasoning defaults of each model |
 
 - **Two layers check an answer.** Groq's strict mode is a convenience. The same local validation runs on every provider's answer, and `_check_intent` then weighs it against the user's words. A tool call with broken arguments, or for a tool that was not offered, is a `malformed` error and never reaches the guard.
-- **A late answer can't act.** A worker thread can't be killed, so `LLMClient` checks the deadline again when the answer arrives. If the turn has moved on, the tokens are counted and the answer is discarded as `late`. The abandoned request itself ends at the provider timeout, not at once.
+- **A late answer can't act.** A worker thread can't be killed, so `LLMClient` checks the deadline again when the answer arrives. If the turn has moved on, the tokens are counted and the answer is discarded: as `late` if its time ran out, as `cancelled` if another answer won. The abandoned request itself ends at the provider timeout, not at once.
 - **Nothing is repeated.** SDK retries are off for both providers. Failing over repeats a reading or a lookup, never a cart change.
 - **Nothing private gets out.** Groq's error messages can quote the organisation id or the model's output, so errors keep only the status and code. Reasoning is not requested, and dropped if it arrives. The SDK's debug logging and base-URL variables are overridden.
 - **Limits belong to the account.** They are settings (`GROQ_RPM`, `GROQ_RPD`, `GROQ_TPM`, `GROQ_TPD`). For Groq we also reserve the longest possible answer against the token limits, so we wait rather than get refused.
+
+## Genie: choosing between providers (Phase 4E.4)
+
+Off by default. `GENIE_FALLBACK_MODEL=openai/gpt-oss-120b` plus `GROQ_API_KEY` turns it on. Without either, Genie uses Gemini alone, one model after the other. Tested only with mocked providers so far.
+
+```mermaid
+flowchart TD
+  M[Message the rules can't settle] --> P[Ask Gemini 3.5 Flash-Lite]
+  P -- valid answer --> W[One reading]
+  P -- "fails, or its answer is invalid" --> G[Ask GPT-OSS 120B on Groq]
+  P -- "no answer after 8 s" --> B[Ask Groq too, keep both]
+  B -- first valid answer --> W
+  G -- valid answer --> W
+  G -- "fails, 4 s or more left" --> L[Ask Gemini 3.1 Flash-Lite]
+  L -- valid answer --> W
+  P & B & G & L -- "15 s are over, or no model is left" --> D[Rules only, and Genie says so]
+  P & B & G & L -- "a model refuses" --> R[Stop. No other model is asked]
+  W --> C[Genie's own checks, then the plan, then MCP tools]
+```
+
+**Why two answers can't cause two actions**
+
+- Only the reading of a message is sent twice. A reading has no tools and changes nothing.
+- `Router.read` returns one validated answer or none. Planning starts after it has returned, so a losing answer has nothing to reach.
+- A losing answer is cancelled if it was not sent yet. Otherwise it is discarded on arrival, and its tokens are counted.
+- After any call that changes something, `_Turn.mutated` is set, and that turn never has two requests out at once.
+- An open question, which does use tools, has one request out at a time. A new model starts from the user's message, and only if nothing was added.
+
+**Circuits** (`health.py`)
+
+| What happened | Effect on that model |
+|---|---|
+| 2 capacity failures in a row: overload, rate limit, too late | Rests for 60 s |
+| 3 unusable answers in a row, or overtaken 3 times in a row | Rests for 60 s |
+| Daily quota used up | Rests for 1 hour |
+| Key rejected | All models of that provider rest for 1 hour |
+| The rest is over | Exactly one real request tests it. Success closes the circuit; another capacity failure doubles the rest, up to 10 minutes |
+| Lost a race | Nothing. It is not a failure |
+
+**Quotas** (`pacing.py`). Checking and reserving a slot is one step under a lock, so users can't exceed a limit together. A request that is given up before it is sent returns its slot; one that was sent keeps it. A model without a free slot is skipped rather than waited for. Only if every model is out or busy does Genie wait briefly for a slot.
+
+**Bounds.** At most 3 requests for one reading and 4 for one turn, 4 early second requests at a time in the process, and 32 model threads in a pool of their own, so a hanging provider can't take the threads that serve the API.
+
+**The same rules for every provider.** Whoever answers, the answer goes through `parse`, `_check_intent`, `ToolGuard` and the MCP server. Neither provider ever receives a confirmation id, an approval token or a credential.
+
+### An allergy nobody can name
+
+"Something I ate here gave me hives", and the user doesn't know what it was. No dish can be checked for that.
+
+- Genie suggests nothing by itself: no picks, alternatives or swaps.
+- It still shows lists the user asks for, with a warning.
+- It adds a dish only after a yes to that very dish, and repeats the warning on each preview.
+- The question ends when the user names the ingredient or says clearly that there is no allergy.
+
+This lives in Genie and in one conversation. The MCP server can't enforce it for other agents, because there is no ingredient to check.
+
+### Open streams hold no database connection
+
+The token check of a chat stream used to keep its connection until the stream ended. With 10 streams open, the whole API stopped, `/mcp` included. The connection now goes back before streaming starts. This predates routing and was never deployed.
+
+### Known limits
+
+- A request that was sent can't be recalled. Its thread ends with the time limit, and it counts against the quota.
+- With Gemini down, Groq's free limits cover about 2 messages a minute for all users together. Beyond that, Genie falls back to the rules.
+- Circuits and caps live in one process, which fits our single worker.
+- A refusal that isn't in English is not recognised as one unless the provider marks it. It counts as an unusable answer, and the next model is asked.
+- The 8 and 15 seconds come from one day of measurements.
 
 ## Evaluation harness (Phases 4E.1, 4E.2B and 4E.2D)
 

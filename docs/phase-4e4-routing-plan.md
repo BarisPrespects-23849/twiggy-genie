@@ -1,6 +1,13 @@
 # Phase 4E.4 plan: automatic provider routing and a bounded wait
 
-Status: **plan for review, not built.** It turns the approved [latency proposal](genie-latency-proposal.md) into work items, with GPT-OSS 120B on Groq as the fallback.
+Status: **built on 2026-12-23, off by default, not yet run with real models.** [Offline results](../evals/results/2026-12-23-phase4e-4-routing-offline.md) · [live verification plan](phase-4e4-live-verification-plan.md) · [how it works](../ARCHITECTURE.md#genie-choosing-between-providers-phase-4e4)
+
+The team approved all three decisions at the end. The rest is the plan as approved. What was built differs in these points:
+
+- **An empty `GENIE_FALLBACK_MODEL` is not exactly today's behaviour.** Also without routing, a refusal is final, waiting shows progress, model errors are neutral, and an unread message drops a waiting order.
+- The rest after a failed test request doubles, up to 10 minutes. A model also rests after 3 unusable answers or 3 lost races in a row.
+- The progress text is "Still working on your message."
+- Open questions start with the model that read the message.
 
 ## Result for the user
 

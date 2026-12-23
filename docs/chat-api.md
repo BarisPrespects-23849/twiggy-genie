@@ -127,8 +127,20 @@ until the end or replayed as fake progress: a reconnect gets the stored events f
 | `error` | `{code, message, recoverable}` | Inline error; `recoverable: true` means the user can simply try again |
 | `turn.completed` | `{status: completed\|failed\|interrupted, phase, prompt_id}` | End of the turn. Keep `prompt_id` for the next `in_reply_to` |
 
-Model trouble (overload, timeouts) arrives as an `agent.activity` notice, not an `error`: Genie degrades and
-the turn still completes.
+Model trouble (overload, timeouts, a refusal) arrives as an `agent.activity` notice with
+`check: "MODEL_UNAVAILABLE"`, not as an `error`: Genie degrades and the turn still completes. The notice
+never names the model or the reason. It can also appear in a turn that then succeeds with another model, so
+show it only as a trace row.
+
+**Waiting.** While Genie waits for a model, it sends `agent.activity` with `kind: "progress"` and
+`details: {"stage": "waiting"}` every 5 seconds. These are real: a turn that isn't waiting sends none.
+
+**An unread message drops a waiting order.** If no model could read a message while an order was waiting
+for a yes, the message may have been a change. The order is then no longer waiting: `turn.completed` has no
+`prompt_id`, so disable the Yes button. The cart is kept, and "checkout" shows the order again.
+
+**`clarification.requested` with `kind: "unknown_allergy"`:** the user had a reaction to something nobody
+could name. A yes adds exactly the dish in the question. Show the warning in full.
 
 ### A complete order, as streamed
 
