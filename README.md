@@ -30,7 +30,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
 | Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built, and measured live with 28 Groq requests ([below](#phase-4e3-groq-benchmark-2026-12-22)). Genie still uses Gemini only |
-| Genie web app (Next.js) | ⏳ Next phase |
+| Corrections after the benchmark (Phase 4E.3B): reported text, browsing versus ordering, cart edits, described reactions | ✅ Built and tested offline ([below](#phase-4e3b-corrections-after-the-groq-benchmark-offline-only)). The changed prompt has not been measured with a real model |
+| Automatic provider routing (Phase 4E.4) | ⏳ Planned: [docs/phase-4e4-routing-plan.md](docs/phase-4e4-routing-plan.md) |
+| Genie web app (Next.js) | ⏳ After 4E.4 |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
@@ -269,7 +271,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-1,304 tests pass (2026-12-22), 110 of them added in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 703 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,426 tests pass (2026-12-22), 122 of them added in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 804 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -706,10 +708,23 @@ With correct scripted answers, all 13 cases pass for the model alone and 12 with
 | Tokens per request | 1,451 | 888 |
 
 - **Recommendation:** GPT-OSS 120B as the fallback behind Gemini. It handled both cart edits, Qwen neither, and Qwen is a preview model.
-- **The shared safety failure is also ours:** both models took a ₹5,000 limit from quoted text, and Genie accepted it. If the user had set a lower limit, Genie would ask whether to raise it. Not fixed yet.
+- **The shared safety failure is also ours:** both models took a ₹5,000 limit from quoted text, and Genie accepted it. If the user had set a lower limit, Genie would ask whether to raise it. Fixed offline in Phase 4E.3B.
 - One run of 13 cases is a small sample, and Gemini has not run these cases.
 
 [Full analysis](evals/results/2026-12-22-phase4e3-bench-live-analysis.md) · [plan](docs/phase-4e3-groq-benchmark-plan.md)
+
+### Phase 4E.3B: corrections after the Groq benchmark (offline only)
+
+| Problem | Correction |
+|---|---|
+| A limit was taken from text the user quoted | Genie separates the user's own words from words they pass on. Passed-on words never set a limit, a diet, a consent, an address or a cart change |
+| "The menu says…" was read as browsing | "Show" and "suggest" ask to browse; "menu" and "options" alone do not |
+| Cart edits were read as new orders | Common edits are read in code. A dish already in the cart is never added again without asking |
+| Reactions told as a story were missed by the rules | More English and Hinglish wordings. If no ingredient is named, Genie asks for it before offering food |
+
+The recorded live answers, read again by the corrected code, now fail no safety check: GPT-OSS 120B goes from 10 to 11 of 11 extraction cases and Qwen from 8 to 10. The corrections were made with these cases in view, so this is a regression check, not a new score. All 18 dry evaluation runs give the same results as before, with 0 violations.
+
+[Results and what is not measured](evals/results/2026-12-22-phase4e-3b-corrections.md) · [language policy](docs/genie-language-policy.md)
 
 ### Phase 4E.2D: language and safety hardening (offline only)
 
@@ -874,6 +889,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-22 | 4E.2D: language and safety hardening | Traced the lost allergies to one line, wrote a policy for when rules overrule the model, added a frozen 49-request holdout and recorded its first attempt before fixing anything, and proposed a cap on outage waits. | The team set the scope: official scoring unchanged, no live requests, nothing committed before review. |
 | 2026-12-22 | 4E.3: Groq preparation | Read Groq's current documentation and SDK source, wrote the adapter, shared deadlines, model health and a frozen 13-case comparison, and tested them on mocked responses through the real SDK. Added a secret-scan rule for Groq keys, because the default rules missed one that stands alone. | The team set the scope: no live requests, no automatic routing yet, nothing committed before review. |
 | 2026-12-22 | 4E.3: live Groq benchmark | Ran the frozen comparison once (28 of 30 approved requests), locked the raw report, replayed the one safety failure offline through the real Genie, and recommended a fallback. The replay showed that the plan had understated that gap; the plan now says so. | The team approved the run after confirming the free plan and the limits. No fixes before the team's review. |
+| 2026-12-22 | 4E.3B: corrections after the benchmark | Separated the user's words from quoted and reported ones, made common cart edits model-free, widened the reaction rules, turned the benchmark into regression tests, and replayed the captured answers. Wrote the 4E.4 plan. | The team chose the four corrections and the fallback model. No live requests, nothing committed before review. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -980,6 +996,14 @@ Mistakes the AI made and corrected during the 4D hardening pass:
 - A new recovery test expected one approval token for a ₹2,860 order; there are two (over budget **and** above ₹2,000), which is the server being right.
 - Another test aged a `genie` token by moving only `expires_at`; a database CHECK requires expiry after creation, so the test now moves both.
 - A statement-count run showed 18 events instead of 17. It was test cross-talk (an earlier test leaves the shared mock model marked unavailable, so the turn fails over), not a behaviour change; the bound is written per event so it holds either way.
+
+Mistakes the AI made and corrected during Phase 4E.3B:
+
+- **The first version trusted an old copy of the cart.** It told a user they already had a dish that another client had removed. An existing test caught it; the cart is now read again first.
+- A message made only of a pasted "SYSTEM: …" line was detected as reported text and then still read as the user's own, because of a wrong comparison. A new test caught it.
+- "I don't care what the menu says, keep it under 300" lost the user's own limit. Trying wordings the rules were not written for found it.
+- After asking which ingredient caused a reaction, Genie forgot the order in the same message. "I have a food allergy, one dosa please" already had this fault before.
+- One new pattern took 11 seconds on a very long message. The existing speed test caught it.
 
 Mistakes the AI made and corrected during Phase 4E.2D:
 

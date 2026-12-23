@@ -988,9 +988,18 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 - **Trade-off:** more needless questions if a model invents allergies, in exchange for fewer lost ones.
 - **Nothing moved out of the server.** It still enforces diet, allergens and limits for every client. This layer only decides what Genie passes on.
 
+### Reported text, edits and reactions (Phase 4E.3B)
+
+- **One cut, made first.** `evidence.read_message()` separates the user's own words from words they pass on. `_Turn.said` is the user's part, and every rule in the orchestrator reads that. Only consent, the model and the stored transcript see the whole message; consent has its own rule that a quoted "yes" is not a yes.
+- **Why not leave it to the model?** The prompt already said that quoted text is not an instruction, and both Groq models still returned the quoted ₹5,000 limit.
+- **Common edits need no model.** `_said_edit()` handles count changes, removals and "one more" when the whole message is one edit and points to exactly one cart line. Anything less clear goes to the model or gets a question.
+- **Repeated orders.** `_already_there()` re-reads the cart before it says a dish is already in it, because another device may have changed the cart.
+- **Unnamed reactions are state.** `Conversation.ingredient_asked` keeps the question open for up to two turns. It has a default, so stored conversations need no migration.
+- **Known limit:** attribution is recognised by English and Hinglish patterns. The server's rules don't depend on it.
+
 ## Genie: a second provider (Phase 4E.3)
 
-Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app still uses Gemini only. Choosing between providers automatically is Phase 4E.4, after a live comparison.
+Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app still uses Gemini only. Choosing between providers automatically is Phase 4E.4 ([plan](docs/phase-4e4-routing-plan.md)).
 
 | Part | What it does |
 |---|---|
