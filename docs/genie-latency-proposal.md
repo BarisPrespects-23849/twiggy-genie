@@ -1,6 +1,6 @@
 # Proposal: a bounded wait when the model is slow or down
 
-Status: **approved in principle on 2026-12-22, not built.** Phase 4E.3 prepared the parts it needs (shared deadlines, cancellation, health per model). The routing itself comes in Phase 4E.4, after the Groq benchmark. The numbers below are for Gemini only.
+Status: **approved in principle on 2026-12-22, not built.** Phase 4E.3 prepared the parts it needs (shared deadlines, cancellation, health per model). The routing itself comes in Phase 4E.4; its implementation plan, with Groq as the fallback, is [phase-4e4-routing-plan.md](phase-4e4-routing-plan.md). The numbers below are for Gemini only.
 
 ## What happened
 
