@@ -1110,3 +1110,18 @@ def test_a_limit_change_is_checked_against_what_was_stored(change: dict[str, Any
         turn=SimpleNamespace(in_reply_to=c["reply"], user_text=c["text"]),
     )
     assert limit_approved(claim, c["amount"], c["exclusive"]) is approved  # type: ignore[arg-type]
+
+
+async def test_a_browser_may_send_every_header_the_api_reads(server: Server) -> None:
+    """The web app runs on another origin: a header CORS doesn't allow can't be sent at all."""
+    asked = "authorization,content-type,idempotency-key,last-event-id"
+    async with httpx.AsyncClient(base_url=server.base) as http:
+        for method in ("GET", "POST", "PATCH", "DELETE"):
+            r = await http.options("/api/cart/items", headers={
+                "Origin": "http://localhost:3000", "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": asked,
+            })  # fmt: skip
+            assert r.status_code == 200, r.text
+            assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
+        r = await http.get("/health", headers={"Origin": "http://localhost:3000"})
+        assert "X-Turn-Id" in r.headers["access-control-expose-headers"]

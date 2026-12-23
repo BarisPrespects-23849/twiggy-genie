@@ -37,9 +37,9 @@ class LockedLedger:
     """The persistent request count, held by one process. A missing file is accepted only while no live
     run has started: deleting it would otherwise reset the cap."""
 
-    def __init__(self, path: Path, budget: int, *, expected: int) -> None:
-        if not 0 < budget <= CAP:
-            raise UnsafeRun(f"the budget must be between 1 and the approved cap of {CAP}")
+    def __init__(self, path: Path, budget: int, *, expected: int, cap: int = CAP) -> None:
+        if not 0 < budget <= cap:
+            raise UnsafeRun(f"the budget must be between 1 and the approved cap of {cap}")
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = path.with_suffix(".lock").open("w")
         try:

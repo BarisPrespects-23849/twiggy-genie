@@ -42,6 +42,14 @@ def is_refusal(text: str) -> bool:
     return bool(_REFUSAL.match(text.replace("’", "'")))
 
 
+def _declined(future: asyncio.Future[LLMResponse]) -> bool:
+    """Whether a finished request came back as a refusal."""
+    err = future.exception()
+    if err is not None:
+        return isinstance(err, ProviderError) and err.kind == "blocked"
+    return is_refusal(future.result().text)
+
+
 @dataclass(frozen=True)
 class Policy:
     """The settings are explained in docs/phase-4e4-routing-plan.md."""
@@ -205,11 +213,12 @@ class Router:
                 launch(wait_s=min(self.llm.pacer.max_wait_s, p.read_deadline_s / 2))
             while flights:
                 until = min(end, second_at, progress_at)
-                done, _ = await asyncio.wait(
+                await asyncio.wait(
                     flights, timeout=max(until - now(), 0), return_when=asyncio.FIRST_COMPLETED
                 )
-                # Two answers at once: the one asked first counts, whatever order they are reported in.
-                for future in [f for f in flights if f in done]:
+                # Two answers at once: a refusal counts before a valid answer, whoever was asked first.
+                # Otherwise the one asked first counts, whatever order they are reported in.
+                for future in sorted((f for f in flights if f.done()), key=lambda f: not _declined(f)):
                     flight = flights.pop(future)
                     flight.attempt.ms = (now() - flight.started) * 1000
                     value = self._judge(future, flight, accept, out)

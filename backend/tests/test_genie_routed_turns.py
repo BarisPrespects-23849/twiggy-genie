@@ -261,6 +261,28 @@ async def test_a_refusal_is_never_taken_to_another_model(routing: bool, server: 
         assert (len(models.lite.bodies), models.oss.bodies, models.old.bodies) == (1, [], [])
 
 
+@pytest.mark.parametrize("refuses", ["first", "second"])
+async def test_a_late_answer_cannot_override_a_refusal(
+    refuses: str,
+    server: SimpleNamespace,  # noqa: F811
+    engine: Engine,
+) -> None:
+    """Both requests are out when one model refuses. The other's valid answer arrives a moment later."""
+    no = "I'm sorry, but I can't help with that."
+    late = {"first": (always(0.6, no), always(0.6, "ok")), "second": (always(1.0, "ok"), always(0.2, no))}
+    genie, models = routed(*late[refuses])
+    async with Chat(server, genie, token_for(server)) as chat:
+        r = await chat.say(DOSA)
+        assert "can't help with that message" in r.reply and tools(r) == ["get_profile"]
+        await asyncio.sleep(1.0)  # the valid answer is here now
+        assert (len(models.lite.bodies), len(models.oss.bodies), len(models.old.bodies)) == (1, 1, 0)
+        assert (await chat.tool("view_cart"))["items"] == [] and chat.conv.phase == "idle"
+        r = await chat.say("yes")
+        assert "add_to_cart" not in tools(r) and "place_order" not in tools(r)
+    assert rows(engine, "SELECT count(*) FROM cart_items") == [(0,)]
+    assert rows(engine, "SELECT count(*) FROM orders") == [(0,)]
+
+
 async def test_no_secret_reaches_either_provider(server: SimpleNamespace) -> None:  # noqa: F811
     genie, models = routed(always(503), always("ok"))
     token = token_for(server)

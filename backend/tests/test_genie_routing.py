@@ -255,6 +255,26 @@ async def test_a_refusal_also_ends_a_race() -> None:
     assert r.refused and r.value is None and r.ms == 9000
 
 
+@pytest.mark.parametrize("refusal", [error("blocked"), "I'm sorry, but I can't help."])
+@pytest.mark.parametrize("asked_first", [True, False])
+async def test_a_refusal_beats_a_valid_answer_that_arrives_with_it(refusal: Any, asked_first: bool) -> None:
+    lite, oss = (refusal, GOOD) if asked_first else (GOOD, refusal)
+    w = World({LITE: (10, lite), OSS: (2, oss), OLD: (1, GOOD)})
+    r = await w.read()
+    assert r.refused and r.value is None and w.accepted.count(GOOD) == 0 and OLD not in w.order
+    assert sorted(a.outcome for a in r.attempts) == ["blocked", "lost"]
+
+
+@pytest.mark.parametrize("late", [GOOD, "I'm sorry, but I can't help."])
+async def test_nothing_that_arrives_later_changes_a_reading_that_is_over(late: str) -> None:
+    refused = World({LITE: (12, late), OSS: (1, error("blocked"))})
+    won = World({LITE: (12, late), OSS: (1, GOOD)})
+    a, b = await refused.read(), await won.read()
+    await refused.drain()
+    assert a.refused and a.value is None and refused.accepted == [] and refused.order == [LITE, OSS]
+    assert b.value == {"ok": 1} and not b.refused and won.accepted == [GOOD]
+
+
 def test_only_a_refusal_reads_as_one() -> None:
     assert is_refusal("Sorry, I can’t help.") and is_refusal("I am unable to do that")
     assert not is_refusal('{"intent": "order_food"}') and not is_refusal("Icy dessert") and not is_refusal("")

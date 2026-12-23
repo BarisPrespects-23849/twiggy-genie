@@ -101,6 +101,7 @@ def create_app(
             "Mcp-Session-Id",
             "Mcp-Protocol-Version",
             "Last-Event-ID",
+            "Idempotency-Key",
         ],
         expose_headers=["Mcp-Session-Id", "X-Turn-Id"],
     )
