@@ -273,7 +273,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-1,892 tests pass (2026-12-24), 32 of them added before the web app was committed (what was said in a chat binds the server everywhere; the smoke test and the database guard; `/ready` and the grants), 179 with the web app (log-in limits per visitor; what changes outside a conversation; the six cities; diet and allergies on every way in), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 950 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,899 tests pass (2026-12-24), 7 of them for the platform's healthcheck (`/startup`), 32 added before the web app was committed (what was said in a chat binds the server everywhere; the smoke test and the database guard; `/ready` and the grants), 179 with the web app (log-in limits per visitor; what changes outside a conversation; the six cities; diet and allergies on every way in), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 950 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -521,12 +521,14 @@ Status: **live** at `https://twiggy-genie-production-163af0d8.up.railway.app` (R
 
 Checked against Railway's docs on 2026-12-21:
 - **Config-as-code is deprecated, and new services can't opt in**, so the settings below are made in the dashboard.
-- Healthchecks use the hostname `healthcheck.railway.app`. That is fine here: only `/mcp` checks Host, and the healthcheck calls `/ready`.
+- Healthchecks use the hostname `healthcheck.railway.app`. That is fine here: only `/mcp` checks Host.
+- Railway goes on calling the healthcheck path after a deployment is live and restarts a server that keeps failing it (read again on 2026-12-24).
 - The edge terminates TLS and sets `X-Forwarded-Proto: https` and `X-Real-IP`.
 
 **Endpoints for the platform**
-- `GET /health`: liveness (the database answers).
-- `GET /ready`: readiness. It returns 200 only if the database answers, its schema is at the migration head this build expects, the runtime role has its grants, and the catalogue is seeded. Otherwise it returns 503 with named checks, so a deploy with a pending migration or missing grants never takes traffic. Railway goes on calling it after the deployment. Migrations are never run at start-up.
+- `GET /startup`: **the healthcheck path from the next deployment on.** Until this process has passed the complete `/ready` check once, it is that check, so a deployment without its migration or grants never takes traffic. Then it answers without the database, so Neon can sleep and trouble there never restarts a healthy server. It says nothing about the database now.
+- `GET /health`: the database answers.
+- `GET /ready`: readiness. It returns 200 only if the database answers, its schema is at the migration head this build expects, the runtime role has its grants, and the catalogue is seeded. Otherwise it returns 503 with named checks, so a deploy with a pending migration or missing grants never takes traffic. It asks the database at every call and never remembers an answer; every call also wakes a sleeping Neon, so a monitor should ask once an hour, not every minute. Migrations are never run at start-up.
 
 **Production start-up checks** (`app/core/deploy.py`). With `APP_ENV=production` (the image default), the app refuses to start if:
 - the database is local;
@@ -602,7 +604,7 @@ Migrations and the seed keep using the owner, from a workstation, after review (
 2. Service **Settings → Source → Root Directory:** `/backend`. Railway detects the `Dockerfile`; no build or start command is needed. Optionally set Watch Paths to `/backend/**`.
 3. **Settings → Deploy:**
    - Region: **Southeast Asia (Singapore)**, `asia-southeast1-eqsg3a`, next to Neon.
-   - Healthcheck Path: `/ready`; the default timeout of 300 s is fine.
+   - Healthcheck Path: `/startup`; the default timeout of 300 s is fine. (The live build of 2026-12-22 does not have it yet and is checked at `/ready`: see the deployment plan before changing anything.)
    - Restart policy: On Failure.
    - Replicas: **1**, because the rate limiter is per process.
    - **Serverless: off.** The graders need a warm server.
@@ -610,7 +612,7 @@ Migrations and the seed keep using the owner, from a workstation, after review (
 4. **Variables:** add the ones in the table above. Seal `DATABASE_URL`.
 5. **Settings → Networking → Generate Domain.** The app listens on the injected `PORT`; if Railway asks for a target port, use the one it shows for `PORT`.
 6. **Settings → Source → Wait for CI: on**, so a red GitHub Actions run never deploys.
-7. Deploy. The deployment becomes active only when `/ready` returns 200. If it does not, the logs show either the start-up check that failed or a `/ready` body such as `{"checks": {"schema": "migration_pending"}}`.
+7. Deploy. The deployment becomes active only when `/startup` returns 200. If it does not, the logs show either the configuration check that refused the start or a line such as `not started up yet: {'schema': 'migration_pending', …}`.
 
 ### Live verification (Phase 3C.2, 2026-12-21)
 
@@ -637,7 +639,7 @@ The cleanup deletes only ids recorded by that run that are eval users (no email,
 | Rate limiting | 20 failed log-ins, then 429 on the 21st. A client-supplied `X-Real-IP` or `X-Forwarded-For` does **not** escape the limit, so the edge overwrites `X-Real-IP` |
 | Latency (from India) | `/health` p50 115 ms, `/ready` 128 ms, a menu 122 ms, MCP `initialize` 124 ms; MCP tool calls p50 150–345 ms (Python SDK) |
 
-Not verified yet: a claude.ai custom connector, an incognito browser check (there is no web page yet), and a full run of the test suite in CI (no `DATASET_URL` secret).
+Not verified yet: a claude.ai custom connector, an incognito browser check (there is no web page yet). The full test suite does run in CI: 489 tests on 2026-12-21 and 490 on 2026-12-22, with the dataset fetched through the secret `DATASET_URL`.
 
 Remaining risks:
 - **Browser-based MCP clients on another origin** get 403 at `/mcp` (DNS-rebinding protection). Server-side clients (Genie's backend, claude.ai connectors, Cursor, Claude Code, the Inspector CLI) send no `Origin`. If a client needs one, add its exact origin to `MCP_ALLOWED_ORIGINS`.
@@ -650,8 +652,8 @@ Remaining risks:
 
 `.github/workflows/ci.yml` runs on every push and pull request. Actions are pinned to commit SHAs, Postgres by digest and gitleaks by its release checksum. It has four jobs:
 - **lint:** ruff check and format;
-- **test:** the full suite on Postgres 17 when the repository secret `DATASET_URL` (the official dataset URL) is set; otherwise the 236 tests that need no dataset, with a warning;
-- **image:** builds the Railway image, proves that production mode refuses an unsafe configuration, migrates a throwaway database, starts the container on `$PORT` and checks `/health` 200, `/ready` 503 (catalogue empty), `/mcp` 401 and a non-root user;
+- **test:** the full suite on Postgres 17 when the repository secret `DATASET_URL` (the official dataset URL) is set; otherwise only the tests that need no dataset, with a warning;
+- **image:** builds the Railway image, proves that production mode refuses an unsafe configuration, migrates a throwaway database, starts the container on `$PORT` and checks `/health` 200, `/ready` and `/startup` 503 (catalogue empty), `/mcp` 401 and a non-root user;
 - **secrets:** gitleaks over every reachable commit.
 
 ## Test logins
@@ -967,6 +969,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-23 | 5B: log-in limits per visitor, requirements audit | Checked what Vercel and Railway document about client addresses, built the signed visitor header on both servers, broke each check on purpose to see the tests catch it, and tested the whole path with stand-ins for both hosts' edges. Checking an inaccurate comment turned up a fault our browser tests had missed: a cart filled from the start page could not be reviewed in a new chat. Audited the web app against the brief. | The team approved the rate-limit change only, so the fault was reported and not fixed. Local work only: no live model, Neon, deployment, push or commit. |
 | 2026-12-23 | 5B.1: consistency and six cities | Found the causes of the faults the team met by hand (an "empty" cart, a yes that was not accepted, a repeated sentence, old cities) in the stored conversation and reproduced them on the committed backend. Corrected them and ten smaller ones, checked all six cities against the raw dataset, compared every way in for diet and allergies, and audited all requirements ([docs/phase-5b1-report.md](docs/phase-5b1-report.md)). | The team tested by hand first and approved local work only. No live model, deployment, push or commit. One rule was broken by accident; see below. |
 | 2026-12-24 | Before the commits: open points, deployment plan | Measured the open point about chat allergies on every way in, found that it was a safety gap and moved the rule to the server. Tested the smoke test's guard against a stand-in server. Ran the live revision against the migrated schema locally and read the hosts' documentation for the deployment plan. | It corrected its own report, which had called the gap a delay. 32 new tests; those for the gap and the guard failed on the old code first. Nothing was pushed or deployed |
+| 2026-12-24 | Healthcheck and Neon's hours | Read Railway's, Neon's and Vercel's documents again. Added `/startup`, which holds a deployment back like `/ready` and then leaves the database alone. Rejected the first idea, `/ready` answering from memory, because it would have hidden later failures. Tried it on a real server: 60 calls without a statement, the database taken away and given back, a restart in between; three faults put in on purpose were all found. Found in the documents that a Railway rollback may not bring back the healthcheck path, and that one account could use up everybody's model requests in an hour ([proposal](docs/model-budget-proposal.md), not built). No live request, no Neon, nothing deployed |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 

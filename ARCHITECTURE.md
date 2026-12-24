@@ -586,7 +586,7 @@ client ──HTTPS──▶ Railway edge (TLS, X-Forwarded-Proto, X-Real-IP, Hos
                       │ http, $PORT
                       ▼
        container (backend/Dockerfile, uid 10001, APP_ENV=production)
-         uvicorn --proxy-headers ── FastAPI: /api/*, /health, /ready, /mcp (MCP SDK, Host allowlist)
+         uvicorn --proxy-headers ── FastAPI: /api/*, /startup, /health, /ready, /mcp (MCP SDK, Host allowlist)
                       │ psycopg, TLS (sslmode=require), pooled endpoint, role twiggy_app
                       ▼
        Neon Postgres (Singapore) ◀── migrations + seed: owner role, from a workstation, after review
@@ -599,7 +599,15 @@ client ──HTTPS──▶ Railway edge (TLS, X-Forwarded-Proto, X-Real-IP, Hos
 
 The checks report problems by name and never echo values. Pydantic validation errors embed the raw input, which is why these checks are not `Settings` validators.
 
-**Readiness.** `/ready` compares `alembic_version` with the head revision shipped in the image and checks that the catalogue is non-empty and that the runtime role may read `chat_restrictions`, which every search and cart needs: a migration without its grants gets no traffic either. Railway activates a deployment only when it returns 200, and keeps checking afterwards. There is deliberately no pre-deploy migration: schema changes to Neon stay a reviewed, manual step. A pending migration therefore blocks the deploy instead of being applied blindly.
+**Readiness.** `/ready` compares `alembic_version` with the head revision shipped in the image and checks that the catalogue is non-empty and that the runtime role may read `chat_restrictions`, which every search and cart needs: a migration without its grants gets no traffic either. It asks at every call and never remembers an answer. There is deliberately no pre-deploy migration: schema changes to Neon stay a reviewed, manual step. A pending migration therefore blocks the deploy instead of being applied blindly.
+
+**The platform's healthcheck is `/startup`, not `/ready`** (from the next deployment on). Railway has one path for two jobs: it admits a new deployment, and then goes on being called for as long as the server runs, with a restart if it keeps failing. `/startup` separates the two. Until this process has passed the complete readiness check once, it is that check, repeated at every call. Then it answers from the event loop, without the database.
+- **Why not `/ready` itself:** it would keep Neon awake round the clock (186 compute-unit hours a month at the smallest size; the free plan has 100), and trouble at the database, or a migration applied by hand, would restart a server that has nothing wrong with it.
+- **Why not `/ready` from memory:** it would hide exactly the failures it exists for. So `/startup` has a name of its own and says when its check was made (`checked_at`).
+- **Why not a pre-deploy command:** it runs in another container, so it proves less than the serving process itself, and the documentation doesn't say whether a rollback runs it.
+- **The price:** Railway's status says nothing about the database; an outside monitor has to ask `/ready` (once an hour). And a process that restarts while the database is gone stays closed, until it is back or Railway gives up restarting.
+
+The table of failures and what each path answers is in [docs/deployment-plan.md](docs/deployment-plan.md), "The healthcheck".
 
 **Behind the proxy.**
 - `--proxy-headers` makes the scheme `https`, which is checked: a redirect's `Location` uses https.
@@ -622,7 +630,7 @@ The checks report problems by name and never echo values. Pydantic validation er
   - there is no DDL or `TRUNCATE`.
 - It is created with SQL, not in the Neon Console, so it is not a member of `neon_superuser`. On Neon it was created NOLOGIN, granted, verified, given a Console-reset password, re-verified, and only then allowed to log in. Neon accepts only plain-text passwords in `CREATE ROLE` (a pre-hashed SCRAM verifier is refused), so the throwaway was sent over TLS and then replaced.
 - The pool holds 5 connections plus 5 overflow, with `pool_pre_ping` and a 300 s recycle (Neon drops idle connections), on the pooled endpoint with prepared statements disabled (PgBouncer, transaction mode).
-- Railway's continuous healthchecks keep the Neon compute awake: a warm server for the graders, at the cost of compute hours.
+- The server is always on, the database is not: Neon sleeps after 5 minutes without a query, and the first request afterwards takes a few hundred milliseconds longer. Nothing in the server queries by itself.
 
 **Supply chain.**
 - Base images are pinned by digest, and dependencies come from `uv.lock`, all over HTTPS (pypi.org / files.pythonhosted.org).
@@ -1176,7 +1184,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | Fail-closed remote-database guard outside production | rely on care | The 3A incident showed `.env` makes Neon the default; a refusal costs one flag, an accident writes to the shared database |
 | Interop harness with a raw-dataset oracle | reuse our pytest expectations | Expectations written from the brief and the data, not from the code under test |
 | Dockerfile, settings in the Railway dashboard | `railway.toml` config-as-code | Config-as-code is deprecated for new services (Railway docs, 2026-12-21); a Dockerfile is detected automatically and is portable |
-| No pre-deploy migration; `/ready` blocks a schema mismatch | migrate on every deploy | Neon migrations stay a reviewed step; a wrong schema can never serve traffic |
+| No pre-deploy migration; `/startup` keeps a schema mismatch out | migrate on every deploy | Neon migrations stay a reviewed step; a wrong schema can never serve traffic |
 | Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
 | Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |
 | The web server signs the visitor's address for log-in limits | trust a header from Vercel's address range; send the shared secret itself | Vercel's addresses are shared by all its customers; a signature shows nothing reusable in logs and is worth nothing for another path or later |
