@@ -66,7 +66,7 @@ def build_genie(settings: Settings) -> Genie:
         groq = GroqProvider(gs.groq_api_key.get_secret_value(), timeout_s=gs.genie_request_timeout_s)
         provider = ByModel({"google": provider, "groq": groq})
     # max_retries=0: Genie fails over to another model instead of retrying (Phase 4C.1).
-    pacer = Pacer(Ledger(None, budget=None), max_wait_s=5.0, quotas=gs.groq_quotas())
+    pacer = Pacer(Ledger(None, budget=None), max_wait_s=5.0, quotas=gs.quotas(), shares=gs.shares())
     llm = LLMClient(provider, pacer, Telemetry(keep=1000), max_retries=0)
     return Genie(
         llm,

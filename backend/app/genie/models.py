@@ -23,6 +23,9 @@ class Quota:
     rpd: int
     tpd: int | None = None  # tokens per day
     counts_output: bool = False  # reserve room for the longest possible answer in the token limits
+    # The time zone at whose midnight the daily limits start again. None: a rolling 24 hours, which is
+    # stricter than any fixed time and right where the provider does not say.
+    resets: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,9 @@ class ModelSpec:
     hides_reasoning_with: str | None = None  # the Groq parameter that keeps reasoning out of the answer
 
 
+# "Requests per day (RPD) quotas reset at midnight Pacific time" (aistudio.google.com/docs/rate-limits, read
+# 2026-12-24). Each Gemini model has a quota of its own. Groq documents no time, so its day is rolling.
+GOOGLE_DAY = "America/Los_Angeles"
 _GROQ_QUOTA = Quota(rpm=10, tpm=8_000, rpd=100, tpd=200_000, counts_output=True)
 _GPT_OSS = {
     "function_calling": True,
@@ -80,7 +86,7 @@ REGISTRY: dict[str, ModelSpec] = {
             True,
             frozenset(),
             **_FLASH_LIMITS,
-            quota=Quota(rpm=15, tpm=250_000, rpd=500),
+            quota=Quota(rpm=15, tpm=250_000, rpd=500, resets=GOOGLE_DAY),
             price=Price(0.30, 2.50, "summary"),
             notes="Thinking supported; levels not documented, so none are sent.",
             requires_thought_signatures=True,
@@ -92,7 +98,7 @@ REGISTRY: dict[str, ModelSpec] = {
             True,
             frozenset(),
             **_FLASH_LIMITS,
-            quota=Quota(rpm=15, tpm=250_000, rpd=500),
+            quota=Quota(rpm=15, tpm=250_000, rpd=500, resets=GOOGLE_DAY),
             price=Price(0.25, 1.50, "summary"),
             notes="Thinking supported; levels not documented, so none are sent.",
             requires_thought_signatures=True,
@@ -104,7 +110,7 @@ REGISTRY: dict[str, ModelSpec] = {
             True,
             frozenset({"low", "medium", "high"}),
             **_FLASH_LIMITS,
-            quota=Quota(rpm=5, tpm=250_000, rpd=20),
+            quota=Quota(rpm=5, tpm=250_000, rpd=20, resets=GOOGLE_DAY),
             price=Price(0.75, 3.75, "verbatim"),
             notes="'minimal' thinking returns an error. Price doubles on 2027-01-01.",
             requires_thought_signatures=True,
@@ -116,7 +122,7 @@ REGISTRY: dict[str, ModelSpec] = {
             True,
             frozenset(),
             **_FLASH_LIMITS,
-            quota=Quota(rpm=5, tpm=250_000, rpd=20),
+            quota=Quota(rpm=5, tpm=250_000, rpd=20, resets=GOOGLE_DAY),
             price=Price(0.75, 3.75, "verbatim"),
             requires_thought_signatures=True,
         ),
@@ -128,7 +134,7 @@ REGISTRY: dict[str, ModelSpec] = {
             frozenset({"minimal", "high"}),
             input_token_limit=256_000,
             output_token_limit=8_192,
-            quota=Quota(rpm=30, tpm=16_000, rpd=14_400),
+            quota=Quota(rpm=30, tpm=16_000, rpd=14_400, resets=GOOGLE_DAY),
             price=None,
             notes=(
                 "Structured output is not documented for Gemma on the Gemini API, so JSON is requested "

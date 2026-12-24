@@ -85,6 +85,29 @@ _T: dict[str, tuple[str, str]] = {
                  "haven't done anything. Please send that again in a minute.",
                  "Abhi main nayi request samajh nahi pa raha (model available nahi hai), isliye kuch nahi "
                  "kiya. Ek minute baad phir bhejo."),
+    # A daily limit is reached (app/genie/pacing.py). What still works follows, in "without_model".
+    "limit_personal": ("You've used today's messages that need the language model, so I can't work out "
+                       "new requests in your own words until {at}.",
+                       "Aaj ke liye language model wale aapke messages khatam ho gaye, isliye apne "
+                       "shabdon mein likhi nayi request main {at} tak samajh nahi paunga."),
+    "limit_reserved": ("Today's shared limit for the language model is nearly used up, and the rest is "
+                       "kept for people who have used it less. I can't work out new requests in your own "
+                       "words until {at}.",
+                       "Language model ki aaj ki saajha limit lagbhag khatam hai, aur baaki un logon ke "
+                       "liye hai jinhone kam use kiya hai. Apne shabdon mein likhi nayi request main {at} "
+                       "tak samajh nahi paunga."),
+    "limit_day": ("The language model is unavailable because today's limit is used up, so I can't work out "
+                  "new requests in your own words. There will be more after {at}.",
+                  "Language model ki aaj ki limit khatam ho gayi hai, isliye apne shabdon mein likhi nayi "
+                  "request main abhi samajh nahi sakta. {at} ke baad phir chalega."),
+    "without_model": (" Nothing was added or ordered. You can still browse restaurants and change your cart "
+                      "in the app, and 'checkout', 'track my order' and 'cancel my order' work here as "
+                      "usual.",
+                      " Kuch add ya order nahi hua. App mein restaurants dekh sakte ho aur cart badal sakte "
+                      "ho, aur yahan 'checkout', 'track my order' aur 'cancel my order' pehle jaise chalte "
+                      "hain."),
+    "at_today": ("{at} IST today", "aaj {at} IST"),
+    "at_tomorrow": ("{at} IST tomorrow", "kal {at} IST"),
     "still_reading": ("Still working on your message.", "Aapka message abhi dekh raha hoon."),
     "degraded_cart": (" Your cart is saved, and simple changes such as 'make it two' still work.",
                       " Cart save hai, aur 'do kar do' jaise chhote badlaav abhi bhi ho sakte hain."),
@@ -523,6 +546,7 @@ class _Turn:
     mutated: bool = False  # a tool that changes something was called in this turn
     reader: str | None = None  # the model whose reading of this message was accepted
     refused: bool = False  # a model declined the message: no other one is asked
+    no_answer: set[str] = field(default_factory=set)  # why no model answered, one reason per model
     left: list[str] = field(default_factory=list)  # words of the message nothing has explained
     after_summary: str = ""  # one sentence that belongs after the order summary
     # how to choose the dish again, once, if the cart turns out to have moved
@@ -745,7 +769,7 @@ class Genie:
         # 3. one extraction call (with fallback)
         intent = await self._extract(t)
         if intent is None:
-            reply = self._say(conv, "refused" if t.refused else "degraded")
+            reply = self._say(conv, "refused") if t.refused else self._without_model(t)
             if not t.refused and conv.phase == "choosing" and conv.options:
                 reply += self._say(conv, "degraded_options")
             elif not t.refused and conv.cart_lines():
@@ -1575,7 +1599,7 @@ class Genie:
         cancelled on the way out, so whatever that thread still receives is discarded in `LLMClient`."""
         started = time.perf_counter()
         deadline = Deadline(self.model_timeout_s)
-        req = replace(req, deadline=deadline)
+        req = replace(req, deadline=deadline, user=t.conv.owner)
         call = asyncio.ensure_future(
             anyio.to_thread.run_sync(lambda: self.llm.generate(req, purpose=purpose), abandon_on_cancel=True)
         )
@@ -1597,13 +1621,44 @@ class Genie:
 
     async def _model_trouble(self, t: _Turn, kind: str, model: str | None = None, **more: Any) -> None:
         """For the user: that a model did not help, never which one or what its provider said."""
-        await t.em.emit("error", "The language model didn't give a usable answer.",
+        said = "The language model didn't give a usable answer."
+        if kind in ("personal_limit", "daily_limit"):
+            said = "Today's limit for the language model is reached."
+        await t.em.emit("error", said,
                         code="MODEL_" + kind.upper(), model=model, **more)  # fmt: skip
+
+    def _why(self, model: str, reason: str) -> str:
+        """A model can rest because its provider said that its day is used up. Our own count need not know
+        that: it starts at zero with every restart."""
+        assert self.llm is not None
+        used_up = reason == "circuit_open" and self.llm.health.used_up(model)
+        return "quota_exhausted" if used_up else reason
+
+    def _without_model(self, t: _Turn) -> str:
+        """No model answered: say so, and until when if a daily limit is the reason. A limit is named only if
+        nothing else was in the way, because an overloaded model may be back in a minute."""
+        conv, why = t.conv, t.no_answer
+        if not _is_limit(why):
+            return self._say(conv, "degraded")
+        key = next((k for k in ("personal", "reserved") if any(w.startswith(k) for w in why)), "day")
+        assert self.llm is not None
+        now, then = (
+            datetime.fromtimestamp(x, UTC) + timedelta(hours=5, minutes=30)
+            for x in (self.llm.pacer.clock(), self.llm.pacer.next_day())
+        )
+        day = "at_today" if now.date() == then.date() else "at_tomorrow"
+        at = self._say(conv, day, at=then.strftime("%H:%M"))
+        return self._say(conv, f"limit_{key}", at=at) + self._say(conv, "without_model")
 
     async def _read_routed(self, t: _Turn, ctx: Context) -> Intent | None:
         assert self.router is not None
+
+        def build(model: str) -> LLMRequest:
+            req = build_request(model, t.text, ctx, structured=spec_for(model).structured_output)
+            return replace(req, user=t.conv.owner)
+
         reading: Reading[Intent] = await self.router.read(
-            lambda model: build_request(model, t.text, ctx, structured=spec_for(model).structured_output),
+            build,
             parse,
             purpose="genie:extract",
             budget=self.max_model_calls - t.model_calls,
@@ -1616,7 +1671,10 @@ class Genie:
         t.trace["reading"] = reading.summary()
         t.reader, t.refused = reading.model, reading.refused
         if reading.value is None:
-            await self._model_trouble(t, "blocked" if reading.refused else "unavailable")
+            t.no_answer = {self._why(m, r) for m, r in reading.skipped.items()}
+            t.no_answer |= {a.outcome for a in reading.attempts}
+            limit = "daily_limit" if _is_limit(t.no_answer) else "unavailable"
+            await self._model_trouble(t, "blocked" if reading.refused else limit)
         return reading.value
 
     async def _extract(self, t: _Turn) -> Intent | None:
@@ -1648,7 +1706,10 @@ class Genie:
                 answer = (await self._generate(t, req, "genie:extract")).text
                 intent = parse(answer)
             except ProviderError as exc:
+                t.no_answer.add(exc.kind)
                 await self._model_trouble(t, exc.kind, model)
+                if exc.kind == "personal_limit":  # it holds for every model
+                    break
                 if exc.kind == "blocked":  # a refusal is an answer: never ask another model to get around it
                     t.refused = True
                     break
@@ -1656,12 +1717,14 @@ class Genie:
                     rejected.add(spec_for(model).provider)
                 continue
             except ExtractionError:
+                t.no_answer.add("malformed")
                 t.refused = is_refusal(answer)
                 await self._model_trouble(t, "blocked" if t.refused else "malformed", model)
                 if t.refused:
                     break
                 continue
             except Exception as exc:  # noqa: BLE001 - any other model-layer failure: fall back, then degrade
+                t.no_answer.add("error")
                 await self._model_trouble(t, "error", model, kind=type(exc).__name__)
                 continue
             t.reader = model
@@ -3004,6 +3067,7 @@ class Genie:
         ends = time.monotonic() + self.router.policy.assist_deadline_s if self.router else None
         order = list(self.router.policy.starting_with(t.reader) if self.router else self.models)
         rejected: set[str] = set()
+        t.no_answer = set()
         for model in order:
             if spec_for(model).provider in rejected:
                 continue
@@ -3030,6 +3094,7 @@ class Genie:
                         if resp is None:  # its circuit is open or it has no free slot: not asked
                             break
                 except ProviderError as exc:
+                    t.no_answer.add(exc.kind)
                     await self._model_trouble(t, exc.kind, model)
                     if exc.kind == "blocked":
                         return self._say(conv, "refused")
@@ -3037,6 +3102,7 @@ class Genie:
                         rejected.add(spec_for(model).provider)
                     break  # the next model starts again from the user's message
                 except Exception as exc:  # noqa: BLE001
+                    t.no_answer.add("error")
                     await self._model_trouble(t, "error", model, kind=type(exc).__name__)
                     break
                 if not resp.tool_calls:
@@ -3054,7 +3120,7 @@ class Genie:
                     messages.append(Message("tool", tool_name=call.name, tool_result=redact(_trim(result))))
             else:
                 return self._say(conv, "no_answer")  # this model used all its steps without answering
-        return self._say(conv, "degraded")
+        return self._without_model(t)
 
     async def _ask_routed(self, t: _Turn, req: LLMRequest, left: float, *, last: bool) -> Any:
         """One step of an open question through the router: a single request, never two at once."""
@@ -3062,7 +3128,7 @@ class Genie:
         started = time.perf_counter()
         t.model_calls += 1
         answer = await self.router.ask(
-            req,
+            replace(req, user=t.conv.owner),
             purpose="genie:assist",
             seconds=left if last else min(left, self.router.policy.assist_step_s),
             progress=lambda: self._still_working(t),
@@ -3071,6 +3137,7 @@ class Genie:
         t.model_ms += (time.perf_counter() - started) * 1000
         if isinstance(answer, str):
             t.model_calls -= 1
+            t.no_answer.add(self._why(req.model, answer))
             return None
         return answer
 
@@ -3382,6 +3449,13 @@ def _rs(amount: Any) -> str:
         groups.insert(0, head[-2:])
         head = head[:-2]
     return ",".join([head, *groups, tail] if head else [*groups, tail])
+
+
+def _is_limit(reasons: set[str]) -> bool:
+    """Whether daily limits, and nothing else, kept every model from answering."""
+    if "personal_limit" in reasons:  # it holds for every model, whatever happened to the first
+        return True
+    return bool(reasons) and reasons <= {"reserved", "quota_exhausted"}
 
 
 def _ist(iso: str | None) -> str | None:

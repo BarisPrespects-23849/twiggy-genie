@@ -66,6 +66,8 @@ class LLMClient:
             except ProviderError as err:
                 self.telemetry.failed(spec, purpose, attempt, err, (time.perf_counter() - t0) * 1000)
                 self.health.failed(spec.id, err)
+                if not err.sent:  # nothing reached the provider, so it costs nobody anything
+                    self.pacer.give_back(slot)
                 if not err.retryable or attempt == self.max_retries:
                     raise
                 wait = err.retry_after if err.retry_after is not None else self.backoff(attempt)

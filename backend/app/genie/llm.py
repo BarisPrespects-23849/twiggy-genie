@@ -10,6 +10,8 @@ ToolMode = Literal["auto", "any", "none"]
 ErrorKind = Literal[
     "rate_limited",  # per-minute limit: retry after a wait
     "quota_exhausted",  # per-day limit or local budget: do not retry
+    "personal_limit",  # this person has used their requests for today: never sent
+    "reserved",  # what is left of the model's day is kept for people who have used little: never sent
     "unavailable",  # 5xx, timeouts, network: retry
     "invalid_request",  # 400: a bug on our side, do not retry
     "auth",  # missing or rejected key: do not retry
@@ -61,6 +63,7 @@ class LLMRequest:
     temperature: float | None = None
     deadline: Deadline | None = field(default=None, compare=False, repr=False)  # shared time limit
     max_slot_wait_s: float | None = None  # how long to wait for our own quota; None: the pacer's bound
+    user: str | None = None  # whose request it is, for our own count only: never sent to a provider
 
 
 @dataclass(frozen=True)
@@ -95,12 +98,19 @@ class LLMResponse:
 
 class ProviderError(Exception):
     def __init__(
-        self, kind: ErrorKind, message: str, *, retry_after: float | None = None, status: int | None = None
+        self,
+        kind: ErrorKind,
+        message: str,
+        *,
+        retry_after: float | None = None,
+        status: int | None = None,
+        sent: bool = True,  # False: an adapter refused it before anything left this machine
     ):
         super().__init__(f"{kind}: {message}")
         self.kind = kind
         self.retry_after = retry_after
         self.status = status
+        self.sent = sent
 
     @property
     def retryable(self) -> bool:

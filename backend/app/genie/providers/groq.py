@@ -86,7 +86,7 @@ def to_messages(request: LLMRequest) -> list[dict[str, Any]]:
 def _tool_message(m: Message, waiting: list[tuple[str, str]]) -> dict[str, Any]:
     match = next((w for w in waiting if w[0] == m.tool_name), None)
     if match is None:
-        raise ProviderError("invalid_request", f"a result of {m.tool_name} without its call")
+        raise ProviderError("invalid_request", f"a result of {m.tool_name} without its call", sent=False)
     waiting.remove(match)
     return {"role": "tool", "tool_call_id": match[1], "content": json.dumps(m.tool_result or {}, default=str)}
 

@@ -35,10 +35,11 @@ class _Model:
     open_until: float = 0.0
     tripped: bool = False
     probe_out: bool = False
+    used_up: bool = False  # the provider said its daily quota is gone
 
     def close(self) -> None:
         self.in_a_row, self.overtaken_in_a_row, self.failed_tests = 0, 0, 0
-        self.tripped, self.probe_out = False, False
+        self.tripped, self.probe_out, self.used_up = False, False, False
 
 
 class ModelHealth:
@@ -89,6 +90,7 @@ class ModelHealth:
                 if err.retry_after:  # the provider said when to come back
                     self._rest(m, err.retry_after)
             elif err.kind in ("quota_exhausted", "auth"):
+                m.used_up = err.kind == "quota_exhausted"
                 self._rest(m, err.retry_after or self.day_s)
                 if err.kind == "auth":  # one key serves all models of a provider
                     for other in self._same_provider(model):
@@ -147,6 +149,13 @@ class ModelHealth:
             if state == "probing" and m is not None:
                 m.probe_out = True
             return state != "open"
+
+    def used_up(self, model: str) -> bool:
+        """Whether the provider itself said that today's quota is gone. Our own count may not know: it starts
+        at zero with every restart."""
+        with self._lock:
+            m = self._models.get(model)
+            return m is not None and m.used_up
 
     def release(self, model: str) -> None:
         """The test request ended without a verdict: cancelled, or never sent. The next one may try."""

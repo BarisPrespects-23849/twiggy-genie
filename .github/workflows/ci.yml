@@ -94,6 +94,8 @@ jobs:
           fi
           grep -q "Refusing to start in production" err.txt
           ! grep -q "postgres@" err.txt
+      - name: The image knows the time zone in which Google's daily quotas start again
+        run: docker run --rm twiggy-api python -c "from zoneinfo import ZoneInfo; ZoneInfo('America/Los_Angeles')"
       - name: Migrate, start on $PORT, and probe
         run: |
           docker run --rm --network host -e APP_ENV=development -e DATABASE_URL="$DB" twiggy-api alembic upgrade head

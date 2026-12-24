@@ -14,5 +14,5 @@ class ByModel:
     def generate(self, request: LLMRequest) -> LLMResponse:
         name = spec_for(request.model).provider
         if name not in self.providers:
-            raise ProviderError("capability", f"no {name} provider is configured")
+            raise ProviderError("capability", f"no {name} provider is configured", sent=False)
         return self.providers[name].generate(request)

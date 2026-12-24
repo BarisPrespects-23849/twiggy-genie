@@ -1,12 +1,25 @@
 """Genie settings. Separate from the API's Settings so tools and benchmarks need no database URL."""
 
+from dataclasses import replace
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.config import BACKEND_DIR
 from app.genie.models import REGISTRY, Quota
+from app.genie.pacing import Shares
+
+
+class ModelLimits(BaseModel):
+    """The account's limits for one model. What is left out keeps its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rpm: int | None = Field(default=None, ge=1)
+    tpm: int | None = Field(default=None, ge=1)
+    rpd: int | None = Field(default=None, ge=1)
+    tpd: int | None = Field(default=None, ge=1)
 
 
 class GenieSettings(BaseSettings):
@@ -41,6 +54,15 @@ class GenieSettings(BaseSettings):
     groq_tpm: int = Field(default=8_000, ge=1)
     groq_tpd: int = Field(default=200_000, ge=1)
 
+    # Any model's limits, as JSON: {"gemini-3.5-flash-lite": {"rpd": 400}}. They win over the ones above.
+    genie_model_limits: dict[str, ModelLimits] = Field(default_factory=dict)
+
+    # Sharing the daily limits between the people who use Genie (`Shares` in pacing.py). Only requests that
+    # were really sent to a model count; everything else in the product is outside of this.
+    genie_user_daily_requests: int = Field(default=150, ge=0)  # 0: no personal limit
+    genie_reserve_share: float = Field(default=0.30, ge=0, le=0.9)  # of each model's day; 0: no reserve
+    genie_reserve_for_below: int = Field(default=30, ge=1)  # who may use the reserve: requests used today
+
     genie_request_timeout_s: float = 30.0
     genie_max_retries: int = 2  # per request, on rate limits and transient errors only
     genie_max_wait_s: float = 65.0  # longest the pacer may wait for a free slot before failing gracefully
@@ -48,6 +70,25 @@ class GenieSettings(BaseSettings):
     def groq_quotas(self) -> dict[str, Quota]:
         quota = Quota(self.groq_rpm, self.groq_tpm, self.groq_rpd, self.groq_tpd, counts_output=True)
         return {m: quota for m, spec in REGISTRY.items() if spec.provider == "groq"}
+
+    @field_validator("genie_model_limits")
+    @classmethod
+    def _known_models(cls, limits: dict[str, ModelLimits]) -> dict[str, ModelLimits]:
+        if not limits.keys() <= REGISTRY.keys():  # a typing mistake must not leave a limit unnoticed
+            raise ValueError("names a model Genie does not know; known: " + ", ".join(sorted(REGISTRY)))
+        return limits
+
+    def quotas(self) -> dict[str, Quota]:
+        """Every model's limits: the account's as configured, otherwise the registry's."""
+        out = {m: spec.quota for m, spec in REGISTRY.items()} | self.groq_quotas()
+        for model, limits in self.genie_model_limits.items():
+            out[model] = replace(out[model], **limits.model_dump(exclude_none=True))
+        return out
+
+    def shares(self) -> Shares:
+        return Shares(
+            self.genie_user_daily_requests or None, self.genie_reserve_share, self.genie_reserve_for_below
+        )
 
 
 @lru_cache
