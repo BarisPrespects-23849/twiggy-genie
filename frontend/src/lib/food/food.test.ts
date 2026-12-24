@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { KINDS } from "../../fixtures/kinds.ts";
@@ -9,7 +10,8 @@ import type { Me } from "../contracts/rest.ts";
 import { suggestions } from "../suggestions.ts";
 import { dishKey } from "./names.ts";
 import { askFor, CUISINES, cuisinesFor } from "./cuisines.ts";
-import { photoFor, photos } from "./photos.ts";
+import credits from "./credits.json" with { type: "json" };
+import { hero, photoFor, photos, plainSrc, srcSet } from "./photos.ts";
 import { complete, reasonFor, sharedReceipt } from "./reason.ts";
 
 const offered = (events = turns(streams.dinner, 1)) => {
@@ -21,13 +23,27 @@ const offered = (events = turns(streams.dinner, 1)) => {
 test("the photos are those of the catalogue's dishes, each with its credit and file", () => {
   const known = new Set(KINDS.map(dishKey));
   assert.equal(known.size, 46);
-  for (const p of photos) {
+  for (const p of credits) {
     assert.ok(p.dishes.some((d) => known.has(d)), p.id);
     assert.ok(p.title && p.author && p.alt && p.licenceUrl.startsWith("http") && p.source.startsWith("https://"), p.id);
     assert.match(p.licence, /^(CC BY(-SA)? |CC0|Public domain)/); // changes and commercial use allowed
-    assert.ok(existsSync(new URL(`../../../public/food/${p.id}.jpg`, import.meta.url)), p.id);
   }
-  assert.equal(new Set(photos.map((p) => p.source)).size, photos.length); // no photo stands for two dishes
+  assert.equal(new Set(credits.map((p) => p.source)).size, credits.length); // no photo stands for two dishes
+  // After a change of photos/ or credits.json: npm run pictures
+  assert.deepEqual(photos.map(({ id, dishes, focus }) => ({ id, dishes, focus })), credits.map(({ id, dishes, focus }) => ({ id, dishes, focus })));
+  const files = (dir: string) => readdirSync(new URL(`../../../${dir}`, import.meta.url)).sort();
+  assert.deepEqual(files("photos"), [hero, ...photos].map((p) => `${p.id}.jpg`).sort());
+  const shown = [hero, ...photos].flatMap((p) => [plainSrc(p), ...srcSet(p).split(", ").map((s) => s.split(" ")[0]!)]);
+  assert.deepEqual(files("public/food"), shown.map((s) => s.replace("/food/", "")).sort()); // all there, and none left over
+  // A browser never asks for these again, so what is in a file must decide its name.
+  for (const p of [hero, ...photos]) {
+    const all = createHash("sha256");
+    for (const src of [...srcSet(p).split(", ").map((s) => s.split(" ")[0]!), plainSrc(p)]) {
+      const data = readFileSync(new URL(`../../../public${src}`, import.meta.url));
+      all.update(`${src.split("-").at(-1)} ${data.length} `).update(data);
+    }
+    assert.equal(all.digest("hex").slice(0, 8), p.hash, p.id);
+  }
 });
 
 test("every kind of dish has a photo of its own", () => {

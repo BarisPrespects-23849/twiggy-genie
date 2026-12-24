@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 
+import { Picture } from "@/components/food/picture";
+import credits from "@/lib/food/credits.json";
 import { photos } from "@/lib/food/photos";
+
+const pictures = new Map(photos.map((p) => [p.id, p]));
 
 export const metadata: Metadata = { title: "Photo credits" };
 
@@ -21,15 +24,11 @@ export default function Credits() {
         the adapted pictures are available under the same licences.
       </p>
       <ul className="mt-8 divide-y divide-line">
-        {photos.map((p) => (
+        {credits.map((p) => (
           <li key={p.id} className="flex gap-4 py-4">
-            <Image
-              src={`/food/${p.id}.jpg`}
-              alt={p.alt}
-              width={112}
-              height={80}
-              className="h-20 w-28 shrink-0 rounded-control object-cover"
-            />
+            <div className="relative h-20 w-28 shrink-0 overflow-hidden rounded-control">
+              <Picture photo={pictures.get(p.id)!} alt={p.alt} sizes="112px" />
+            </div>
             <p className="min-w-0 text-small break-words">
               <a href={p.source} className="underline decoration-edge underline-offset-4 hover:decoration-citrus">
                 {p.title}

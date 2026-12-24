@@ -74,6 +74,7 @@ would expect more. A replacement must be:
 - true to the dish: no egg, meat or fish near a vegetarian dish, no nuts or prawns the recipe does not have;
 - under a licence for commercial use and changes (CC0, CC BY, CC BY-SA, a stock licence, or our own). Not NC, not ND.
 
-To swap one: put `dish-name.jpg` in `frontend/public/food/` (1200 × 900), change its entry in `credits.json`, run `npm test`.
+To swap one: put `dish-name.jpg` in `frontend/photos/` (1200 × 900), run `npm run pictures`, change its entry in `src/lib/food/credits.json`, run `npm test`.
+`frontend/public/food/` is made by that command; don't edit it by hand.
 
 This list contains the catalogue's dish names. The dataset itself stays out of the repository.

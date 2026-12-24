@@ -49,7 +49,6 @@ export function OptionCards({
                   dish={dish.name}
                   sizes="(min-width: 1024px) 320px, 140px"
                   className="size-full transition-transform duration-500 ease-settle group-hover:scale-[1.04]"
-                  priority
                 />
                 <span className="figures absolute top-2.5 left-2.5 grid size-7 place-items-center rounded-full bg-ground text-small font-[650]">
                   <span className="sr-only">Option </span>

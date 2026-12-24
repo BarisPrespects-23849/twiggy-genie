@@ -1,7 +1,6 @@
 "use client";
 
 import { ChevronRight, MapPin, Plus, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useState, type ComponentProps } from "react";
 
@@ -10,11 +9,13 @@ import { Composer } from "@/components/chat/composer";
 import { DishDialog } from "@/components/food/dish-dialog";
 import { Contains, Numbers } from "@/components/food/dish-facts";
 import { DishPicture } from "@/components/food/dish-picture";
+import { Picture, PreloadPicture } from "@/components/food/picture";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import type { DishCard } from "@/lib/contracts/chat";
 import type { CatalogueDish, ChatRestrictions, Me } from "@/lib/contracts/rest";
 import { askFor, cuisinesFor } from "@/lib/food/cuisines";
+import { hero } from "@/lib/food/photos";
 import { allergenName, rupees } from "@/lib/format";
 import { greeting, suggestions } from "@/lib/suggestions";
 
@@ -74,7 +75,7 @@ function DishTile({ dish, busy, className }: { dish: CatalogueDish; busy: boolea
     <li className={cn("group relative w-[13.5rem] shrink-0 snap-start md:w-auto", className)}>
       <DishPicture
         dish={dish.name}
-        sizes="(min-width: 768px) 25vw, 216px"
+        sizes={TILE}
         className="aspect-[4/3] rounded-card [&_img]:transition-transform [&_img]:duration-500 [&_img]:ease-settle group-hover:[&_img]:scale-[1.04]"
       />
       <h3 className="mt-3 leading-snug font-[620]">
@@ -99,6 +100,12 @@ function DishTile({ dish, busy, className }: { dish: CatalogueDish; busy: boolea
     </li>
   );
 }
+
+/** What these really measure: too much, and every browser takes the next larger file. */
+const TILE = "(min-width: 1400px) 19vw, (min-width: 1000px) 22vw, (min-width: 768px) 29vw, 213px";
+const CIRCLE = "(min-width: 1024px) 128px, 106px";
+/** The box is as tall as 27 to 29 rem from 1024 px, and a 3:2 picture has to fill that height. */
+const HERO = "(min-width: 1024px) max(38vw, 700px), 100vw";
 
 /** `null`: the server has not answered yet. "failed": it did not answer. */
 export type RowDishes = CatalogueDish[] | null | "failed";
@@ -183,7 +190,8 @@ export function Welcome({
         {/* The dish fills the corner of the page; words and message box keep clear of it. */}
         <div className="relative md:-mr-8 wide:-mr-12 @3xl:grid @3xl:grid-cols-[minmax(0,13fr)_minmax(0,10fr)] @3xl:gap-8">
           <div aria-hidden className="relative -mx-5 h-44 overflow-hidden md:mr-0 md:-ml-8 md:h-52 @3xl:order-last @3xl:m-0 @3xl:h-auto @3xl:rounded-bl-stage @[84rem]:rounded-br-stage short:max-md:hidden">
-            <Image src="/food/hero.jpg" alt="" fill preload quality={82} sizes="(min-width: 1024px) 45vw, 100vw" className="object-cover object-[42%_46%]" />
+            <PreloadPicture photo={hero} sizes={HERO} />
+            <Picture photo={hero} sizes={HERO} focus="42% 46%" eager />
           </div>
           <div className="pt-6 md:pr-8 @3xl:flex @3xl:min-h-[29rem] @3xl:flex-col @3xl:pt-2 @3xl:pr-0 @3xl:pb-9 low:@3xl:min-h-[27rem]">
             <Facts me={me} said={said} className="mb-5 -ml-2.5 max-lg:hidden @max-6xl:[&>:last-child]:hidden" />
@@ -215,7 +223,7 @@ export function Welcome({
             {(cuisines === null ? [] : cuisinesFor(me.profile.diet, cuisines)).map(({ name, dish }) => (
               <li key={name} className="shrink-0 md:flex-1">
                 <button type="button" onClick={() => send(askFor(name))} className="group mx-auto flex w-20 flex-col items-center gap-2.5 rounded-card text-small text-soft hover:text-ink @4xl:w-24">
-                  <DishPicture dish={dish} sizes="144px" className="size-20 rounded-full ring-citrus ring-offset-4 ring-offset-ground transition-shadow group-hover:ring-2 @4xl:size-24" />
+                  <DishPicture dish={dish} sizes={CIRCLE} className="size-20 rounded-full ring-citrus ring-offset-4 ring-offset-ground transition-shadow group-hover:ring-2 @4xl:size-24" />
                   <span className="whitespace-nowrap">{name}</span>
                 </button>
               </li>

@@ -1,0 +1,439 @@
+{
+ "widths": {
+  "dish": [
+   160,
+   320,
+   640,
+   960
+  ],
+  "hero": [
+   640,
+   960,
+   1280,
+   1920
+  ],
+  "fallback": 640
+ },
+ "hero": {
+  "id": "hero",
+  "hash": "13bd6259",
+  "colour": "#4a3919"
+ },
+ "dishes": [
+  {
+   "id": "kadai-paneer",
+   "hash": "6dea6954",
+   "colour": "#3f2e10",
+   "dishes": [
+    "kadai paneer"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "paneer-butter-masala",
+   "hash": "e24d7be4",
+   "colour": "#4f3c09",
+   "dishes": [
+    "paneer butter masala"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "butter-chicken",
+   "hash": "20d7d246",
+   "colour": "#681800",
+   "dishes": [
+    "butter chicken"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "dal-makhani",
+   "hash": "a1b92e82",
+   "colour": "#482f0f",
+   "dishes": [
+    "dal makhani"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "rogan-josh",
+   "hash": "4fe21faa",
+   "colour": "#4d2e00",
+   "dishes": [
+    "rogan josh"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "chole-bhature",
+   "hash": "af647546",
+   "colour": "#251c13",
+   "dishes": [
+    "chole bhature"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "aloo-paratha",
+   "hash": "3c0240b6",
+   "colour": "#453726",
+   "dishes": [
+    "aloo paratha"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "jeera-rice",
+   "hash": "a8470826",
+   "colour": "#4c4a3f",
+   "dishes": [
+    "jeera rice"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "masala-dosa",
+   "hash": "d9aa3890",
+   "colour": "#582700",
+   "dishes": [
+    "masala dosa"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "mysore-masala-dosa",
+   "hash": "00acb51f",
+   "colour": "#483727",
+   "dishes": [
+    "mysore masala dosa"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "medu-vada",
+   "hash": "b16d324d",
+   "colour": "#5b3817",
+   "dishes": [
+    "medu vada"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "idli-sambar",
+   "hash": "d3cdc86f",
+   "colour": "#4c3f23",
+   "dishes": [
+    "idli sambar"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "rava-upma",
+   "hash": "978b1f1a",
+   "colour": "#3d2c1a",
+   "dishes": [
+    "rava upma"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "lemon-rice",
+   "hash": "f1398ab7",
+   "colour": "#3c3a00",
+   "dishes": [
+    "lemon rice"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "chettinad-chicken",
+   "hash": "53e4ce7f",
+   "colour": "#5e3500",
+   "dishes": [
+    "chettinad chicken"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "hyderabadi-chicken-biryani",
+   "hash": "7e659f73",
+   "colour": "#4c360a",
+   "dishes": [
+    "hyderabadi chicken biryani"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "mutton-biryani",
+   "hash": "a101733f",
+   "colour": "#691f00",
+   "dishes": [
+    "mutton biryani"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "egg-biryani",
+   "hash": "dfd54426",
+   "colour": "#4c2700",
+   "dishes": [
+    "egg biryani"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "veg-dum-biryani",
+   "hash": "bab7b72a",
+   "colour": "#483c1e",
+   "dishes": [
+    "veg dum biryani"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "veg-hakka-noodles",
+   "hash": "a11b305b",
+   "colour": "#645232",
+   "dishes": [
+    "veg hakka noodles"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "schezwan-fried-rice",
+   "hash": "55575aad",
+   "colour": "#47341e",
+   "dishes": [
+    "schezwan fried rice"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "egg-fried-rice",
+   "hash": "b6a140f5",
+   "colour": "#594a28",
+   "dishes": [
+    "egg fried rice"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "veg-manchurian",
+   "hash": "ea6d697f",
+   "colour": "#2e2f27",
+   "dishes": [
+    "veg manchurian"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "kung-pao-chicken",
+   "hash": "ce3cc3b6",
+   "colour": "#5b3a0c",
+   "dishes": [
+    "kung pao chicken"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "crab-masala",
+   "hash": "adb3c6ca",
+   "colour": "#563f1a",
+   "dishes": [
+    "crab masala"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "prawn-curry",
+   "hash": "35dd1d00",
+   "colour": "#5f2400",
+   "dishes": [
+    "prawn curry"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "fish-fry",
+   "hash": "ccbf9f5b",
+   "colour": "#683c2f",
+   "dishes": [
+    "fish fry"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "veg-thali-coastal",
+   "hash": "5be84f93",
+   "colour": "#3c3222",
+   "dishes": [
+    "veg thali (coastal)"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "grilled-chicken-bowl",
+   "hash": "22e29d25",
+   "colour": "#544217",
+   "dishes": [
+    "grilled chicken bowl"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "millet-khichdi",
+   "hash": "aad8cd2d",
+   "colour": "#3a2b13",
+   "dishes": [
+    "millet khichdi"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "sprouts-chaat",
+   "hash": "208d7ff2",
+   "colour": "#502b13",
+   "dishes": [
+    "sprouts chaat"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "paneer-tikka-salad",
+   "hash": "9d247ff3",
+   "colour": "#451b00",
+   "dishes": [
+    "paneer tikka salad"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "quinoa-salad",
+   "hash": "1cb21dee",
+   "colour": "#635024",
+   "dishes": [
+    "quinoa salad"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "pav-bhaji",
+   "hash": "03e940b5",
+   "colour": "#412718",
+   "dishes": [
+    "pav bhaji"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "vada-pav",
+   "hash": "dff00887",
+   "colour": "#4f3d22",
+   "dishes": [
+    "vada pav"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "dabeli",
+   "hash": "19fcd23d",
+   "colour": "#462702",
+   "dishes": [
+    "dabeli"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "bhel-puri",
+   "hash": "0a2d646b",
+   "colour": "#5d3905",
+   "dishes": [
+    "bhel puri"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "pani-puri",
+   "hash": "231b1b0c",
+   "colour": "#4d3602",
+   "dishes": [
+    "pani puri"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "chicken-kathi-roll",
+   "hash": "78616d38",
+   "colour": "#503d12",
+   "dishes": [
+    "chicken kathi roll"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "gulab-jamun",
+   "hash": "0fdfc60b",
+   "colour": "#67493e",
+   "dishes": [
+    "gulab jamun"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "rasmalai",
+   "hash": "25dc8b9b",
+   "colour": "#413224",
+   "dishes": [
+    "rasmalai",
+    "ras malai"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "chocolate-brownie",
+   "hash": "983f99ff",
+   "colour": "#4e331f",
+   "dishes": [
+    "chocolate brownie"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "peanut-chikki",
+   "hash": "017f6d63",
+   "colour": "#693613",
+   "dishes": [
+    "peanut chikki"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "chilli-paneer",
+   "hash": "b7ed2866",
+   "colour": "#3c1800",
+   "dishes": [
+    "chilli paneer"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "fruit-custard",
+   "hash": "ae42128e",
+   "colour": "#4e2a00",
+   "dishes": [
+    "fruit custard"
+   ],
+   "focus": "50% 50%"
+  },
+  {
+   "id": "paneer-biryani",
+   "hash": "f6c3226c",
+   "colour": "#574328",
+   "dishes": [
+    "paneer biryani"
+   ],
+   "focus": "50% 50%"
+  }
+ ]
+}

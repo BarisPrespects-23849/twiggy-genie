@@ -1,7 +1,11 @@
-import Image from "next/image";
 import type { ReactNode } from "react";
 
 import { Logo } from "@/components/brand/logo";
+import { Picture, PreloadPicture } from "@/components/food/picture";
+import { hero } from "@/lib/food/photos";
+
+/** As wide as a 3:2 picture of the window's height. */
+const SIZES = "150vh";
 
 /** Log-in and sign-up: the form, and on wide screens the dish of the start page beside it. */
 export function AccountFrame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
@@ -17,8 +21,9 @@ export function AccountFrame({ title, text, children }: { title: string; text: s
       </main>
       <div aria-hidden className="sticky top-0 h-dvh max-lg:hidden">
         <div className="relative h-full overflow-hidden rounded-l-stage">
-          {/* As wide as a 3:2 picture of the window's height. */}
-          <Image src="/food/hero.jpg" alt="" fill preload quality={82} sizes="150vh" className="object-cover object-[42%_46%]" />
+          {/* Small screens don't show it, so they must not load it either: hence `media`, and not `eager`. */}
+          <PreloadPicture photo={hero} sizes={SIZES} media="(min-width: 1024px)" />
+          <Picture photo={hero} sizes={SIZES} focus="42% 46%" />
         </div>
       </div>
     </div>

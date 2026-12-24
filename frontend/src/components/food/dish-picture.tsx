@@ -1,8 +1,8 @@
-import Image from "next/image";
-
 import { cn } from "@/lib/cn";
 import { splitName } from "@/lib/format";
 import { photoFor } from "@/lib/food/photos";
+
+import { Picture } from "./picture";
 
 /** Deep food colours for a dish without a photo. The name picks one, so a dish always looks the same. */
 const TILES = ["bg-[#5b2413]", "bg-[#4d3a10]", "bg-[#26402a]", "bg-[#4a1f33]", "bg-[#1f3b42]"];
@@ -13,23 +13,14 @@ const tile = (name: string) => TILES[[...name].reduce((n, c) => (n * 31 + c.char
  * a line on a painted menu board: clearly on purpose, and never a wrong picture. In small boxes only the first letter
  * fits. Decorative either way: the name is always written next to it.
  */
-export function DishPicture({ dish, sizes, className, priority = false }: { dish: string; sizes: string; className?: string; priority?: boolean }) {
+export function DishPicture({ dish, sizes, className }: { dish: string; sizes: string; className?: string }) {
   // `sizes` is the width of the whole 4:3 picture: in a square box that is a third more than the box.
   const found = photoFor(dish);
   const { base } = splitName(dish);
   return (
     <div aria-hidden className={cn("@container relative overflow-hidden bg-raised", className)}>
       {found ? (
-        <Image
-          src={`/food/${found.id}.jpg`}
-          alt=""
-          fill
-          sizes={sizes}
-          quality={82}
-          preload={priority}
-          className="object-cover"
-          style={{ objectPosition: found.focus }}
-        />
+        <Picture photo={found} sizes={sizes} focus={found.focus} />
       ) : (
         <span className={cn("type-display absolute inset-0 flex items-end p-[7cqw] text-ink", tile(base))}>
           <span className="text-[17cqw] leading-[0.95] @max-[9rem]:hidden">{base}</span>

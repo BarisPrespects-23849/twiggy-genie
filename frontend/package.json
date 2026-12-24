@@ -15,6 +15,7 @@
     "typecheck": "TWIGGY_PROTOTYPE=1 scripts/with-node.sh sh -c 'next typegen && tsc --noEmit' && scripts/with-node.sh sh -c 'next typegen && tsc --noEmit -p tsconfig.build.json'",
     "lint": "scripts/with-node.sh eslint . --max-warnings 0",
     "test": "scripts/with-node.sh node --test 'src/**/*.test.ts'",
+    "pictures": "scripts/with-node.sh node scripts/pictures.mjs",
     "fixtures:check": "scripts/with-node.sh scripts/check-fixtures.sh",
     "e2e": "scripts/with-node.sh playwright test prototype demo",
     "e2e:live": "scripts/with-node.sh playwright test --config playwright.live.config.ts",
