@@ -122,8 +122,9 @@ export class ChatLink {
 
   /** What the server says about the question on screen. This only ever closes one; events alone open them. */
   check(known: ConversationSummary): void {
-    const { id, chat } = this.snapshot;
-    if (known.id !== id || known.last_seq !== chat.lastSeq || isRunning(chat) || !chat.promptId) return;
+    const { id, chat, outgoing } = this.snapshot;
+    // While an answer is on its way, the server may already be at work on it and so name no question. The end of the turn asks again.
+    if (outgoing || known.id !== id || known.last_seq !== chat.lastSeq || isRunning(chat) || !chat.promptId) return;
     if (known.awaiting_reply_to !== chat.promptId) this.set({ chat: closeQuestion(chat, (this.options.now ?? Date.now)()) });
   }
 

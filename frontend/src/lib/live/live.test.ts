@@ -306,6 +306,25 @@ test("a question the server no longer waits for loses its buttons, and only that
   assert.equal(overtaken.now().chat.promptId, null);
 });
 
+test("the list read while a yes is on its way does not take back the next question", async () => {
+  // The server had begun the turn when it wrote the list, so it named no open question, with the number this page still had.
+  const { feast } = streams;
+  const asks = feast.findIndex((e) => e.type === "confirmation.requested");
+  const seen = feast.filter((e) => e.seq <= feast.find((e, i) => i > asks && e.type === "turn.completed")!.seq);
+  const next = feast.slice(seen.length).filter((e, _, rest) => e.turn_id === rest[0]!.turn_id);
+  assert.ok(next.some((e) => e.type === "approval.requested"));
+  const before = foldEvents(seen);
+  const t = fake({ messages: [stream(...next)], events: [stream(...seen)], "?limit=1": [summary(before.lastSeq, null, before.promptId)] });
+  t.link.open(ID);
+  await t.until(() => t.settled() === 1);
+  const sent = t.link.send("yes", before.promptId);
+  t.link.check(known(before.lastSeq, null));
+  await sent;
+  await t.until(() => t.settled() === 2);
+  assert.deepEqual(t.now().chat, foldEvents([...seen, ...next]));
+  assert.ok(decide(t.now().chat, Date.parse(next.at(-1)!.at)));
+});
+
 test("a price that ran out keeps saying so when the server closes the question", () => {
   const late = Date.parse(waiting.pending!.at) + 601_000;
   assert.equal(decide(closeQuestion(waiting, late), late)?.kind, "expired");
