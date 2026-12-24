@@ -20,7 +20,10 @@ def to_sqlalchemy_url(url: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+    # hide_input_in_errors: a missing or malformed setting must not print the other ones, secrets included.
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env", extra="ignore", hide_input_in_errors=True
+    )
 
     app_env: Literal["development", "test", "production"] = "development"
 
@@ -75,12 +78,12 @@ class Settings(BaseSettings):
     # the header Railway's edge documents for the client's IP.
     client_ip_header: str | None = None
 
-    # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
-    password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
-
     # Shared with the web app's server (its TWIGGY_PROXY_SECRET), which signs the visitor's address with it
     # for log-in and sign-up (app/core/visitor.py). Unset: no such address is ever believed.
     web_proxy_secret: SecretStr | None = None
+
+    # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
+    password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
 
     @model_validator(mode="after")
     def _production_guards(self) -> "Settings":

@@ -42,6 +42,10 @@ def test_local_targets_are_allowed(url: str) -> None:
         "postgresql://u:p@10.0.0.5/app",
         "postgresql://u:p@localhost.evil.com/app",
         "postgresql://localhost/app?host=db.example.com",  # libpq's host parameter wins
+        "postgresql://localhost/app?hostaddr=203.0.113.9",  # and hostaddr is where it really connects
+        "postgresql:///app?host=localhost&host=db.example.com",  # it tries every host in turn
+        "postgresql://localhost,db.example.com/app",
+        "postgresql:///app?service=somewhere",
     ],
 )
 def test_remote_targets_are_refused_in_development_and_test(url: str) -> None:
@@ -52,6 +56,23 @@ def test_remote_targets_are_refused_in_development_and_test(url: str) -> None:
         message = str(exc.value)
         assert database_host(url) in message
         assert "s3cret" not in message and "owner" not in message  # the host only, never credentials
+
+
+@pytest.mark.parametrize(
+    ("variable", "url"),
+    [
+        ("PGHOST", "postgresql:///twiggy_dev"),
+        ("PGSERVICE", "postgresql:///twiggy_dev"),
+        ("PGHOSTADDR", "postgresql://localhost/twiggy_dev"),
+    ],
+)
+def test_libpqs_own_variables_count(monkeypatch: pytest.MonkeyPatch, variable: str, url: str) -> None:
+    assert is_local_database(url)
+    monkeypatch.setenv(variable, "203.0.113.9")
+    with pytest.raises(RemoteDatabaseRefused, match=r"203\.0\.113\.9"):
+        check_database_target(settings(url))
+    monkeypatch.setenv(variable, "127.0.0.1")
+    assert is_local_database(url) == (variable != "PGSERVICE")
 
 
 def test_create_app_fails_closed_before_connecting() -> None:

@@ -10,7 +10,10 @@ from app.genie.models import REGISTRY, Quota
 
 
 class GenieSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+    # hide_input_in_errors: a missing or malformed setting must not print the other ones, secrets included.
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env", extra="ignore", hide_input_in_errors=True
+    )
 
     # Google AI Studio key (free tier). Never logged: SecretStr, and telemetry records no request bodies.
     gemini_api_key: SecretStr | None = None

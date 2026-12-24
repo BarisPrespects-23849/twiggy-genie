@@ -14,6 +14,7 @@ Safety:
 - Prints no credentials or tokens.
 """
 
+import argparse
 import os
 import secrets
 import statistics
@@ -25,9 +26,11 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine, text
 
 from app.core.config import get_settings, to_sqlalchemy_url
+from app.core.dbguard import check_database_target
 from app.main import create_app
 
 GATE = "OVER_BUDGET_CONFIRMATION_REQUIRED"
@@ -322,7 +325,15 @@ def cleanup(engine: Any) -> list[str]:
 
 
 def main() -> int:
+    argparse.ArgumentParser(description=__doc__.split("\n")[0]).parse_args()  # --help must not start a run
     settings = get_settings().model_copy(update={"sim_speed": SIM_SPEED})
+    # Every address is checked before the first connection, which the timing below makes. The runtime role
+    # cannot delete users (deploy/app_role_grants.sql), so when the app runs as that role,
+    # SMOKE_CLEANUP_DATABASE_URL names an owner connection for the cleanup.
+    owner_url = os.environ.get("SMOKE_CLEANUP_DATABASE_URL")
+    check_database_target(settings)
+    if owner_url:
+        check_database_target(settings.model_copy(update={"database_url": SecretStr(owner_url)}))
     engine = create_engine(settings.sqlalchemy_url, connect_args={"prepare_threshold": None})
     with engine.connect() as conn:
         rtt = []
@@ -337,9 +348,6 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         check("run completed", False, f"{type(exc).__name__}: {exc}")
     finally:
-        # The least-privilege runtime role cannot delete users (deploy/app_role_grants.sql); when the app
-        # runs as that role, SMOKE_CLEANUP_DATABASE_URL names an owner connection for the cleanup.
-        owner_url = os.environ.get("SMOKE_CLEANUP_DATABASE_URL")
         cleanup_engine = (
             create_engine(to_sqlalchemy_url(owner_url), connect_args={"prepare_threshold": None})
             if owner_url
