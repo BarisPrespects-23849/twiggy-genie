@@ -80,5 +80,18 @@ async def take_place(request: Request) -> AsyncIterator[None]:
 def get_db(
     request: Request, _place: Annotated[None, Depends(take_place, scope="function")]
 ) -> Iterator[Session]:
-    with request.app.state.session_factory() as session:
+    session: Session = request.app.state.session_factory()
+    abandoned = False
+    try:
         yield session
+    except (asyncio.CancelledError, GeneratorExit):
+        # Cancelled by force: a shutdown whose grace period is over. Nobody waited for the request's thread,
+        # which may be in the middle of a transaction. Closing the session under it would undo the first half
+        # and let it commit the second. It stays the thread's, whose own commit or rollback gives back the
+        # connection. After a thread that only read, Python does so when it collects the session, or the
+        # process by ending, which is what it is doing.
+        abandoned = True
+        raise
+    finally:
+        if not abandoned:
+            session.close()

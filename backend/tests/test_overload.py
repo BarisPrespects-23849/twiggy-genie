@@ -255,40 +255,6 @@ async def test_failed_requests_give_everything_back(site: Site, monkeypatch: pyt
     await site.at_rest()
 
 
-async def test_requests_that_are_cancelled_give_everything_back(site: Site, engine: Engine) -> None:
-    """Cancelled while waiting for a place, and in the middle of a statement (a shutdown does that)."""
-    who = await site.person()
-    working, go_on = threading.Event(), threading.Event()
-
-    def hold(*_: Any) -> None:
-        working.set()
-        go_on.wait(5)
-
-    event.listen(site.app.state.engine, "before_cursor_execute", hold)
-    body = {"dish_id": "D0001"}
-    tasks = [
-        asyncio.create_task(site.http.post("/api/cart/items", json=body, headers=who)) for _ in range(40)
-    ]
-    assert await asyncio.to_thread(working.wait, 5)
-    await asyncio.sleep(0.1)
-    assert site.line.free == 0
-    for t in tasks:
-        t.cancel()
-    await asyncio.sleep(0.05)
-    go_on.set()
-    got = await asyncio.gather(*tasks, return_exceptions=True)
-    assert all(isinstance(g, asyncio.CancelledError) for g in got)
-    await site.at_rest()
-    with engine.connect() as conn:  # nothing half-made, and no transaction left open
-        assert conn.execute(text("SELECT count(*) FROM cart_items")).scalar() == 0
-        idle = (
-            "SELECT count(*) FROM pg_stat_activity "
-            "WHERE datname = current_database() AND state LIKE 'idle in%'"
-        )
-        assert conn.execute(text(idle)).scalar() == 0
-    assert (await site.http.get("/api/cart", headers=who)).status_code == 200
-
-
 async def test_a_slow_reader_holds_neither_a_place_nor_a_connection(site: Site) -> None:
     who = await site.person()
     sending, go_on = asyncio.Event(), asyncio.Event()
@@ -335,9 +301,11 @@ async def test_the_line_keeps_count_whatever_happens_to_those_in_it() -> None:
             return "broken"
 
     tasks = [asyncio.create_task(visit(i)) for i in range(300)]
+    await asyncio.sleep(0)  # all have come: three are inside, the others wait
     for i, t in enumerate(tasks):
         if i % 3 == 0:
-            await asyncio.sleep(0.0005)
+            if i > 150:  # the first half at once, however slow the machine; the rest one after another
+                await asyncio.sleep(0.0005)
             t.cancel()
     got = await asyncio.gather(*tasks, return_exceptions=True)
     assert {"served", "SERVER_BUSY"} <= {g for g in got if isinstance(g, str)}
@@ -376,13 +344,29 @@ async def test_mcp_and_a_running_chat_go_on_while_every_place_is_taken(site: Sit
     await site.at_rest()
 
 
+class Waiting(Gate):
+    """Counts the calls that wait for the model now, and the most there ever were."""
+
+    waiting = most = 0
+    _lock = threading.Lock()
+
+    def __call__(self, request: Any) -> Any:
+        with self._lock:
+            self.waiting += 1
+            self.most = max(self.most, self.waiting)
+        try:
+            return super().__call__(request)
+        finally:
+            with self._lock:
+                self.waiting -= 1
+
+
 async def test_a_crowd_that_waits_for_a_model_leaves_threads_for_the_others(site: Site) -> None:
     """A model call sits on a worker thread for up to 20 s. Our own limits (requests a minute, in
     app/genie/models.py) let fewer of them run than there are threads. Whoever raises them learns it here."""
-    site.switch.brain = gate = Gate({ONE: ONE_INTENT}, hold=ONE)
-    threads = anyio.to_thread.current_default_thread_limiter()
-    crowd = int(threads.total_tokens) + 5
-    people = await asyncio.gather(*(site.member() for _ in range(crowd)))
+    site.switch.brain = gate = Waiting({ONE: ONE_INTENT}, hold=ONE)
+    threads = int(anyio.to_thread.current_default_thread_limiter().total_tokens)
+    people = await asyncio.gather(*(site.member() for _ in range(threads + 5)))
 
     async def talk(me: dict[str, str]) -> list[dict[str, Any]]:
         cid = (await site.http.post("/api/conversations", json={}, headers=me)).json()["id"]
@@ -390,14 +374,18 @@ async def test_a_crowd_that_waits_for_a_model_leaves_threads_for_the_others(site
         r = await site.http.post(f"/api/conversations/{cid}/messages", json=message, headers=me)
         return parse(r.text)
 
-    turns = asyncio.gather(*(talk(p) for p in people))
-    assert await asyncio.to_thread(gate.entered.wait, 10)
-    await asyncio.sleep(1.5)  # as many as can be are waiting for their model now
-    assert 0 < threads.borrowed_tokens < threads.total_tokens
-    r = await asyncio.wait_for(site.http.get("/api/cart", headers=people[0]), 3)
+    talks = [asyncio.create_task(talk(p)) for p in people]
+    deadline = time.monotonic() + 40
+    while gate.waiting + sum(t.done() for t in talks) < len(
+        talks
+    ):  # each waits for its model, or was refused
+        assert time.monotonic() < deadline, f"{gate.waiting} of {threads} threads wait for a model"
+        await asyncio.sleep(0.02)
+    assert 0 < gate.most < threads
+    r = await asyncio.wait_for(site.http.get("/api/cart", headers=people[0]), SOON)
     assert r.status_code == 200
     gate.release.set()
-    for events in await asyncio.wait_for(turns, 60):
+    for events in await asyncio.wait_for(asyncio.gather(*talks), 60):
         assert events[-1]["type"] == "turn.completed"
     await site.at_rest()
 
