@@ -29,7 +29,10 @@ def bearer_token(request: Request) -> str:
     return value.strip()
 
 
-def get_principal(request: Request, db: Annotated[Session, Depends(get_db)]) -> Principal:
+DB = Annotated[Session, Depends(get_db, scope="function")]
+
+
+def get_principal(request: Request, db: DB) -> Principal:
     principal = resolve_token(db, bearer_token(request))
     if principal is None or principal.kind == "genie":  # Genie's per-turn credential is for /mcp only
         raise _UNAUTHENTICATED
@@ -56,7 +59,6 @@ def get_now(request: Request) -> datetime:
     return request.app.state.clock.now()
 
 
-DB = Annotated[Session, Depends(get_db)]
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 SessionPrincipal = Annotated[Principal, Depends(require_session)]
 AppSettings = Annotated[Settings, Depends(get_settings_dep)]

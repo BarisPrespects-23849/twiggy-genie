@@ -15,7 +15,7 @@ from app.chat.factory import build_genie
 from app.chat.runner import TurnRunner
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
-from app.core.db import create_db_engine, create_session_factory
+from app.core.db import WaitingLine, create_db_engine, create_session_factory
 from app.core.dbguard import check_database_target
 from app.core.deploy import check_production
 from app.core.errors import install_error_handlers
@@ -64,6 +64,7 @@ def create_app(
                 allowed_origins=settings.mcp_allowed_origin_list,
             ),
         )
+        app.state.line = WaitingLine()  # it belongs to the event loop it is used in
         async with mcp_server.session_manager.run():
             app.state.mcp_http = mcp_http
             app.state.runner = TurnRunner(
@@ -85,6 +86,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
+    app.state.line = WaitingLine()
     app.state.passwords = Passwords(settings.password_hash_profile)
     app.state.rate_limiter = RateLimiter()
     app.state.clock = clock or SystemClock()

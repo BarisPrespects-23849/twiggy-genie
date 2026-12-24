@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as NoConnection
 
 
 class AppError(Exception):
@@ -21,6 +22,16 @@ class AppError(Exception):
         )
 
 
+def busy() -> AppError:
+    """Too many requests at once. This one did nothing and can be sent again."""
+    return AppError(
+        503,
+        "SERVER_BUSY",
+        "Twiggy is very busy right now. Try again in a moment.",
+        headers={"Retry-After": "1"},
+    )
+
+
 def _error_body(code: str, message: str, **details: Any) -> dict[str, Any]:
     return {"error": {"code": code, "message": message, **details}}
 
@@ -31,6 +42,10 @@ def install_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             _error_body(exc.code, exc.message, **exc.details), exc.status, headers=exc.headers
         )
+
+    @app.exception_handler(NoConnection)
+    async def _no_connection(request: Request, _: NoConnection) -> JSONResponse:
+        return await _app_error(request, busy())
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
