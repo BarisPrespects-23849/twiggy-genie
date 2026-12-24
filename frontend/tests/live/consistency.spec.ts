@@ -121,13 +121,14 @@ test("another city: new suggestions, the cart is kept but can't be ordered, and 
   await expect(page.locator("main article")).toHaveCount(1);
   await expect(page.getByRole("button", { name: /^Choose option/ }).and(page.locator(":enabled"))).toHaveCount(0);
 
-  const suggested = page.waitForResponse((r) => r.url().includes("/catalogue/search") && r.ok());
   await page.goto("/");
-  const { dishes } = (await (await suggested).json()) as { dishes: { restaurant_id: string }[] };
-  expect(dishes.length).toBeGreaterThan(0);
-  const ids = dishes.map((r) => `'${r.restaurant_id}'`).join();
-  expect(db(`select distinct city from restaurants where id in (${ids})`)).toEqual([["Mumbai"]]);
   await expect(plus(page).nth(4)).toBeAttached();
+  // The dishes come with the page, so what counts is what stands on it.
+  const from = await page.locator("main li", { has: plus(page) }).locator("p.truncate").allInnerTexts();
+  expect(from.length).toBeGreaterThan(4);
+  const names = [...new Set(from)].map((n) => `'${n.replaceAll("'", "''")}'`).join();
+  // Every name on the page, each found once: a name nobody knows or one of another city would show here.
+  expect(db(`select city, count(*) from restaurants where name in (${names}) group by city`)).toEqual([["Mumbai", String(new Set(from).size)]]);
   await expect(page.getByRole("button", { name: /Delivery address/ }).locator("visible=true").first()).toContainText("Mumbai");
   const kinds = db("select distinct r.cuisine from restaurants r join dishes d on d.restaurant_id = r.id where r.city = 'Mumbai' and r.is_open and d.veg_type = 'veg' order by 1").flat();
   const offered = await page.locator("section", { has: page.getByRole("heading", { name: "In the mood for" }) }).getByRole("button").allInnerTexts();

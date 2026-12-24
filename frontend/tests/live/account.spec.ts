@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIResponse } from "@playwright/test";
 
 import { visit } from "../helpers.ts";
-import { ask, db, join, newEmail, one, PASSWORD, start, talk, tell, type } from "./real.ts";
+import { ask, db, join, newEmail, one, PASSWORD, start, talk, tell, type, type Person } from "./real.ts";
 
 test("sign up, log out, log in again; the token never reaches the page", async ({ page, context }) => {
   const seen: string[] = [];
@@ -124,6 +124,27 @@ test("two people never see each other's data", async ({ page, browser }) => {
   ] as const) expect((await ask(other, b, method, path, body)).status, `${method} ${path}`).toBe(404);
   expect((await ask(other, b, "GET", "cart")).body.items).toEqual([]);
   expect(one(`select user_id from conversations where id = '${conversation}'`)).toBe(a.id);
+});
+
+test("the first answers in a page belong to who asked, also when two people ask at the same time", async ({ page, browser }) => {
+  const other = await (await browser.newContext({ baseURL: "http://localhost:3200" })).newPage();
+  const [a, b] = [await start(page, { name: "Asha" }), await start(other, { name: "Bela", city: "Mumbai" })];
+  await tell(page, "one gulab jamun please"); // a conversation and a cart that only one of them has
+  const conversation = talk(page);
+  // Four at once: about 50 requests in one moment would stop the backend, which is another matter (docs/frontend-performance.md).
+  const asked: { mine: Person; answer: APIResponse }[] = [];
+  for (let round = 0; round < 6; round++) asked.push(...(await Promise.all([page, other, page, other].map(async (p) => ({ mine: p === page ? a : b, answer: await p.request.get("/") })))));
+  for (const { mine, answer } of asked) {
+    const text = await answer.text();
+    const theirs = mine === a ? b : a;
+    expect([text.includes(mine.id), text.includes(mine.email), text.includes(theirs.id), text.includes(theirs.email), text.includes(conversation)]).toEqual([true, true, false, false, mine === a]);
+    expect(answer.headers()["cache-control"]).toMatch(/private.*no-store/);
+  }
+  expect((await ask(page, a, "GET", "cart")).status).toBe(200);
+  for (const [path, id] of [["cart", a.id], ["me", a.id]]) {
+    const kept = await page.evaluate(async ([path, id]) => (await fetch(`/bff/${path}`, { headers: { "X-Twiggy-User": id! } })).headers.get("Cache-Control"), [path, id]);
+    expect(kept).toBe("no-store");
+  }
 });
 
 test("a log-out ends every tab at once, and nothing comes back with the back button", async ({ page, context }) => {

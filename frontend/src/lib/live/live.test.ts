@@ -201,7 +201,7 @@ test("silence is not trusted: without a sign of life the events are asked for ag
 });
 
 test("a conversation of somebody else is gone, not empty", async () => {
-  const t = fake({ "?limit=1": [() => new ApiError(404, "NOT_FOUND", "x")] });
+  const t = fake({ "?limit=1": [() => new ApiError(404, "NOT_FOUND", "x")], events: [() => new ApiError(404, "NOT_FOUND", "x")] });
   t.link.open(ID);
   await t.until(() => t.now().problem === "gone");
 });

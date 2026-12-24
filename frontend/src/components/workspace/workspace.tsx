@@ -51,8 +51,11 @@ export interface WorkspaceProps {
   orderNote?: ReactNode;
   restrictions: ChatRestrictions;
   link?: Link;
-  /** The history of the conversation is on its way. "missing": there is none with this address. */
-  history?: "loading" | "missing" | "outdated";
+  /**
+   * The history of the conversation is on its way. "checking": it is on screen as it was left, and nothing in it can be
+   * pressed until the server has said what is new. "missing": there is none with this address.
+   */
+  history?: "loading" | "checking" | "missing" | "outdated";
   /** A change of the cart is on its way to the server. */
   saving?: boolean;
   draftKey?: string;
@@ -131,7 +134,7 @@ export function Workspace({
 
   const turn = chat.turns.at(-1);
   const running = turn?.status === "running";
-  const offline = link !== "live" || chat.gap;
+  const offline = link !== "live" || chat.gap || history === "checking";
   const inChat = where === "chat";
   const page = typeof where === "string" ? where : "order";
   const fresh = !turn && !history;
@@ -154,7 +157,7 @@ export function Workspace({
   // A sheet belongs to the moment it was opened in. Without this the next cart would open it by itself.
   if (sheet && (!view || !inChat)) setSheet(false);
   const followed = orders?.find((o) => !isOver(o) && !(typeof where === "object" && where.order === o.order_id));
-  const shortcuts = running ? [] : followUps(chat, followed !== undefined);
+  const shortcuts = running || history ? [] : followUps(chat, followed !== undefined);
 
   const composer = {
     onSend: async (text: string, under: string | null) => {
@@ -254,14 +257,14 @@ export function Workspace({
       {inChat && history === "loading" && <Loading what="this conversation" />}
       {inChat && history === "missing" && <Missing title="This conversation is gone" text="It was deleted, or it belongs to another account." action="Start a new one" onAction={() => go("new")} />}
       {inChat && history === "outdated" && <Missing title="Twiggy Genie was updated" text="This page is older than the server. Your conversation is kept." action="Load the new version" onAction={() => window.location.reload()} />}
-      {inChat && turn && !history && <Conversation key={conversationId} chat={chat} />}
+      {inChat && turn && (!history || history === "checking") && <Conversation key={conversationId} chat={chat} />}
       {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} onRetry={onRetryRows} busy={saving || offline} composer={composer} />}
 
       <p className="sr-only" role="status">
         {inChat && announcement(turn)}
       </p>
 
-      {inChat && (!history || history === "loading") && (
+      {inChat && (!history || history === "loading" || history === "checking") && (
         <div className={cn("shrink-0", fresh && "md:hidden")} style={{ paddingBottom: "var(--keyboard, 0px)" }}>
           <div className="pb-safe mx-auto w-full max-w-[56rem] px-4 pt-2 md:px-8 wide:max-w-[64rem] lg:pb-6 low:lg:pb-4 short:pt-1 short:pb-2">
             {shortcuts.length > 0 && (

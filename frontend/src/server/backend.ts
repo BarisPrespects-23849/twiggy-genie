@@ -2,7 +2,8 @@ import "server-only";
 
 import { cookies } from "next/headers";
 
-import type { Me } from "@/lib/contracts/rest";
+import type { ChatRestrictions, Me } from "@/lib/contracts/rest";
+import { type Answers, type First, found, PATHS, searches } from "@/lib/live/first";
 
 import { readConfig } from "./config";
 import { cookieName, readSession } from "./session";
@@ -25,9 +26,51 @@ export async function whoIsHere(): Promise<Me | null> {
   return (await answer.json()) as Me;
 }
 
-/** The cities Twiggy delivers in. */
+/** The page waits no longer than this for them. The browser asks for what is missing. */
+const PATIENCE = 2_000;
+
+/** What the app of this person shows first, asked for together with the profile. */
+export async function firstAnswers(me: Promise<Me | null>): Promise<Partial<First>> {
+  const session = readSession((await cookies()).get(cookieName(readConfig().secure))?.value);
+  if (!session) return {};
+  const signal = AbortSignal.timeout(PATIENCE);
+  const ask = async <T>(path: string, body?: object): Promise<T | null> => {
+    try {
+      const answer = await callBackend(`/api/${path}`, {
+        token: session.token,
+        signal,
+        ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      });
+      return answer.ok ? ((await answer.json()) as T) : null;
+    } catch {
+      return null;
+    }
+  };
+  const said = ask<ChatRestrictions>(PATHS.restrictions);
+  const row = async (name: "quick" | "rated") => {
+    const [who, restrictions] = await Promise.all([me.catch(() => null), said]);
+    const answer = who && restrictions && (await ask<Parameters<typeof found>[0]>("catalogue/search", searches(who, restrictions)[name]));
+    return answer && found(answer);
+  };
+  const [cart, conversations, orders, restrictions, quick, rated] = await Promise.all([
+    ask<Answers["cart"]>(PATHS.cart),
+    ask<Answers["conversations"]>(PATHS.conversations),
+    ask<Answers["orders"]>(PATHS.orders),
+    said,
+    row("quick"),
+    row("rated"),
+  ]);
+  return { cart, conversations, orders, restrictions, quick, rated };
+}
+
+let cities: { names: string[]; until: number } | null = null;
+
+/** The cities Twiggy delivers in. The same for everybody and hardly ever new, so this server remembers them for an hour. */
 export async function cityNames(): Promise<string[]> {
+  if (cities && Date.now() < cities.until) return cities.names;
   const answer = await callBackend("/api/cities", { signal: AbortSignal.timeout(15_000) });
   if (!answer.ok) throw new Error(`the backend answered ${answer.status}`);
-  return ((await answer.json()) as { name: string }[]).map((c) => c.name);
+  const names = ((await answer.json()) as { name: string }[]).map((c) => c.name);
+  if (names.length) cities = { names, until: Date.now() + 3_600_000 };
+  return names;
 }

@@ -10,18 +10,20 @@ import { Dialog } from "@/components/ui/dialog";
 import { Toast } from "@/components/ui/toast";
 import { Workspace } from "@/components/workspace/workspace";
 import type { ConversationSummary, Me } from "@/lib/contracts/rest";
+import type { First } from "@/lib/live/first";
 import { withOutgoing } from "@/lib/live/chat-link";
 import { hereAt, listed } from "@/lib/live/places";
 import { LiveStore, type Browser } from "@/lib/live/store";
-import { fromOrder, isWhole } from "@/lib/orders";
+import { fromOrder, isOver, isWhole } from "@/lib/orders";
 
-const CHANNEL = "twiggy";
+/** To the other tabs. One for this page: a second one would bring its own messages back to it. */
+let others: BroadcastChannel | null = null;
 
 /** The app for one signed-in person. All it does is hand the store's state to the workspace, and the clicks back. */
-export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start: number }) {
+export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]; start: number; first: Partial<First> }) {
   // Pages change through the history API, which Next.js follows: nothing is loaded again and a running reply goes on.
   const path = usePathname();
-  const [store] = useState(() => new LiveStore(me, browser(path)));
+  const [store] = useState(() => new LiveStore(me, browser(path), first));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const link = useSyncExternalStore(store.link.subscribe, store.link.getSnapshot, store.link.getSnapshot);
   const [now, setNow] = useState(start);
@@ -29,12 +31,11 @@ export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start
 
   useEffect(() => {
     store.start();
-    const timer = setInterval(() => setNow(store.now()), 1000);
     const seen = () => document.visibilityState === "visible" && store.wake();
     const lost = () => store.link.lost();
     // A page kept by the browser from before a log-out must not come back to life.
     const shown = (e: PageTransitionEvent) => e.persisted && window.location.reload();
-    const others = new BroadcastChannel(CHANNEL);
+    others = new BroadcastChannel("twiggy");
     others.onmessage = store.wake;
     document.addEventListener("visibilitychange", seen);
     window.addEventListener("online", store.wake);
@@ -43,8 +44,8 @@ export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start
     if (!navigator.onLine) lost();
     return () => {
       store.stop();
-      clearInterval(timer);
-      others.close();
+      others?.close();
+      others = null;
       document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("online", store.wake);
       window.removeEventListener("offline", lost);
@@ -53,6 +54,17 @@ export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start
   }, [store]);
 
   useEffect(() => store.visit(path), [store, path]);
+
+  // Every tick draws the whole page again. Seconds matter only while a price is held or an order is on its way.
+  const timed = (link.chat.pending !== null && !link.chat.pending.void) || (state.orders?.some((o) => !isOver(o)) ?? false);
+  useEffect(() => {
+    const tick = () => setNow(store.now());
+    const [soon, timer] = [setTimeout(tick), setInterval(tick, timed ? 1000 : 30_000)];
+    return () => {
+      clearTimeout(soon);
+      clearInterval(timer);
+    };
+  }, [store, timed]);
 
   const actions = useMemo<ChatActions>(
     () => ({
@@ -101,7 +113,7 @@ export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start
         order={order && isWhole(order) ? fromOrder(order) : wanted && state.missingOrder === wanted ? "missing" : null}
         restrictions={state.restrictions}
         link={outgoing && link.link === "catching-up" ? "sending" : link.link}
-        history={problem === "gone" ? "missing" : problem === "outdated" ? "outdated" : state.ready ? undefined : "loading"}
+        history={problem === "gone" ? "missing" : problem === "outdated" ? "outdated" : state.ready ? undefined : link.kept ? "checking" : "loading"}
         saving={state.saving}
         draftKey={`draft ${me.id}`}
         addresses={{ cities, add: store.addAddress, choose: store.chooseAddress, remove: store.removeAddress }}
@@ -150,9 +162,5 @@ const browser = (path: string): Browser => ({
   leave: (url) => window.location.assign(url),
   online: () => navigator.onLine,
   visible: () => document.visibilityState === "visible",
-  tell: () => {
-    const channel = new BroadcastChannel(CHANNEL);
-    channel.postMessage("changed");
-    channel.close();
-  },
+  tell: () => others?.postMessage("changed"),
 });

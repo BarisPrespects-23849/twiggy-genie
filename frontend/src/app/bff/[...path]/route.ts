@@ -45,7 +45,8 @@ async function forward(request: NextRequest): Promise<Response> {
     return refuse(502, "BACKEND_UNREACHABLE", "Twiggy can't be reached right now.");
   }
 
-  const out = new Headers({ "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
+  // A stream must reach the browser piece by piece, so nobody may collect it to compress it. Other answers may be compressed.
+  const out = new Headers(rule.stream ? { "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" } : { "Cache-Control": "no-store" });
   for (const h of PASS_OUT) if (answer.headers.has(h)) out.set(h, answer.headers.get(h)!);
   // The body is handed on as it comes. Nothing here reads or collects it.
   const response = new NextResponse(answer.body, { status: answer.status, headers: out });

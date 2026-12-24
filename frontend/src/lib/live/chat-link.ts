@@ -30,6 +30,8 @@ export interface LinkSnapshot {
   link: LinkState;
   /** The history of a conversation that was just opened is still on its way. */
   loading: boolean;
+  /** It was open before in this page: what is on screen is how it was left, until `loading` is over. */
+  kept: boolean;
   /** The conversation cannot be shown: it is gone, or this page is older than the server. */
   problem: "gone" | "outdated" | null;
 }
@@ -41,8 +43,8 @@ export interface LinkOptions {
   api: Pick<Api, "open" | "json">;
   /** A conversation was started by the first message. */
   onStart?: (id: string) => void;
-  /** Something came to an end: a turn, or the loading of the history. The page reads the cart and lists again. */
-  onSettled?: () => void;
+  /** Something came to an end: a turn (`changed`: the page reads the cart and the lists again), or only the loading of the history. */
+  onSettled?: (changed: boolean) => void;
   /** Milliseconds to wait before try n, and how long silence is trusted. Tests make them short. */
   wait?: (tries: number) => number;
   silence?: number;
@@ -60,7 +62,10 @@ const PAGE = 500;
 /** After this many failed tries (about 20 seconds) the person gets the text back instead of a promise. */
 const SEND_TRIES = 6;
 
-const start = (id: string | null): LinkSnapshot => ({ id, chat: emptyChat, outgoing: null, link: "live", loading: id !== null, problem: null });
+/** How many conversations stay in memory after they were left. */
+const KEEP = 20;
+
+const start = (id: string | null, kept?: ChatState): LinkSnapshot => ({ id, chat: kept ?? emptyChat, outgoing: null, link: "live", loading: id !== null, kept: kept !== undefined, problem: null });
 
 export const isRunning = (chat: ChatState) => chat.turns.at(-1)?.status === "running";
 
@@ -71,7 +76,13 @@ export class ChatLink {
   /** Ends every request and wait of the conversation that is open now. */
   private life = new AbortController();
   private following = false;
-  private wakeUp: (() => void) | null = null;
+  /** Ends the waits that are running. */
+  private readonly sleepers = new Set<() => void>();
+  /** The history on screen is whole once it reaches this event. Null: the server has not said yet. */
+  private whole: number | null = null;
+  /** Conversations as they were left. In the memory of this page only, which belongs to one person. */
+  private readonly left = new Map<string, ChatState>();
+  private readonly deleted = new Set<string>();
   private pendingEmit: ReturnType<typeof setTimeout> | null = null;
   /** A message whose fate is unknown. */
   private unsure: { id: string; outgoing: Outgoing } | null = null;
@@ -89,9 +100,11 @@ export class ChatLink {
   /** Opens a conversation, or with null the empty start page. */
   open(id: string | null): void {
     if (id === this.snapshot.id && !this.life.signal.aborted && !this.snapshot.problem) return;
+    this.leave();
     this.close();
     this.life = new AbortController();
-    this.snapshot = start(id);
+    this.whole = null;
+    this.snapshot = start(id, id === null ? undefined : this.left.get(id));
     this.emit();
     if (id !== null) void this.load(id);
   }
@@ -99,13 +112,33 @@ export class ChatLink {
   close(): void {
     this.life.abort();
     this.following = false;
-    this.wakeUp?.();
+    this.wakeAll();
+  }
+
+  /** Nothing of these is shown from memory again. */
+  forget(id?: string): void {
+    if (id === undefined) return this.left.clear();
+    this.left.delete(id);
+    this.deleted.add(id); // it may still be on screen
+  }
+
+  private leave(): void {
+    const { id, chat, loading, problem, outgoing } = this.snapshot;
+    if (id === null || loading || outgoing || this.deleted.has(id)) return;
+    this.left.delete(id);
+    if (problem || chat.gap || !chat.turns.length) return;
+    this.left.set(id, chat);
+    if (this.left.size > KEEP) this.left.delete(this.left.keys().next().value!);
+  }
+
+  private wakeAll(): void {
+    for (const go of [...this.sleepers]) go();
   }
 
   /** The page came back into view or the network returned: ask at once whether something was missed. */
   wake(): void {
     if (this.snapshot.id === null || this.life.signal.aborted) return this.setLink("live");
-    if (this.wakeUp) return this.wakeUp();
+    if (this.sleepers.size) return this.wakeAll();
     if (!this.snapshot.outgoing && !this.snapshot.loading && !this.snapshot.problem) void this.follow();
   }
 
@@ -184,7 +217,7 @@ export class ChatLink {
     const whole = await this.read(answer, watch);
     if (life.signal.aborted) return;
     this.following = already;
-    if (whole && !this.snapshot.chat.gap && !isRunning(this.snapshot.chat)) this.options.onSettled?.();
+    if (whole && !this.snapshot.chat.gap && !isRunning(this.snapshot.chat)) this.options.onSettled?.(true);
     else await this.follow();
     if (!life.signal.aborted && this.snapshot.outgoing === outgoing) this.set({ outgoing: null });
   }
@@ -207,22 +240,44 @@ export class ChatLink {
 
   // ---- Loading and following ---------------------------------------------------------------------------------------
 
+  /** The events and what the server says about the conversation are asked for together: neither needs the other. */
   private async load(id: string): Promise<void> {
+    const { life } = this;
+    const followed = this.follow(true);
+    const known = await this.about(id);
+    if (life.signal.aborted || !known) return;
+    this.whole = known.last_seq;
+    this.arrived(known);
+    await followed;
+    if (life.signal.aborted || this.snapshot.problem) return;
+    this.check(known);
+    this.set({ loading: false });
+    this.options.onSettled?.(known.running_turn_id !== null);
+  }
+
+  private arrived(known?: ConversationSummary): void {
+    const { loading, chat } = this.snapshot;
+    if (!loading || this.whole === null || chat.lastSeq < this.whole) return;
+    if (known) this.check(known); // before its buttons can be pressed
+    this.set({ loading: false });
+  }
+
+  private async about(id: string): Promise<ConversationSummary | null> {
     const { life } = this;
     for (let tries = 1; ; tries++) {
       try {
         const known = await this.options.api.json<ConversationSummary>(`conversations/${id}?limit=1`, { signal: life.signal });
-        if (life.signal.aborted) return;
-        if (known.last_seq === 0) this.set({ loading: false });
-        await this.follow(known.last_seq);
-        if (!life.signal.aborted) this.check(known);
-        return;
+        if (tries > 1 && !life.signal.aborted) this.setLink("live");
+        return known;
       } catch (error) {
-        if (life.signal.aborted) return;
-        if (error instanceof ApiError && !passing(error)) return this.set({ loading: false, problem: error.status === 404 || error.status === 422 ? "gone" : null });
+        if (life.signal.aborted) return null;
+        if (error instanceof ApiError && !passing(error)) {
+          this.set({ loading: false, problem: error.status === 404 || error.status === 422 ? "gone" : null });
+          return null;
+        }
         if (!passing(error)) throw error;
         await this.pause(tries);
-        if (life.signal.aborted) return;
+        if (life.signal.aborted) return null;
       }
     }
   }
@@ -230,7 +285,7 @@ export class ChatLink {
   /**
    * Fetches what came after the last event on screen, then stays with a running turn until it ends.
    */
-  private async follow(until = 0): Promise<void> {
+  private async follow(opening = false): Promise<void> {
     if (this.following || this.life.signal.aborted) return;
     const { life } = this;
     this.following = true;
@@ -244,10 +299,10 @@ export class ChatLink {
         try {
           const answer = await this.options.api.open(`conversations/${this.snapshot.id}/events?after=${from}`, { signal: watch.signal });
           this.setLink("live");
-          ended = await this.read(answer, watch, until);
+          ended = await this.read(answer, watch);
         } catch (error) {
-          if (life.signal.aborted) return;
           watch.done();
+          if (life.signal.aborted) return;
           if (error instanceof ApiError && !passing(error)) return error.status === 404 ? this.set({ problem: "gone" }) : undefined;
           if (!passing(error) && !isAbort(error)) throw error;
         }
@@ -272,9 +327,9 @@ export class ChatLink {
     } finally {
       if (this.life === life) {
         this.following = false;
-        if (!life.signal.aborted) {
+        if (!life.signal.aborted && !opening) {
           this.set({ loading: false });
-          this.options.onSettled?.();
+          this.options.onSettled?.(true);
         }
       }
     }
@@ -293,9 +348,12 @@ export class ChatLink {
   }
 
   /** Applies the events of one answer. True: it came to its regular end. */
-  private async read(answer: Response, watch: Watch, until = 0): Promise<boolean> {
+  private async read(answer: Response, watch: Watch): Promise<boolean> {
     const { life } = this;
-    if (!answer.body) return false;
+    if (!answer.body) {
+      watch.done();
+      return false;
+    }
     try {
       for await (const frame of frames(answer.body, watch.alive)) {
         if (life.signal.aborted) return false;
@@ -312,12 +370,8 @@ export class ChatLink {
         }
         const mine = event.type === "message.received" && (event as Extract<ChatEvent, { type: "message.received" }>).data.client_message_id === this.snapshot.outgoing?.clientId;
         if (mine) this.unsure = null;
-        this.set({
-          chat,
-          link: "live",
-          ...(mine && { outgoing: null }),
-          ...(this.snapshot.loading && until > 0 && chat.lastSeq >= until && { loading: false }),
-        });
+        this.set({ chat, link: "live", ...(mine && { outgoing: null }) });
+        this.arrived();
       }
       return true;
     } catch (error) {
@@ -351,11 +405,11 @@ export class ChatLink {
     return new Promise((done) => {
       const go = () => {
         clearTimeout(timer);
-        this.wakeUp = null;
+        this.sleepers.delete(go);
         done();
       };
       const timer = setTimeout(go, (this.options.wait ?? backoff)(tries));
-      this.wakeUp = go;
+      this.sleepers.add(go);
     });
   }
 

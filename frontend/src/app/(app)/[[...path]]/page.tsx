@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { LiveApp } from "@/components/live/live-app";
 import { Unreachable } from "@/components/account/unreachable";
 import { hereAt } from "@/lib/live/places";
-import { cityNames, whoIsHere } from "@/server/backend";
+import { cityNames, firstAnswers, whoIsHere } from "@/server/backend";
 
 export const metadata: Metadata = { title: { absolute: "Twiggy Genie" } };
 
@@ -13,9 +13,10 @@ export default async function Page({ params }: PageProps<"/[[...path]]">) {
   const { path = [] } = await params;
   const here = `/${path.join("/")}`;
   if (!hereAt(here)) notFound();
-  let me, cities;
+  let me, cities, first;
   try {
-    [me, cities] = await Promise.all([whoIsHere(), cityNames()]);
+    const who = whoIsHere();
+    [me, cities, first] = await Promise.all([who, cityNames(), firstAnswers(who)]);
   } catch {
     return <Unreachable />;
   }
@@ -23,7 +24,7 @@ export default async function Page({ params }: PageProps<"/[[...path]]">) {
   // Another person's data never survives in the page of the next one: a new id is a new app.
   return (
     <div className="h-dvh overflow-hidden">
-      <LiveApp key={me.id} me={me} cities={cities} start={serverTime()} />
+      <LiveApp key={me.id} me={me} cities={cities} start={serverTime()} first={first} />
     </div>
   );
 }

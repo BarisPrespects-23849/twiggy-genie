@@ -5,11 +5,12 @@
 import { applyCart, applyOrder, emptyChat, syncCart, withdraw, type ChatState } from "../chat/reducer.ts";
 import type { CartSnapshot } from "../contracts/chat.ts";
 import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
-import { allergenName, splitName } from "../format/index.ts";
+import { allergenName } from "../format/index.ts";
 import { isOver, isWhole, type ListedOrder } from "../orders.ts";
 import { ApiError, createApi, passing, type Api, type Call } from "./api.ts";
 import { ChatLink, isRunning, type LinkOptions, type Sent } from "./chat-link.ts";
 import { toSnapshot, toTimeline } from "./convert.ts";
+import { type Answers, type First, found, PATHS, searches } from "./first.ts";
 import { hereAt } from "./places.ts";
 
 type Row = CatalogueDish[] | null | "failed";
@@ -57,12 +58,6 @@ const WAIT = "Genie is still working on your last message. Try again in a moment
 const UNREACHABLE = "Twiggy can't be reached right now.";
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 
-/** One dish of each kind: "Idli (Regular)" and "Idli (Large)" beside each other say the same thing twice. */
-function oneOfEach(dishes: CatalogueDish[]): CatalogueDish[] {
-  const kinds = new Set<string>();
-  return dishes.filter((d) => !kinds.has(splitName(d.name).base) && kinds.add(splitName(d.name).base)).slice(0, 4);
-}
-
 export class LiveStore {
   readonly link: ChatLink;
   readonly api: Api;
@@ -80,20 +75,24 @@ export class LiveStore {
   private mine = false;
   /** The conversation whose history is there while its cart is still being asked for. */
   private opening: string | null = null;
+  private cartAsked: Promise<unknown> = Promise.resolve();
+  /** Answers that came with the page. The first drawing shows them, and each saves the first request of its kind. */
+  private readonly first: Partial<First>;
   private left = false;
 
-  constructor(me: Me, browser: Browser, link: Partial<LinkOptions> = {}) {
+  constructor(me: Me, browser: Browser, first: Partial<First> = {}, link: Partial<LinkOptions> = {}) {
     this.browser = browser;
+    this.first = { ...first };
     this.state = {
       me,
-      conversations: [],
-      orders: null,
-      cursor: null,
+      conversations: first.conversations?.conversations ?? [],
+      orders: first.orders?.orders ?? null,
+      cursor: first.orders?.next_cursor ?? null,
       missingOrder: null,
-      restrictions: { allergens: [], diet: null },
-      quick: null,
-      rated: null,
-      cuisines: null,
+      restrictions: first.restrictions ?? { allergens: [], diet: null },
+      quick: first.quick?.dishes ?? null,
+      rated: first.rated?.dishes ?? null,
+      cuisines: first.quick?.cuisines ?? null,
       ready: !hereAt(browser.path())?.talk,
       saving: false,
       toast: null,
@@ -102,6 +101,7 @@ export class LiveStore {
     this.api = createApi(me.id, { onSessionEnd: this.sessionEnd, onServerTime: this.serverTime });
     this.link = new ChatLink({ api: this.api, onStart: this.started, onSettled: this.settled, online: browser.online, now: this.now, ...link });
     this.link.subscribe(this.opened);
+    if (first.cart) this.showCart(toSnapshot(first.cart));
   }
 
   subscribe = (listener: () => void) => {
@@ -120,6 +120,7 @@ export class LiveStore {
     if (here.talk !== undefined && here.talk !== this.link.getSnapshot().id) {
       this.opening = null;
       this.set({ ready: here.talk === null });
+      if (here.talk !== null) this.cartAsked = this.readCart();
       this.link.open(here.talk);
       if (here.talk === null && this.cart) this.showCart(this.cart);
     }
@@ -129,10 +130,12 @@ export class LiveStore {
     } else if (here.where === "orders") this.fillOrders();
   }
 
-  /** What the chat shows: nothing of an old conversation until all of it is there. */
+  /** What the chat shows: nothing of an old conversation until all of it is there, or how it was left a while ago. */
   chat(): ChatState {
-    const { chat } = this.link.getSnapshot();
-    return this.state.ready ? chat : { ...emptyChat, cart: this.cart?.items.length ? this.cart : null };
+    const { chat, kept } = this.link.getSnapshot();
+    if (this.state.ready) return chat;
+    if (kept) return this.cart ? syncCart(chat, this.cart) : chat;
+    return { ...emptyChat, cart: this.cart?.items.length ? this.cart : null };
   }
 
   start(): void {
@@ -159,20 +162,22 @@ export class LiveStore {
   // ---- Reading -----------------------------------------------------------------------------------------------------
 
   refresh = (): void => {
-    void this.readCart();
+    this.cartAsked = this.readCart();
     void this.readConversations();
     void this.readOrders();
-    void this.read<ChatRestrictions>("restrictions", "chat/restrictions", (restrictions) => {
+    void this.read<ChatRestrictions>("restrictions", PATHS.restrictions, (restrictions) => {
       this.set({ restrictions });
       this.readRows();
     });
   };
 
   /** The newest answer counts, whatever order they arrive in. What passes is asked again after a while. */
-  private async read<T>(name: string, path: string, take: (answer: T) => void, call?: Call): Promise<"ok" | "failed" | ApiError> {
+  private async read<T>(name: string, path: string, take: (answer: T) => void, call?: Call, shape = (answer: unknown) => answer as T): Promise<"ok" | "failed" | ApiError> {
     const mine = (this.asked[name] = (this.asked[name] ?? 0) + 1);
     try {
-      const answer = await this.api.json<T>(path, call);
+      const given = this.first[name as keyof Answers] as T | null | undefined;
+      delete this.first[name as keyof Answers];
+      const answer = given ?? shape(await this.api.json<unknown>(path, call));
       if (this.asked[name] === mine) take(answer);
       return "ok";
     } catch (error) {
@@ -196,7 +201,7 @@ export class LiveStore {
     this.again = { timer, at };
   }
 
-  private readCart = () => this.read<CartOut>("cart", "cart", (cart) => this.showCart(toSnapshot(cart)));
+  private readCart = () => this.read<CartOut>("cart", PATHS.cart, (cart) => this.showCart(toSnapshot(cart)));
 
   /** `own`: the answer to one of the cart buttons. An empty cart then stays on screen, with its offer to undo. */
   private showCart(cart: CartSnapshot, own = false): void {
@@ -210,7 +215,7 @@ export class LiveStore {
   }
 
   private readConversations = () =>
-    this.read<{ conversations: ConversationSummary[] }>("conversations", "conversations?limit=50", ({ conversations }) => {
+    this.read<{ conversations: ConversationSummary[] }>("conversations", PATHS.conversations, ({ conversations }) => {
       this.set({ conversations });
       // Genie is still busy in a conversation that is not on screen: look again until it is done.
       const { id, chat } = this.link.getSnapshot();
@@ -227,28 +232,25 @@ export class LiveStore {
     this.readRows();
   };
 
-  /** Two rows from the catalogue search. The server applies the profile; what was said in chats is added. */
   private readRows(): void {
     const { me, restrictions } = this.state;
     const wanted = JSON.stringify([me.profile, me.default_address, restrictions.allergens, restrictions.diet]);
     if (wanted === this.rowsFor) return;
     this.rowsFor = wanted;
-    const said = { exclude_allergens: restrictions.allergens, ...(restrictions.diet && { diet: restrictions.diet }), limit: 40 };
-    const half = Math.max(100, Math.round(me.profile.default_budget / 2 / 50) * 50);
-    const row = async (name: "quick" | "rated", body: object) => {
-      const take = ({ dishes, restaurants }: { dishes: CatalogueDish[]; restaurants: { restaurant: { cuisine: string } }[] }) =>
-        this.set({ [name]: oneOfEach(dishes), ...(name === "quick" && { cuisines: [...new Set(restaurants.map((r) => r.restaurant.cuisine))] }) });
-      const how = await this.read(name, "catalogue/search", take, { method: "POST", body: { ...said, ...body } });
+    const wants = searches(me, restrictions);
+    const row = async (name: "quick" | "rated") => {
+      const take = ({ dishes, cuisines }: Answers["quick"]) => this.set({ [name]: dishes, ...(name === "quick" && { cuisines }) });
+      const how = await this.read(name, "catalogue/search", take, { method: "POST", body: wants[name] }, (answer) => found(answer as Parameters<typeof found>[0]));
       if (how !== "ok") this.set({ [name]: "failed", ...(name === "quick" && { cuisines: "failed" }) });
     };
-    void row("quick", { sort: "fastest" });
-    void row("rated", { sort: "top_rated", max_price: half });
+    void row("quick");
+    void row("rated");
   }
 
   // ---- Orders ------------------------------------------------------------------------------------------------------
 
   private readOrders = () =>
-    this.read<{ orders: OrderSummary[]; next_cursor: string | null }>("orders", "orders?limit=20", ({ orders: newest, next_cursor }) => {
+    this.read<{ orders: OrderSummary[]; next_cursor: string | null }>("orders", PATHS.orders, ({ orders: newest, next_cursor }) => {
       const old = this.state.orders ?? [];
       // The list says little about each order. One that is known whole stays on screen as it is, and is read again if
       // it moved on; older pages stay where they are.
@@ -348,18 +350,19 @@ export class LiveStore {
     const { id, loading } = this.link.getSnapshot();
     if (loading || this.state.ready || this.opening === id) return;
     this.opening = id;
-    void this.readCart().then(() => {
+    void this.cartAsked.then(() => {
       if (this.opening !== id) return;
       this.opening = null;
+      if (this.cart) this.showCart(this.cart); // it came before the history did
       this.set({ ready: true });
     });
   };
 
-  /** A turn or the reading of a history has ended: everything a turn can change is read again. */
-  private settled = (): void => {
+  /** After a turn everything it can change is read again. Reading a history changes nothing. */
+  private settled = (changed: boolean): void => {
     const own = this.mine;
     this.mine = false;
-    this.refresh();
+    if (changed) this.refresh();
     if (own) this.browser.tell();
   };
 
@@ -369,6 +372,7 @@ export class LiveStore {
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) return this.say(this.words(error));
     }
+    this.link.forget(id);
     this.set({ conversations: this.state.conversations.filter((c) => c.id !== id) });
     if (this.link.getSnapshot().id === id) this.browser.push("/");
     this.browser.tell();
@@ -432,6 +436,7 @@ export class LiveStore {
   /** What an order is checked against has changed. The server refuses one made before; the screen offers none. */
   private profileChanged(me: Me): void {
     this.set({ me });
+    this.link.forget(); // the others may hold an order made under the old profile
     this.link.update(withdraw);
     this.refresh();
     this.browser.tell();
@@ -478,6 +483,7 @@ export class LiveStore {
   private leave(url: string): void {
     if (this.left) return;
     this.left = true;
+    this.link.forget(); // the next page may take a moment
     this.browser.leave(url);
   }
 
