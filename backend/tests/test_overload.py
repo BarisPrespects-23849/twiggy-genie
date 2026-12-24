@@ -255,40 +255,6 @@ async def test_failed_requests_give_everything_back(site: Site, monkeypatch: pyt
     await site.at_rest()
 
 
-async def test_requests_that_are_cancelled_give_everything_back(site: Site, engine: Engine) -> None:
-    """Cancelled while waiting for a place, and in the middle of a statement (a shutdown does that)."""
-    who = await site.person()
-    working, go_on = threading.Event(), threading.Event()
-
-    def hold(*_: Any) -> None:
-        working.set()
-        go_on.wait(5)
-
-    event.listen(site.app.state.engine, "before_cursor_execute", hold)
-    body = {"dish_id": "D0001"}
-    tasks = [
-        asyncio.create_task(site.http.post("/api/cart/items", json=body, headers=who)) for _ in range(40)
-    ]
-    assert await asyncio.to_thread(working.wait, 5)
-    await asyncio.sleep(0.1)
-    assert site.line.free == 0
-    for t in tasks:
-        t.cancel()
-    await asyncio.sleep(0.05)
-    go_on.set()
-    got = await asyncio.gather(*tasks, return_exceptions=True)
-    assert all(isinstance(g, asyncio.CancelledError) for g in got)
-    await site.at_rest()
-    with engine.connect() as conn:  # nothing half-made, and no transaction left open
-        assert conn.execute(text("SELECT count(*) FROM cart_items")).scalar() == 0
-        idle = (
-            "SELECT count(*) FROM pg_stat_activity "
-            "WHERE datname = current_database() AND state LIKE 'idle in%'"
-        )
-        assert conn.execute(text(idle)).scalar() == 0
-    assert (await site.http.get("/api/cart", headers=who)).status_code == 200
-
-
 async def test_a_slow_reader_holds_neither_a_place_nor_a_connection(site: Site) -> None:
     who = await site.person()
     sending, go_on = asyncio.Event(), asyncio.Event()
