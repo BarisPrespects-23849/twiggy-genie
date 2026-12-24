@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, MapPin, Plus, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
+import { ChevronRight, LoaderCircle, MapPin, Plus, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useState, type ComponentProps } from "react";
 
@@ -67,7 +67,7 @@ const asCard = (d: CatalogueDish): DishCard => ({
   receipt: [],
 });
 
-function DishTile({ dish, busy, className }: { dish: CatalogueDish; busy: boolean; className?: string }) {
+function DishTile({ dish, busy, adding, className }: { dish: CatalogueDish; busy: boolean; adding: boolean; className?: string }) {
   const { addDish } = useChatActions();
   const [open, setOpen] = useState(false);
   const card = asCard(dish);
@@ -92,9 +92,12 @@ function DishTile({ dish, busy, className }: { dish: CatalogueDish; busy: boolea
         aria-label={`Add ${dish.name} to your cart`}
         disabled={busy}
         onClick={() => addDish(card)}
-        className="absolute top-2.5 right-2.5 grid size-11 place-items-center rounded-full bg-ground text-ink transition-colors hover:bg-citrus hover:text-citrus-ink disabled:opacity-60"
+        className={cn(
+          "absolute top-2.5 right-2.5 grid size-11 place-items-center rounded-full transition-[background-color,color,transform] active:scale-90",
+          adding ? "bg-citrus text-citrus-ink" : "bg-ground text-ink hover:bg-citrus hover:text-citrus-ink disabled:opacity-60",
+        )}
       >
-        <Plus aria-hidden className="size-5" strokeWidth={2.5} />
+        {adding ? <LoaderCircle aria-hidden className="size-5 animate-spin" strokeWidth={2.5} /> : <Plus aria-hidden className="size-5" strokeWidth={2.5} />}
       </button>
       {open && <DishDialog dish={card} action="Add to cart" countable busy={busy} onAdd={(n) => addDish(card, n)} onClose={() => setOpen(false)} />}
     </li>
@@ -110,7 +113,7 @@ const HERO = "(min-width: 1024px) max(38vw, 700px), 100vw";
 /** `null`: the server has not answered yet. "failed": it did not answer. */
 export type RowDishes = CatalogueDish[] | null | "failed";
 
-function Row({ title, dishes, more, busy, onRetry }: { title: string; dishes: RowDishes; more: string; busy: boolean; onRetry?: () => void }) {
+function Row({ title, dishes, more, busy, adding, onRetry }: { title: string; dishes: RowDishes; more: string; busy: boolean; adding: string | null; onRetry?: () => void }) {
   const { send } = useChatActions();
   if (dishes === "failed") {
     return (
@@ -131,7 +134,13 @@ function Row({ title, dishes, more, busy, onRetry }: { title: string; dishes: Ro
         <h2 className="type-heading flex min-h-11 items-center text-lead">{title}</h2>
         <div className="mt-3 flex gap-4 overflow-hidden md:grid md:grid-cols-3 md:gap-5 @4xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className={cn("aspect-[4/3] w-[13.5rem] shrink-0 animate-breathe rounded-card bg-panel md:w-auto", i === 3 && "md:@max-4xl:hidden")} />
+            // As tall as a tile: picture, name, numbers, restaurant, what is in it.
+            <div key={i} aria-hidden className={cn("w-[13.5rem] shrink-0 animate-breathe md:w-auto", i === 3 && "md:@max-4xl:hidden")}>
+              <div className="aspect-[4/3] rounded-card bg-panel" />
+              <div className="mt-3 h-[1.375em] py-1"><div className="h-full w-4/5 rounded-chip bg-panel" /></div>
+              <div className="h-[1.6875rem] py-1.5"><div className="h-full w-3/5 rounded-chip bg-panel" /></div>
+              <div className="h-[2.875rem] py-1.5"><div className="h-full w-2/3 rounded-chip bg-panel" /></div>
+            </div>
           ))}
         </div>
       </section>
@@ -150,7 +159,7 @@ function Row({ title, dishes, more, busy, onRetry }: { title: string; dishes: Ro
       {/* A phone scrolls it sideways, with the next dish showing; wider screens fit it in. */}
       <ul className="scroll-quiet -mx-5 mt-3 flex snap-x scroll-px-5 gap-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 @4xl:grid-cols-4">
         {dishes.slice(0, 4).map((d, i) => (
-          <DishTile key={d.id} dish={d} busy={busy} className={cn(i === 3 && "md:@max-4xl:hidden")} />
+          <DishTile key={d.id} dish={d} busy={busy} adding={d.id === adding} className={cn(i === 3 && "md:@max-4xl:hidden")} />
         ))}
       </ul>
     </section>
@@ -166,6 +175,7 @@ export function Welcome({
   rated,
   onRetry,
   busy = false,
+  adding = null,
   composer,
 }: {
   me: Me;
@@ -180,6 +190,8 @@ export function Welcome({
   onRetry?: () => void;
   /** The cart is being changed: one change at a time. */
   busy?: boolean;
+  /** The dish that is being added. */
+  adding?: string | null;
   composer: ComponentProps<typeof Composer>;
 }) {
   const { send } = useChatActions();
@@ -219,7 +231,12 @@ export function Welcome({
           <h2 className="type-heading text-lead">In the mood for</h2>
           <ul className="-mx-5 mt-4 flex gap-5 overflow-x-auto px-5 [scrollbar-width:none] md:mx-0 md:justify-between md:gap-2 md:px-0">
             {cuisines === null &&
-              [0, 1, 2, 3, 4].map((i) => <li key={i} aria-hidden className="size-20 shrink-0 animate-breathe rounded-full bg-panel @4xl:size-24" />)}
+              [0, 1, 2, 3, 4].map((i) => (
+                <li key={i} aria-hidden className="flex shrink-0 animate-breathe flex-col items-center gap-2.5 md:flex-1">
+                  <div className="size-20 rounded-full bg-panel @4xl:size-24" />
+                  <div className="h-[1.4375rem] py-1"><div className="h-full w-14 rounded-chip bg-panel" /></div>
+                </li>
+              ))}
             {(cuisines === null ? [] : cuisinesFor(me.profile.diet, cuisines)).map(({ name, dish }) => (
               <li key={name} className="shrink-0 md:flex-1">
                 <button type="button" onClick={() => send(askFor(name))} className="group mx-auto flex w-20 flex-col items-center gap-2.5 rounded-card text-small text-soft hover:text-ink @4xl:w-24">
@@ -231,8 +248,8 @@ export function Welcome({
           </ul>
         </section>
 
-        <Row title={`Quickest to ${me.default_address?.label ?? "you"}`} dishes={quick} busy={busy} onRetry={onRetry} more="Something that arrives within 30 minutes" />
-        <Row title={`Top rated under ${half}`} dishes={rated} busy={busy} onRetry={onRetry} more={`The best rated dish under ${half}`} />
+        <Row title={`Quickest to ${me.default_address?.label ?? "you"}`} dishes={quick} busy={busy} adding={adding} onRetry={onRetry} more="Something that arrives within 30 minutes" />
+        <Row title={`Top rated under ${half}`} dishes={rated} busy={busy} adding={adding} onRetry={onRetry} more={`The best rated dish under ${half}`} />
 
         <p className="mt-14 text-small text-faint">
           The pictures show the kind of dish, not a restaurant&apos;s own.{" "}

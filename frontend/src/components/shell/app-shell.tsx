@@ -1,6 +1,5 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Sheet } from "@/components/ui/sheet";
@@ -24,6 +23,37 @@ function useKeyboardInset() {
       view.removeEventListener("scroll", update);
     };
   }, []);
+}
+
+/** Beside the workspace. It keeps what it showed last while it closes, and does not move when it is there from the start. */
+function Panel({ children }: { children: ReactNode | null }) {
+  const open = children !== null;
+  const [last, setLast] = useState(children);
+  const [moves, setMoves] = useState(!open);
+  if (open && last !== children) setLast(children);
+  if (!open && !moves) setMoves(true);
+  useEffect(() => {
+    if (open) return;
+    const timer = setTimeout(() => setLast(null), 340);
+    return () => clearTimeout(timer);
+  }, [open]);
+  const shown = open ? children : last;
+  if (!shown) return null;
+  return (
+    <aside
+      id={open ? "order" : undefined}
+      tabIndex={-1}
+      aria-label="Your order"
+      inert={!open}
+      className={cn(
+        "hidden shrink-0 overflow-hidden outline-none transition-[width] duration-300 ease-settle lg:block",
+        open ? "w-[21.5rem] xl:w-[24rem] wide:w-[25rem]" : "w-0",
+        open && moves && "animate-widen",
+      )}
+    >
+      <div className="h-full w-[21.5rem] xl:w-[24rem] wide:w-[25rem]">{shown}</div>
+    </aside>
+  );
 }
 
 const skip =
@@ -89,23 +119,7 @@ export function AppShell({
         </main>
       </div>
 
-      <AnimatePresence initial={false}>
-        {panel && (
-          <motion.aside
-            key="panel"
-            id="order"
-            tabIndex={-1}
-            aria-label="Your order"
-            initial={{ width: 0 }}
-            animate={{ width: "auto" }}
-            exit={{ width: 0 }}
-            transition={{ duration: 0.32, ease: [0.22, 0.8, 0.3, 1] }}
-            className="hidden shrink-0 overflow-hidden outline-none lg:block"
-          >
-            <div className="h-full w-[21.5rem] xl:w-[24rem] wide:w-[25rem]">{panel}</div>
-          </motion.aside>
-        )}
-      </AnimatePresence>
+      <Panel>{panel}</Panel>
     </div>
   );
 }

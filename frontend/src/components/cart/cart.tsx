@@ -1,7 +1,7 @@
 "use client";
 
 import { Clock, MapPin } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { useState } from "react";
 
 import { useChatActions } from "@/components/chat/actions";
 import { Contains } from "@/components/food/dish-facts";
@@ -12,7 +12,10 @@ import { Notice } from "@/components/ui/notice";
 import { Stepper } from "@/components/ui/stepper";
 import type { CartLine, CartSnapshot, DishCard } from "@/lib/contracts/chat";
 import type { Limit, Me } from "@/lib/contracts/rest";
+import { cn } from "@/lib/cn";
 import { receiptText, rupees, spiceLabel } from "@/lib/format";
+
+export type Wanted = { dishId: string; quantity: number } | null;
 
 export type Removed = Pick<CartLine, "dish_id" | "name" | "quantity">;
 
@@ -34,6 +37,7 @@ export function CartBody({
   me,
   removed,
   busy,
+  wanted = null,
   onQuantity,
   onUndo,
   onDropLimit,
@@ -45,6 +49,8 @@ export function CartBody({
   removed: Removed | null;
   /** Genie is working or there is no connection: both write the same cart, so the buttons wait. */
   busy: boolean;
+  /** The number the person wants of one dish, on its way to the server. More presses may follow. */
+  wanted?: Wanted;
   onQuantity: (line: CartLine, quantity: number) => void;
   onUndo: () => void;
   /** Takes back a limit the person set by saying it. Genie cannot do this. */
@@ -54,22 +60,16 @@ export function CartBody({
 }) {
   const limits = limitTexts(cart);
   const address = me.default_address;
+  const [before] = useState(() => new Set(cart.items.map((i) => i.dish_id))); // only what comes later unfolds
   return (
     <div className="px-6 pb-6">
       <ul>
-        <AnimatePresence initial={false}>
-          {cart.items.map((line) => {
-            const checked = dishes[line.dish_id]?.receipt.filter((r) => r.startsWith("no ")) ?? [];
-            return (
-              <motion.li
-                key={line.dish_id}
-                layout="position"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.25, ease: [0.22, 0.8, 0.3, 1] }}
-                className="overflow-hidden"
-              >
+        {cart.items.map((line) => {
+          const checked = dishes[line.dish_id]?.receipt.filter((r) => r.startsWith("no ")) ?? [];
+          const changing = wanted?.dishId === line.dish_id;
+          return (
+            <li key={line.dish_id} className={cn("grid transition-opacity", !before.has(line.dish_id) && "animate-unfold", changing && wanted.quantity === 0 && "opacity-40")}>
+              <div className="min-h-0 overflow-hidden">
                 <div className="flex gap-4 py-3">
                   <DishPicture dish={line.name} sizes="120px" className="size-20 shrink-0 rounded-control" />
                   <div className="min-w-0 flex-1">
@@ -77,8 +77,8 @@ export function CartBody({
                     <Contains dish={line} />
                     {line.allergens.length > 0 && checked.length > 0 && <p className="pl-6 text-small text-leaf">{receiptText(checked)}</p>}
                     <div className="mt-2 flex items-center justify-between gap-3">
-                      <Stepper busy={busy} value={line.quantity} label={line.name} onChange={(q) => onQuantity(line, q)} />
-                      <p className="figures font-[650]">{rupees(line.line_total)}</p>
+                      <Stepper busy={busy && !changing} value={line.quantity} wanted={changing ? wanted.quantity : undefined} label={line.name} onChange={(q) => onQuantity(line, q)} />
+                      <p className={cn("figures font-[650] transition-opacity", changing && "opacity-50")}>{rupees(line.line_total)}</p>
                     </div>
                   </div>
                 </div>
@@ -87,10 +87,10 @@ export function CartBody({
                     {p}
                   </Notice>
                 ))}
-              </motion.li>
-            );
-          })}
-        </AnimatePresence>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <div role="status">
         {removed && (
@@ -147,13 +147,13 @@ export function CartBody({
   );
 }
 
-export function CartFooter({ cart, busy, onBack }: { cart: CartSnapshot; busy: boolean; onBack?: () => void }) {
+export function CartFooter({ cart, busy, saving = false, onBack }: { cart: CartSnapshot; busy: boolean; /** The total is about to change. */ saving?: boolean; onBack?: () => void }) {
   const { send } = useChatActions();
   return (
     <div className="short:flex short:items-center short:gap-6">
       <p className="figures flex items-baseline justify-between gap-3 short:flex-1">
         <span className="text-soft">Total</span>
-        <span className="type-heading text-title">{rupees(cart.total)}</span>
+        <span className={cn("type-heading text-title transition-opacity", saving && "opacity-50")}>{rupees(cart.total)}</span>
       </p>
       {onBack ? (
         <Button size="lg" className="mt-3 w-full short:mt-0 short:h-12 short:flex-1" onClick={onBack}>

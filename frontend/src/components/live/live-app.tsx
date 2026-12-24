@@ -115,6 +115,8 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
         link={outgoing && link.link === "catching-up" ? "sending" : link.link}
         history={problem === "gone" ? "missing" : problem === "outdated" ? "outdated" : state.ready ? undefined : link.kept ? "checking" : "loading"}
         saving={state.saving}
+        wanted={state.wanted}
+        adding={state.adding}
         draftKey={`draft ${me.id}`}
         addresses={{ cities, add: store.addAddress, choose: store.chooseAddress, remove: store.removeAddress }}
         onDropLimit={(limit) => void store.dropLimit(limit)}

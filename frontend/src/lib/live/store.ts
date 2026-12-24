@@ -36,6 +36,10 @@ export interface LiveState {
   /** The open conversation is complete, and the cart beside it is the one the server has now. */
   ready: boolean;
   saving: boolean;
+  /** The dish whose number is being changed, and the number the person wants. Everything else stays the server's until it answers. */
+  wanted: { dishId: string; quantity: number } | null;
+  /** The dish that is being added. */
+  adding: string | null;
   toast: string | null;
   /** A dish from another restaurant waits for the person to give up the cart they have. */
   swap: { dish: Dish; quantity: number; from: string | null; version: number | undefined } | null;
@@ -95,6 +99,8 @@ export class LiveStore {
       cuisines: first.quick?.cuisines ?? null,
       ready: !hereAt(browser.path())?.talk,
       saving: false,
+      wanted: null,
+      adding: null,
       toast: null,
       swap: null,
     };
@@ -387,49 +393,85 @@ export class LiveStore {
     return known.length ? Math.max(...known) : undefined;
   }
 
-  /** One change at a time, each with its own key, so that a repeated request counts once. */
-  private async changeCart(path: string, call: Call, refused?: (error: ApiError) => boolean): Promise<void> {
-    if (this.state.saving) return;
-    if (this.busy()) return this.say(WAIT);
+  /** One change at a time, each with its own key, so that a repeated request counts once. True: the server made it. */
+  private async changeCart(path: string, call: Call, refused?: (error: ApiError) => boolean): Promise<boolean> {
+    if (this.state.saving) return false;
+    if (this.busy()) return this.wait();
     this.set({ saving: true });
     try {
-      this.showCart(toSnapshot(await this.api.change<CartOut>(path, call)), true);
-      this.browser.tell();
-    } catch (error) {
-      if (error instanceof ApiError && refused?.(error)) return;
-      const elsewhere = error instanceof ApiError && ["CART_VERSION_CONFLICT", "ITEM_NOT_IN_CART", "CART_EMPTY"].includes(error.code);
-      this.say(elsewhere ? "Your cart was changed somewhere else. This is how it looks now." : this.words(error, `${UNREACHABLE} Look at your cart before you try again.`));
-      void this.readCart();
+      return await this.change(path, call, refused);
     } finally {
       this.set({ saving: false });
     }
   }
 
-  setQuantity = (dishId: string, quantity: number): Promise<void> => {
-    const version = this.version();
-    return quantity === 0
-      ? this.changeCart(`cart/items/${dishId}${version === undefined ? "" : `?expected_version=${version}`}`, { method: "DELETE" })
-      : this.changeCart(`cart/items/${dishId}`, { method: "PATCH", body: { quantity, expected_version: version } });
+  private wait(): false {
+    this.say(WAIT);
+    return false;
+  }
+
+  private async change(path: string, call: Call, refused?: (error: ApiError) => boolean): Promise<boolean> {
+    try {
+      this.showCart(toSnapshot(await this.api.change<CartOut>(path, call)), true);
+      this.browser.tell();
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && refused?.(error)) return false;
+      const elsewhere = error instanceof ApiError && ["CART_VERSION_CONFLICT", "ITEM_NOT_IN_CART", "CART_EMPTY"].includes(error.code);
+      this.say(elsewhere ? "Your cart was changed somewhere else. This is how it looks now." : this.words(error, `${UNREACHABLE} Look at your cart before you try again.`));
+      void this.readCart();
+      return false;
+    }
+  }
+
+  /**
+   * Several quick presses count: while one change is on its way the last number is remembered and sent next. The price
+   * and the total stay the server's, and nothing can be ordered until it has the final number (`saving`).
+   */
+  setQuantity = async (dishId: string, quantity: number): Promise<void> => {
+    if (this.state.saving) {
+      if (this.state.wanted?.dishId === dishId) this.set({ wanted: { dishId, quantity } });
+      return;
+    }
+    if (this.busy()) return void this.wait();
+    this.set({ saving: true, wanted: { dishId, quantity } });
+    try {
+      for (let sent = -1; this.state.wanted && this.state.wanted.quantity !== sent; ) {
+        sent = this.state.wanted.quantity;
+        const version = this.version();
+        const made =
+          sent === 0
+            ? await this.change(`cart/items/${dishId}${version === undefined ? "" : `?expected_version=${version}`}`, { method: "DELETE" })
+            : await this.change(`cart/items/${dishId}`, { method: "PATCH", body: { quantity: sent, expected_version: version } });
+        if (!made || sent === 0) break;
+      }
+    } finally {
+      this.set({ saving: false, wanted: null });
+    }
   };
 
-  addDish = (dish: Dish, quantity = 1): Promise<void> =>
-    this.changeCart("cart/items", { method: "POST", body: { dish_id: dish.dish_id, quantity } }, (error) => {
+  addDish = async (dish: Dish, quantity = 1): Promise<void> => {
+    if (this.state.saving) return;
+    this.set({ adding: dish.dish_id });
+    await this.changeCart("cart/items", { method: "POST", body: { dish_id: dish.dish_id, quantity } }, (error) => {
       if (error.code !== "CART_HAS_OTHER_RESTAURANT") return false;
       const version = typeof error.details.cart_version === "number" ? error.details.cart_version : this.version();
       this.set({ swap: { dish, quantity, from: this.cart?.restaurant_name ?? null, version } });
       return true;
     });
+    this.set({ adding: null });
+  };
 
   /** The person agreed to lose the cart they were asked about, and only that one. */
-  confirmSwap = (): Promise<void> => {
+  confirmSwap = async (): Promise<void> => {
     const { swap } = this.state;
-    if (!swap) return Promise.resolve();
+    if (!swap) return;
     this.set({ swap: null });
-    return this.changeCart("cart/items", { method: "POST", body: { dish_id: swap.dish.dish_id, quantity: swap.quantity, replace_existing_restaurant: true, expected_version: swap.version } });
+    await this.changeCart("cart/items", { method: "POST", body: { dish_id: swap.dish.dish_id, quantity: swap.quantity, replace_existing_restaurant: true, expected_version: swap.version } });
   };
   closeSwap = (): void => this.set({ swap: null });
 
-  dropLimit = (limit: Limit): Promise<void> => this.changeCart(`cart/constraints?limit=${limit}`, { method: "DELETE" });
+  dropLimit = (limit: Limit): Promise<boolean> => this.changeCart(`cart/constraints?limit=${limit}`, { method: "DELETE" });
 
   // ---- The profile -------------------------------------------------------------------------------------------------
 

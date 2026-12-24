@@ -93,6 +93,60 @@
   }
 
   --ease-settle: cubic-bezier(0.22, 0.8, 0.3, 1);
+
+  /* Things that open and close. A missing `to` or `from` is the place the element has by itself. */
+  --animate-rise: rise 320ms var(--ease-settle) both;
+  --animate-sink: sink 240ms var(--ease-settle) both;
+  @keyframes rise {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes sink {
+    to {
+      transform: translateY(100%);
+    }
+  }
+  --animate-slide-in: slide-in 320ms var(--ease-settle) both;
+  --animate-slide-out: slide-out 240ms var(--ease-settle) both;
+  @keyframes slide-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes slide-out {
+    to {
+      transform: translateX(-100%);
+    }
+  }
+  --animate-appear: appear 200ms ease-out both;
+  --animate-vanish: vanish 200ms ease-in both;
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes vanish {
+    to {
+      opacity: 0;
+    }
+  }
+  --animate-widen: widen 320ms var(--ease-settle);
+  @keyframes widen {
+    from {
+      width: 0;
+    }
+  }
+  --animate-unfold: unfold 250ms var(--ease-settle);
+  @keyframes unfold {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+    to {
+      grid-template-rows: 1fr;
+    }
+  }
 }
 
 /* A phone on its side, or a very low window. */

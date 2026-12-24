@@ -5,6 +5,8 @@ import { ask, cart, one, orders, start, talk, tell, turn } from "./real.ts";
 
 const add = (page: Page) => page.getByRole("button", { name: /^Add .* to your cart$/ });
 const quantity = (page: Page) => order(page).getByRole("group", { name: /^Quantity of/ });
+/** The number the server has confirmed. Before that, the one that was pressed for shows at once, marked as busy. */
+const settled = (page: Page, n: number) => expect(quantity(page).locator("[aria-live]").and(page.locator("[aria-busy=false]"))).toHaveText(String(n));
 /** The cart, also when it is a sheet and nothing was said yet. */
 async function openCart(page: Page) {
   if (wide(page) || (await order(page).count())) return;
@@ -29,10 +31,11 @@ test("add, change, remove and undo: the screen follows the server", async ({ pag
   await expect.poll(() => cart(p).length).toBe(1);
   await openCart(page);
   await order(page).getByRole("button", { name: /^One more/ }).click();
-  await expect(quantity(page)).toContainText("2");
+  await settled(page, 2);
   expect(cart(p)[0]!.quantity).toBe(2);
   await order(page).getByRole("button", { name: /^One less/ }).click();
-  await expect(quantity(page)).toContainText("1");
+  await settled(page, 1);
+  expect(cart(p)[0]!.quantity).toBe(1);
   await order(page).getByRole("button", { name: /^Remove/ }).click();
   await expect(order(page).getByText(/^Removed/)).toBeVisible();
   expect(cart(p)).toEqual([]);
@@ -42,6 +45,30 @@ test("add, change, remove and undo: the screen follows the server", async ({ pag
   await page.reload();
   await openCart(page);
   await expect(quantity(page)).toHaveCount(1);
+});
+
+test("quick presses all count, show at once, and nothing can be ordered before the server has the last number", async ({ page }) => {
+  const p = await start(page, { budget: 5000 });
+  await add(page).first().click();
+  await expect.poll(() => cart(p).length).toBe(1);
+  await openCart(page);
+  await settled(page, 1);
+  const total = await order(page).getByText(/^₹/).last().innerText();
+  let sent = 0;
+  await page.route("**/bff/cart/items/*", async (r) => {
+    sent++;
+    await new Promise((go) => setTimeout(go, 400));
+    await r.continue();
+  });
+  const more = order(page).getByRole("button", { name: /^One more/ });
+  for (let i = 0; i < 4; i++) await more.click();
+  await expect(quantity(page)).toContainText("5"); // at once, and marked as not confirmed
+  await expect(quantity(page).locator("[aria-busy=true]")).toHaveCount(1);
+  expect(await order(page).getByText(/^₹/).last().innerText()).toBe(total); // no price is worked out here
+  await expect(order(page).getByRole("button", { name: "Review order" })).toBeDisabled();
+  await settled(page, 5);
+  expect([cart(p)[0]!.quantity, sent]).toEqual([5, 2]);
+  await expect(order(page).getByRole("button", { name: "Review order" })).toBeEnabled();
 });
 
 test("a dish from another restaurant replaces the cart only after a yes", async ({ page }) => {

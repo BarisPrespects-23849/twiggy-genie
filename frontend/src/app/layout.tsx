@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-
-import { MotionSettings } from "@/components/motion";
+import { preload } from "react-dom";
 
 import "./globals.css";
 
@@ -20,12 +19,14 @@ export const viewport: Viewport = {
 /** Every page is made on request: its scripts carry the nonce of the content security policy (src/proxy.ts). */
 export const dynamic = "force-dynamic";
 
+/** The font of the greeting. Found only in the style sheet, it came after the first drawing and the line broke anew. */
+const DISPLAY = new URL("@fontsource/rozha-one/files/rozha-one-latin-400-normal.woff2", import.meta.url).pathname;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
+  preload(DISPLAY, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
   return (
     <html lang="en-IN">
-      <body>
-        <MotionSettings>{children}</MotionSettings>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

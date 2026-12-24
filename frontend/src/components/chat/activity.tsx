@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, ChevronDown, CircleHelp, CirclePause, ShieldCheck, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useState } from "react";
 
 import { Mark } from "@/components/brand/logo";
@@ -137,16 +136,9 @@ export function Activity({ turn, latest = true, more = [] }: { turn: Turn; lates
           {told}
         </div>
       )}
-      <AnimatePresence initial={false}>
-        {open && !running && (
-          <motion.div
-            id={id}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 0.8, 0.3, 1] }}
-            className="overflow-hidden"
-          >
+      {open && !running && (
+        <div id={id} className="grid animate-unfold">
+          <div className="min-h-0 overflow-hidden">
             <div className="mt-1 mb-2 rounded-card bg-panel px-4 py-3">
               <ol>
                 {foldable.map((step, i) => (
@@ -160,9 +152,9 @@ export function Activity({ turn, latest = true, more = [] }: { turn: Turn; lates
                 </div>
               ))}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

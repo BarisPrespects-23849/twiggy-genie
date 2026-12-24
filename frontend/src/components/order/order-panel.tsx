@@ -3,7 +3,7 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { CartBody, CartFooter } from "@/components/cart/cart";
+import { CartBody, CartFooter, type Wanted } from "@/components/cart/cart";
 import { Sheet } from "@/components/ui/sheet";
 import type { ChatState } from "@/lib/chat/reducer";
 import type { Limit, Me } from "@/lib/contracts/rest";
@@ -19,11 +19,12 @@ interface Props {
   offline: boolean;
   /** A change of the cart is on its way to the server. */
   saving?: boolean;
+  wanted?: Wanted;
   onDropLimit?: (limit: Limit) => void;
 }
 
 /** Cart, review and approvals are stages of one thing: same place, same frame, the button always at the bottom. */
-function parts({ chat, state, me, now, offline, saving = false, onDropLimit }: Props): { title: string; from: string | null; steps: ReactNode; body: ReactNode; footer: ReactNode } | null {
+function parts({ chat, state, me, now, offline, saving = false, wanted, onDropLimit }: Props): { title: string; from: string | null; steps: ReactNode; body: ReactNode; footer: ReactNode } | null {
   const { view } = state;
   if (view?.kind === "review") {
     return {
@@ -48,13 +49,14 @@ function parts({ chat, state, me, now, offline, saving = false, onDropLimit }: P
           me={me}
           removed={state.removed}
           busy={busy}
+          wanted={wanted}
           onQuantity={state.setQuantity}
           onUndo={state.undo}
           onDropLimit={onDropLimit}
           withdrawn={state.decision || running ? null : (chat.pending?.void ?? null)}
         />
       ),
-      footer: <CartFooter cart={view.cart} busy={busy} onBack={view.back ? state.back : undefined} />,
+      footer: <CartFooter cart={view.cart} busy={busy} saving={saving} onBack={view.back ? state.back : undefined} />,
     };
   }
   return null;

@@ -3,6 +3,7 @@
 import { ArrowRight, Plus, ShoppingBag } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import type { Wanted } from "@/components/cart/cart";
 import { useChatActions } from "@/components/chat/actions";
 import { Composer, type Returned } from "@/components/chat/composer";
 import { Facts, Welcome, type RowDishes } from "@/components/discovery/welcome";
@@ -58,6 +59,9 @@ export interface WorkspaceProps {
   history?: "loading" | "checking" | "missing" | "outdated";
   /** A change of the cart is on its way to the server. */
   saving?: boolean;
+  wanted?: Wanted;
+  /** The dish that is being added. */
+  adding?: string | null;
   draftKey?: string;
   addresses?: AddressActions;
   onDropLimit?: (limit: Limit) => void;
@@ -116,6 +120,8 @@ export function Workspace({
   link = "live",
   history,
   saving = false,
+  wanted = null,
+  adding = null,
   draftKey,
   addresses,
   onDropLimit,
@@ -150,7 +156,7 @@ export function Workspace({
     if (inChat && bought && bought !== before.bought && before.conversationId === conversationId && !before.history) go({ order: bought });
   }, [bought, conversationId, history, inChat, go]);
 
-  const shared = { chat, state, me: sidebar.me, now, offline, saving, onDropLimit };
+  const shared = { chat, state, me: sidebar.me, now, offline, saving, wanted, onDropLimit };
   const total = view?.kind === "review" ? view.decision.order.summary.total : view?.cart.total;
   const count = (view?.kind === "review" ? view.decision.order.summary.items : (view?.cart.items ?? [])).reduce((n, i) => n + i.quantity, 0);
   const shown = inChat && view !== null && hidden !== state.key;
@@ -258,7 +264,7 @@ export function Workspace({
       {inChat && history === "missing" && <Missing title="This conversation is gone" text="It was deleted, or it belongs to another account." action="Start a new one" onAction={() => go("new")} />}
       {inChat && history === "outdated" && <Missing title="Twiggy Genie was updated" text="This page is older than the server. Your conversation is kept." action="Load the new version" onAction={() => window.location.reload()} />}
       {inChat && turn && (!history || history === "checking") && <Conversation key={conversationId} chat={chat} />}
-      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} onRetry={onRetryRows} busy={saving || offline} composer={composer} />}
+      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} onRetry={onRetryRows} busy={saving || offline} adding={adding} composer={composer} />}
 
       <p className="sr-only" role="status">
         {inChat && announcement(turn)}

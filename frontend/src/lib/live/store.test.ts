@@ -27,14 +27,17 @@ const cart = (version: number, quantity: number): CartOut => ({
 /** A store on a server that answers with `on`, after `ms`. Everything asked is written down. */
 function open(path: string, on: (call: string, body: unknown) => unknown, first: Partial<First> = {}) {
   const asked: string[] = [];
+  let key: string | null = null;
   let told = 0;
   const left: string[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const body = init.body ? (JSON.parse(init.body as string) as unknown) : undefined;
     const call = `${init.method} ${url.replace("/bff/", "")}`;
     asked.push(call);
+    const its = new Headers(init.headers).get("Idempotency-Key");
     await new Promise((r) => setTimeout(r, 5));
     if (init.signal?.aborted) throw new Error("aborted");
+    key = its;
     const answer = await on(call, body);
     if (answer instanceof Response) return answer;
     if (answer !== undefined) return Response.json(answer);
@@ -54,7 +57,7 @@ function open(path: string, on: (call: string, body: unknown) => unknown, first:
     assert.ok(what(), "it never came to that");
   };
   running.push(store);
-  return { store, asked, go, until, left, told: () => told };
+  return { store, asked, go, until, left, told: () => told, key: () => key };
 }
 const running: LiveStore[] = [];
 const real = globalThis.fetch;
@@ -125,6 +128,92 @@ test("a question that was closed elsewhere is closed before a remembered convers
   assert.equal(t.store.chat().promptId, null);
   const decision = decide(t.store.chat(), Date.now());
   assert.ok(!decision || !("promptId" in decision)); // no button left
+});
+
+test("quick presses on a number: the last one counts, one request at a time, and the total stays the server's", async () => {
+  const bodies: unknown[] = [];
+  let version = 1;
+  const t = open("/", (call, body) => {
+    if (call === "GET cart") return cart(version, 1);
+    if (!call.startsWith("PATCH")) return undefined;
+    bodies.push(body);
+    return cart(++version, (body as { quantity: number }).quantity);
+  });
+  t.store.start();
+  await t.until(() => t.store.chat().cart?.items[0]?.quantity === 1);
+  const done = t.store.setQuantity("D", 2);
+  void t.store.setQuantity("D", 3);
+  void t.store.setQuantity("D", 4);
+  void t.store.setQuantity("other", 9); // another dish waits its turn, as before
+  const { saving, wanted } = t.store.getSnapshot();
+  assert.deepEqual([saving, wanted], [true, { dishId: "D", quantity: 4 }]);
+  assert.equal(t.store.chat().cart!.total, 100);
+  await done;
+  assert.deepEqual(bodies, [{ quantity: 2, expected_version: 1 }, { quantity: 4, expected_version: 2 }]);
+  assert.deepEqual([t.store.getSnapshot().saving, t.store.getSnapshot().wanted, t.store.chat().cart!.total], [false, null, 400]);
+});
+
+test("a number the server refuses goes back, and what was pressed meanwhile is not sent", async () => {
+  let tries = 0;
+  const t = open("/", (call) => {
+    if (call === "GET cart") return cart(1, 1);
+    if (!call.startsWith("PATCH")) return undefined;
+    tries++;
+    return Response.json({ error: { code: "MAX_QUANTITY", message: "Not that many." } }, { status: 409 });
+  });
+  t.store.start();
+  await t.until(() => t.store.chat().cart !== null);
+  const done = t.store.setQuantity("D", 2);
+  void t.store.setQuantity("D", 3);
+  await done;
+  assert.equal(tries, 1);
+  assert.deepEqual([t.store.getSnapshot().toast, t.store.getSnapshot().wanted, t.store.chat().cart!.items[0]!.quantity], ["Not that many.", null, 1]);
+});
+
+test("an old answer that arrives late never takes the number back", async () => {
+  let version = 1;
+  let late: Promise<void> | null = null;
+  const t = open("/", async (call, body) => {
+    if (call.startsWith("PATCH")) return cart(++version, (body as { quantity: number }).quantity);
+    if (call !== "GET cart") return undefined;
+    const then = cart(version, 1);
+    await late;
+    return then;
+  });
+  t.store.start();
+  await t.until(() => t.store.chat().cart !== null);
+  let arrive = () => {};
+  late = new Promise((go) => (arrive = go));
+  t.store.refresh(); // asked before the change, answered after it
+  await new Promise((r) => setTimeout(r, 20));
+  await t.store.setQuantity("D", 5);
+  arrive();
+  await new Promise((r) => setTimeout(r, 30));
+  const { items, total, cart_version } = t.store.chat().cart!;
+  assert.deepEqual([items[0]!.quantity, total, cart_version], [5, 500, 2]);
+});
+
+test("a change without an answer is repeated under one key; then the screen shows what the server has, and no more is sent", async () => {
+  const keys: (string | null)[] = [];
+  let [has, version] = [1, 1];
+  const t = open("/", (call, body) => {
+    if (call === "GET cart") return cart(version, has);
+    if (!call.startsWith("PATCH")) return undefined;
+    if (!keys.length) [has, version] = [(body as { quantity: number }).quantity, 2]; // it arrived; only the answer is lost
+    keys.push(t.key());
+    return Response.json({}, { status: 502 });
+  });
+  t.store.start();
+  await t.until(() => t.store.chat().cart !== null);
+  const done = t.store.setQuantity("D", 2);
+  void t.store.setQuantity("D", 7);
+  assert.equal((await t.store.send("yes", "q")).ok, false); // no yes while the total is unknown
+  await done;
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 1);
+  await t.until(() => t.store.chat().cart!.items[0]!.quantity === 2);
+  assert.deepEqual([t.store.getSnapshot().wanted, t.store.getSnapshot().saving, t.store.chat().cart!.total], [null, false, 200]);
+  assert.ok(!t.asked.some((c) => c.includes("messages")));
 });
 
 test("the end of a session, whichever way, clears what was remembered and leaves once; a log-out tells the other tabs", async () => {
