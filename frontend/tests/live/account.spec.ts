@@ -126,6 +126,22 @@ test("two people never see each other's data", async ({ page, browser }) => {
   expect(one(`select user_id from conversations where id = '${conversation}'`)).toBe(a.id);
 });
 
+test("a log-out ends every tab at once, and nothing comes back with the back button", async ({ page, context }) => {
+  await start(page);
+  await tell(page, "one gulab jamun please");
+  const second = await context.newPage();
+  await second.goto("/");
+  await second.getByRole("button", { name: /^Account of/ }).click();
+  await second.getByRole("menuitem", { name: "Log out" }).click();
+  await expect(second).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login\?ended=1/); // nobody touched it
+  for (const tab of [page, second]) {
+    await tab.goBack();
+    await expect(tab.getByRole("button", { name: "Log in" })).toBeVisible();
+    await expect(tab.getByText(/gulab jamun/i)).toHaveCount(0);
+  }
+});
+
 test("a tab left open cannot act for the person who signed in after it", async ({ page, context }) => {
   const a = await start(page, { name: "Asha" });
   const second = await context.newPage();

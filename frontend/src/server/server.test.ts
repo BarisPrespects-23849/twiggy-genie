@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { readConfig } from "./config.ts";
 import { MAX_BODY, readJsonBody, sameOrigin } from "./guard.ts";
 import { resolve } from "./routes.ts";
-import { cookieName, cookieOptions, cookieValue, readSession, safeNext } from "./session.ts";
+import { cookieName, cookieOptions, cookieValue, goneCookie, readSession, safeNext } from "./session.ts";
 import { signVisitor, visitorAddress } from "./visitor.ts";
 
 const ID = "5d098406-1111-4222-8333-444455556666";
@@ -118,6 +118,8 @@ test("the session cookie: closed to scripts, bound to this host over https, and 
   assert.equal(cookieName(true), "__Host-twiggy");
   const options = cookieOptions(true, new Date());
   assert.deepEqual([options.httpOnly, options.secure, options.sameSite, options.path], [true, true, "lax", "/"]);
+  // Deleting needs the same attributes: a browser ignores a __Host- cookie without them (tests/live/session.spec.ts).
+  assert.deepEqual(goneCookie(true), { ...options, expires: new Date(0) });
 });
 
 test("after the log-in only a page of this app comes next", () => {

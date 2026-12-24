@@ -19,7 +19,7 @@ export default async function Page({ params }: PageProps<"/[[...path]]">) {
   } catch {
     return <Unreachable />;
   }
-  if (!me) redirect(`/login?ended=1${here === "/" ? "" : `&next=${encodeURIComponent(here)}`}`);
+  if (!me) redirect(`/session/ended${here === "/" ? "" : `?next=${encodeURIComponent(here)}`}`);
   // Another person's data never survives in the page of the next one: a new id is a new app.
   return (
     <div className="h-dvh overflow-hidden">

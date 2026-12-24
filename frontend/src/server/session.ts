@@ -22,5 +22,11 @@ export function readSession(value: string | undefined): Session | null {
 
 export const cookieOptions = (secure: boolean, expires: Date) => ({ httpOnly: true, secure, sameSite: "lax" as const, path: "/", expires });
 
+/**
+ * What removes the cookie. It names every attribute again: a browser ignores a `__Host-` cookie without `Secure`, also
+ * one that only deletes, and that is all `response.cookies.delete()` would send.
+ */
+export const goneCookie = (secure: boolean) => cookieOptions(secure, new Date(0));
+
 /** Where to go after signing in: a page of this app, never another address. */
 export const safeNext = (next: unknown): string => (typeof next === "string" && hereAt(next) ? next : "/");

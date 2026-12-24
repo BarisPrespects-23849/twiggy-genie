@@ -4,7 +4,7 @@ import type { Me } from "@/lib/contracts/rest";
 import { callBackend } from "@/server/backend";
 import { readConfig } from "@/server/config";
 import { readJsonBody, refuse, sameOrigin } from "@/server/guard";
-import { cookieName, cookieOptions, cookieValue, readSession } from "@/server/session";
+import { cookieName, cookieOptions, cookieValue, goneCookie, readSession, safeNext } from "@/server/session";
 import { HEADER, signVisitor, visitorAddress } from "@/server/visitor";
 
 export const dynamic = "force-dynamic";
@@ -16,11 +16,29 @@ const FIELDS = {
 
 const end = async (token: string) => {
   try {
-    await callBackend("/api/auth/logout", { method: "POST", token, signal: AbortSignal.timeout(10_000) });
+    await callBackend("/api/auth/logout", { method: "POST", token, signal: AbortSignal.timeout(5_000) });
   } catch {
     // The cookie goes either way. A token nobody holds any more runs out by itself.
   }
 };
+
+/**
+ * /session/ended: a page found that the session no longer counts. Pages cannot change cookies, so they send the browser
+ * here. The backend is asked again, so that following a link to this address never signs anybody out.
+ */
+export async function GET(request: NextRequest, { params }: RouteContext<"/session/[action]">): Promise<Response> {
+  if ((await params).action !== "ended") return refuse(404, "NOT_FOUND", "There is nothing here.");
+  const { origin, secure } = readConfig();
+  const next = safeNext(request.nextUrl.searchParams.get("next"));
+  const name = cookieName(secure);
+  const session = readSession(request.cookies.get(name)?.value);
+  const answer = session && (await callBackend("/api/me", { token: session.token, signal: AbortSignal.timeout(5_000) }).catch(() => null));
+  const go = (to: string) => NextResponse.redirect(new URL(to, origin), { headers: { "Cache-Control": "no-store" } });
+  if (answer?.ok) return go(next);
+  const response = go(`/login?ended=1${next === "/" ? "" : `&next=${encodeURIComponent(next)}`}`);
+  if (answer?.status === 401) response.cookies.set(name, "", goneCookie(secure));
+  return response;
+}
 
 /** Sign-up, log-in, log-out. The token goes from the backend into the cookie and is never in an answer to the page. */
 export async function POST(request: NextRequest, { params }: RouteContext<"/session/[action]">): Promise<Response> {
@@ -34,7 +52,7 @@ export async function POST(request: NextRequest, { params }: RouteContext<"/sess
   if (action === "logout") {
     if (before) await end(before.token);
     const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });
-    response.cookies.delete(name);
+    response.cookies.set(name, "", goneCookie(secure));
     return response;
   }
 

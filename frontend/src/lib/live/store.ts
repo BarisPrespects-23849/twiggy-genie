@@ -464,9 +464,11 @@ export class LiveStore {
   // ---- The session -------------------------------------------------------------------------------------------------
 
   logOut = async (): Promise<void> => {
+    this.say("Logging out…");
     try {
       const answer = await fetch("/session/logout", { method: "POST" });
       if (!answer.ok) throw new Error();
+      this.browser.tell(); // the other tabs ask, and learn that it is over
       this.leave("/login");
     } catch {
       this.say("You are still signed in: Twiggy can't be reached right now. Try again in a moment.");

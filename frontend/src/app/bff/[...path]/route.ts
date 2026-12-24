@@ -4,7 +4,7 @@ import { callBackend } from "@/server/backend";
 import { readConfig } from "@/server/config";
 import { readJsonBody, refuse, sameOrigin } from "@/server/guard";
 import { resolve } from "@/server/routes";
-import { cookieName, readSession } from "@/server/session";
+import { cookieName, goneCookie, readSession } from "@/server/session";
 
 /** A turn may take 90 seconds, and a stream may wait for one that began earlier. */
 export const maxDuration = 150;
@@ -49,7 +49,7 @@ async function forward(request: NextRequest): Promise<Response> {
   for (const h of PASS_OUT) if (answer.headers.has(h)) out.set(h, answer.headers.get(h)!);
   // The body is handed on as it comes. Nothing here reads or collects it.
   const response = new NextResponse(answer.body, { status: answer.status, headers: out });
-  if (answer.status === 401) response.cookies.delete(name);
+  if (answer.status === 401) response.cookies.set(name, "", goneCookie(secure));
   return response;
 }
 

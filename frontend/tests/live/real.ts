@@ -23,10 +23,10 @@ export interface Person {
 }
 
 /** A new person, signed in in this browser. Through our own server, as the form does it. */
-export async function join(page: Page, profile: { diet?: string; allergens?: string[]; budget?: number; city?: string; name?: string } = {}): Promise<Person> {
-  const email = newEmail();
+export async function join(page: Page, profile: { diet?: string; allergens?: string[]; budget?: number; city?: string; name?: string; email?: string } = {}, origin = APP): Promise<Person> {
+  const email = profile.email ?? newEmail();
   const answer = await page.request.post("/session/signup", {
-    headers: { Origin: APP },
+    headers: { Origin: origin },
     data: {
       email,
       password: PASSWORD,

@@ -24,10 +24,12 @@ export default defineConfig({
     launchOptions: { args: ["--in-process-gpu"] },
   },
   projects: [
-    { name: "desktop", testIgnore: /(solo|limits)\.spec\.ts/, use: { viewport: { width: 1440, height: 900 } } },
+    { name: "desktop", testIgnore: /(solo|limits|session)\.spec\.ts/, use: { viewport: { width: 1440, height: 900 } } },
     { name: "phone", testMatch: /(journey|cart|consent|consistency)\.spec\.ts/, use: phone },
     // These change the model or the clock of the whole backend, so nothing else may run beside them.
     { name: "solo", testMatch: "solo.spec.ts", dependencies: ["desktop", "phone"], workers: 1, fullyParallel: false, use: { viewport: { width: 1440, height: 900 } } },
+    // Its own app behind https, because the session cookie is another one there.
+    { name: "session", testMatch: "session.spec.ts", dependencies: ["solo"], workers: 1, fullyParallel: false },
     // Starts its own backend and app, with the normal limits and stand-ins for the hosts in front of them.
     { name: "limits", testMatch: "limits.spec.ts", dependencies: ["solo"], workers: 1, fullyParallel: false },
   ],
