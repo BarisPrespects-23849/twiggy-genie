@@ -229,6 +229,9 @@ details.
 
 Still small and not built: a line about invented details on the sign-up page, a CI job for the web app.
 
+**Known and left as it is:** if a session runs out (after 7 days) in the very moment a message is sent, the typed words can be missing after the new log-in. Nothing is sent, ordered or changed.
+The browser test for it failed once in a full run and 2 times in 24 under load. The fix is small: keep the draft until the server has taken the message.
+
 The five days end on 25 December.
 
 ## Background: the healthcheck
