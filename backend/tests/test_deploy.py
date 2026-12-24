@@ -157,31 +157,39 @@ def test_ready_reports_named_checks(client: TestClient, monkeypatch: pytest.Monk
 def test_ready_refuses_a_migration_without_its_grants(client: TestClient, engine: Engine) -> None:
     """The order of the two manual steps on Neon matters: every search and cart reads chat_restrictions."""
     role = "twiggy_ready_probe"
-    with engine.begin() as conn:
-        conn.execute(text(f'DROP ROLE IF EXISTS "{role}"'))
-        conn.execute(text(f'CREATE ROLE "{role}" NOLOGIN'))
-        conn.execute(text(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{role}"'))
-        conn.execute(text(f'REVOKE SELECT ON chat_restrictions FROM "{role}"'))  # noqa: S608 - a fixed name
-    try:
-        with engine.connect() as conn, Session(bind=conn) as db:
+
+    def answer() -> tuple[int, dict[str, str]]:
+        with engine.connect() as conn:
             conn.execute(text(f'SET ROLE "{role}"'))
             conn.commit()
-            missing = meta.ready(db)
-            conn.execute(text("RESET ROLE"))
-            conn.execute(text(f'GRANT SELECT ON chat_restrictions TO "{role}"'))
-            conn.execute(text(f'SET ROLE "{role}"'))
-            conn.commit()
-            granted = meta.ready(db)
-            conn.execute(text("RESET ROLE"))
-            conn.commit()
-    finally:
+            try:
+                with Session(bind=conn) as db:
+                    r = meta.ready(db)
+            finally:  # the connection goes back to the pool: never as this role
+                conn.rollback()
+                conn.execute(text("RESET ROLE"))
+                conn.commit()
+        return r.status_code, json.loads(bytes(r.body))["checks"]
+
+    def run(*statements: str) -> None:
         with engine.begin() as conn:
-            conn.execute(text(f'DROP OWNED BY "{role}"'))
-            conn.execute(text(f'DROP ROLE "{role}"'))
-    checks = json.loads(bytes(missing.body))["checks"]
-    assert missing.status_code == 503
-    assert checks == {"database": "ok", "schema": "ok", "access": "grants_missing", "catalogue": "ok"}
-    assert granted.status_code == 200
+            for s in statements:
+                conn.execute(text(s))
+
+    run(
+        f'DROP ROLE IF EXISTS "{role}"',
+        f'CREATE ROLE "{role}" NOLOGIN',
+        f'GRANT USAGE ON SCHEMA public TO "{role}"',
+        f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{role}"',
+        f'REVOKE SELECT ON chat_restrictions FROM "{role}"',  # noqa: S608 - a fixed name
+    )
+    try:
+        fine = {"database": "ok", "schema": "ok", "access": "ok", "catalogue": "ok"}
+        assert answer() == (503, {**fine, "access": "grants_missing"})
+        run(f'GRANT SELECT ON chat_restrictions TO "{role}"')
+        assert answer() == (200, fine)
+    finally:
+        run(f'DROP OWNED BY "{role}"', f'DROP ROLE "{role}"')
 
 
 # ------------------------------------------------------------------ least privilege and the image

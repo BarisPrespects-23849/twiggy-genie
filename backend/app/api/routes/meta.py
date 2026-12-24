@@ -7,7 +7,7 @@ from sqlalchemy import func, select, text
 from app.api.deps import DB
 from app.core.config import BACKEND_DIR
 from app.core.errors import AppError
-from app.models import ChatRestriction, City, Dish, Restaurant, UserProfile
+from app.models import ChatRestriction, City, Dish, Restaurant
 
 router = APIRouter(tags=["meta"])
 
@@ -49,7 +49,7 @@ def ready(db: DB) -> JSONResponse:
         current = None
     checks["schema"] = "ok" if current == EXPECTED_REVISION else "migration_pending"
     try:
-        db.execute(select(UserProfile.user_id, ChatRestriction.user_id).limit(1))
+        db.execute(select(ChatRestriction.user_id).limit(1))
         checks["access"] = "ok"
     except Exception:  # noqa: BLE001
         db.rollback()
