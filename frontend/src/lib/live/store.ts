@@ -1,0 +1,511 @@
+/**
+ * Everything the signed-in app knows, and every request it makes. The server decides; this class asks, keeps the
+ * newest answer and tells the screen. It never works out a price, a safety check or the state of an order.
+ */
+import { applyCart, applyOrder, emptyChat, syncCart, withdraw, type ChatState } from "../chat/reducer.ts";
+import type { CartSnapshot } from "../contracts/chat.ts";
+import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
+import { allergenName, splitName } from "../format/index.ts";
+import { isOver, isWhole, type ListedOrder } from "../orders.ts";
+import { ApiError, createApi, passing, type Api, type Call } from "./api.ts";
+import { ChatLink, isRunning, type LinkOptions, type Sent } from "./chat-link.ts";
+import { toSnapshot, toTimeline } from "./convert.ts";
+import { hereAt } from "./places.ts";
+
+type Row = CatalogueDish[] | null | "failed";
+export interface Dish {
+  dish_id: string;
+  name: string;
+}
+
+export interface LiveState {
+  me: Me;
+  conversations: ConversationSummary[];
+  /** Null: not known yet. */
+  orders: ListedOrder[] | null;
+  /** For the next page of older orders. */
+  cursor: string | null;
+  /** The order in the address, if the server knows none like it. */
+  missingOrder: string | null;
+  restrictions: ChatRestrictions;
+  quick: Row;
+  rated: Row;
+  /** Kinds of food that somebody delivers to this address and that fit this person, from the same search. */
+  cuisines: string[] | null | "failed";
+  /** The open conversation is complete, and the cart beside it is the one the server has now. */
+  ready: boolean;
+  saving: boolean;
+  toast: string | null;
+  /** A dish from another restaurant waits for the person to give up the cart they have. */
+  swap: { dish: Dish; quantity: number; from: string | null; version: number | undefined } | null;
+}
+
+/** What the store needs from the browser. Tests bring their own. */
+export interface Browser {
+  path: () => string;
+  /** Changes the address without loading a page. */
+  push: (path: string) => void;
+  /** Loads another page. */
+  leave: (url: string) => void;
+  online: () => boolean;
+  visible: () => boolean;
+  /** Tells the other tabs that something changed. */
+  tell: () => void;
+}
+
+const WAIT = "Genie is still working on your last message. Try again in a moment.";
+const UNREACHABLE = "Twiggy can't be reached right now.";
+const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
+
+/** One dish of each kind: "Idli (Regular)" and "Idli (Large)" beside each other say the same thing twice. */
+function oneOfEach(dishes: CatalogueDish[]): CatalogueDish[] {
+  const kinds = new Set<string>();
+  return dishes.filter((d) => !kinds.has(splitName(d.name).base) && kinds.add(splitName(d.name).base)).slice(0, 4);
+}
+
+export class LiveStore {
+  readonly link: ChatLink;
+  readonly api: Api;
+  private readonly browser: Browser;
+  private state: LiveState;
+  private readonly listeners = new Set<() => void>();
+  /** The cart as last read. The one in the chat may be older or newer: the version tells. */
+  private cart: CartSnapshot | null = null;
+  /** How far the server's clock is ahead of this device. */
+  private offset = 0;
+  private readonly asked: Record<string, number> = {};
+  private again: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
+  private tracker: ReturnType<typeof setTimeout> | null = null;
+  private rowsFor = "";
+  private mine = false;
+  /** The conversation whose history is there while its cart is still being asked for. */
+  private opening: string | null = null;
+  private left = false;
+
+  constructor(me: Me, browser: Browser, link: Partial<LinkOptions> = {}) {
+    this.browser = browser;
+    this.state = {
+      me,
+      conversations: [],
+      orders: null,
+      cursor: null,
+      missingOrder: null,
+      restrictions: { allergens: [], diet: null },
+      quick: null,
+      rated: null,
+      cuisines: null,
+      ready: !hereAt(browser.path())?.talk,
+      saving: false,
+      toast: null,
+      swap: null,
+    };
+    this.api = createApi(me.id, { onSessionEnd: this.sessionEnd, onServerTime: this.serverTime });
+    this.link = new ChatLink({ api: this.api, onStart: this.started, onSettled: this.settled, online: browser.online, now: this.now, ...link });
+    this.link.subscribe(this.opened);
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  getSnapshot = () => this.state;
+  now = () => Date.now() + this.offset;
+
+  // ---- Where the person is ------------------------------------------------------------------------------------------
+
+  /** Called for every address the browser shows, the first included. */
+  visit(path: string): void {
+    const here = hereAt(path);
+    if (!here) return;
+    if (here.talk !== undefined && here.talk !== this.link.getSnapshot().id) {
+      this.opening = null;
+      this.set({ ready: here.talk === null });
+      this.link.open(here.talk);
+      if (here.talk === null && this.cart) this.showCart(this.cart);
+    }
+    if (typeof here.where === "object") {
+      this.set({ missingOrder: null });
+      void this.readOrder(here.where.order);
+    } else if (here.where === "orders") this.fillOrders();
+  }
+
+  /** What the chat shows: nothing of an old conversation until all of it is there. */
+  chat(): ChatState {
+    const { chat } = this.link.getSnapshot();
+    return this.state.ready ? chat : { ...emptyChat, cart: this.cart?.items.length ? this.cart : null };
+  }
+
+  start(): void {
+    const talk = hereAt(this.browser.path())?.talk ?? null;
+    this.opening = null;
+    this.set({ ready: talk === null });
+    this.link.open(talk);
+    this.refresh();
+  }
+
+  stop(): void {
+    this.link.close();
+    if (this.again) clearTimeout(this.again.timer);
+    if (this.tracker) clearTimeout(this.tracker);
+    this.again = this.tracker = null;
+  }
+
+  /** The page is looked at again, the network is back, or another tab changed something. */
+  wake = (): void => {
+    this.link.wake();
+    this.refresh();
+  };
+
+  // ---- Reading -----------------------------------------------------------------------------------------------------
+
+  refresh = (): void => {
+    void this.readCart();
+    void this.readConversations();
+    void this.readOrders();
+    void this.read<ChatRestrictions>("restrictions", "chat/restrictions", (restrictions) => {
+      this.set({ restrictions });
+      this.readRows();
+    });
+  };
+
+  /** The newest answer counts, whatever order they arrive in. What passes is asked again after a while. */
+  private async read<T>(name: string, path: string, take: (answer: T) => void, call?: Call): Promise<"ok" | "failed" | ApiError> {
+    const mine = (this.asked[name] = (this.asked[name] ?? 0) + 1);
+    try {
+      const answer = await this.api.json<T>(path, call);
+      if (this.asked[name] === mine) take(answer);
+      return "ok";
+    } catch (error) {
+      if (passing(error)) {
+        this.later(5000);
+        return "failed";
+      }
+      if (error instanceof ApiError) return error;
+      throw error;
+    }
+  }
+
+  private later(ms: number): void {
+    const at = Date.now() + ms;
+    if (this.again && this.again.at <= at) return;
+    if (this.again) clearTimeout(this.again.timer);
+    const timer = setTimeout(() => {
+      this.again = null;
+      if (this.browser.visible()) this.refresh();
+    }, ms);
+    this.again = { timer, at };
+  }
+
+  private readCart = () => this.read<CartOut>("cart", "cart", (cart) => this.showCart(toSnapshot(cart)));
+
+  /** `own`: the answer to one of the cart buttons. An empty cart then stays on screen, with its offer to undo. */
+  private showCart(cart: CartSnapshot, own = false): void {
+    if (this.cart && cart.cart_version < this.cart.cart_version) return;
+    this.cart = cart;
+    const { chat, loading } = this.link.getSnapshot();
+    // During a turn the stream is ahead of this copy; its end asks again.
+    if (loading || this.busy()) return this.emit();
+    if (chat.cart && cart.cart_version < chat.cart.cart_version) return;
+    this.link.update((c) => (own || c.cart?.cart_version === cart.cart_version ? applyCart(c, cart) : syncCart(c, cart)));
+  }
+
+  private readConversations = () =>
+    this.read<{ conversations: ConversationSummary[] }>("conversations", "conversations?limit=50", ({ conversations }) => {
+      this.set({ conversations });
+      // Genie is still busy in a conversation that is not on screen: look again until it is done.
+      const { id, chat } = this.link.getSnapshot();
+      if (conversations.some((c) => c.running_turn_id && c.id !== id)) this.later(3000);
+      const open = conversations.find((c) => c.id === id);
+      if (open) this.link.check(open);
+      // An order waits for a yes: what is done on another device can overtake it, and nothing here would tell.
+      if (chat.pending && !chat.pending.void) this.later(15_000);
+    });
+
+  retryRows = (): void => {
+    this.rowsFor = "";
+    this.set({ quick: null, rated: null, cuisines: null });
+    this.readRows();
+  };
+
+  /** Two rows from the catalogue search. The server applies the profile; what was said in chats is added. */
+  private readRows(): void {
+    const { me, restrictions } = this.state;
+    const wanted = JSON.stringify([me.profile, me.default_address, restrictions.allergens, restrictions.diet]);
+    if (wanted === this.rowsFor) return;
+    this.rowsFor = wanted;
+    const said = { exclude_allergens: restrictions.allergens, ...(restrictions.diet && { diet: restrictions.diet }), limit: 40 };
+    const half = Math.max(100, Math.round(me.profile.default_budget / 2 / 50) * 50);
+    const row = async (name: "quick" | "rated", body: object) => {
+      const take = ({ dishes, restaurants }: { dishes: CatalogueDish[]; restaurants: { restaurant: { cuisine: string } }[] }) =>
+        this.set({ [name]: oneOfEach(dishes), ...(name === "quick" && { cuisines: [...new Set(restaurants.map((r) => r.restaurant.cuisine))] }) });
+      const how = await this.read(name, "catalogue/search", take, { method: "POST", body: { ...said, ...body } });
+      if (how !== "ok") this.set({ [name]: "failed", ...(name === "quick" && { cuisines: "failed" }) });
+    };
+    void row("quick", { sort: "fastest" });
+    void row("rated", { sort: "top_rated", max_price: half });
+  }
+
+  // ---- Orders ------------------------------------------------------------------------------------------------------
+
+  private readOrders = () =>
+    this.read<{ orders: OrderSummary[]; next_cursor: string | null }>("orders", "orders?limit=20", ({ orders: newest, next_cursor }) => {
+      const old = this.state.orders ?? [];
+      // The list says little about each order. One that is known whole stays on screen as it is, and is read again if
+      // it moved on; older pages stay where they are.
+      const whole = new Map(old.filter(isWhole).map((o) => [o.order_id, o]));
+      const first = newest.map((o) => whole.get(o.order_id) ?? o);
+      const ids = new Set(first.map((o) => o.order_id));
+      const older = old.filter((o) => !ids.has(o.order_id));
+      this.set({ orders: [...first, ...older], ...(older.length === 0 && { cursor: next_cursor }) });
+      this.fillOrders();
+      this.track();
+      for (const o of newest) if ((whole.get(o.order_id)?.status ?? o.status) !== o.status) void this.readOrder(o.order_id);
+    });
+
+  moreOrders = async (): Promise<void> => {
+    const { cursor } = this.state;
+    if (!cursor) return;
+    const how = await this.read<{ orders: OrderSummary[]; next_cursor: string | null }>("more", `orders?limit=20&cursor=${encodeURIComponent(cursor)}`, ({ orders, next_cursor }) => {
+      const known = this.state.orders ?? [];
+      this.set({ orders: [...known, ...orders.filter((o) => !known.some((k) => k.order_id === o.order_id))], cursor: next_cursor });
+      this.fillOrders();
+    });
+    if (how !== "ok") this.say(UNREACHABLE);
+  };
+
+  /** The list page shows what was in each order, which only the order itself says. */
+  private fillOrders(): void {
+    if (hereAt(this.browser.path())?.where !== "orders") return;
+    for (const o of this.state.orders ?? []) if (!isWhole(o)) void this.readOrder(o.order_id);
+  }
+
+  private async readOrder(id: string): Promise<void> {
+    const how = await this.read<Order>(`order ${id}`, `orders/${id}`, this.putOrder);
+    if (how instanceof ApiError && how.status === 404) this.set({ missingOrder: id });
+  }
+
+  private putOrder = (order: Order): void => {
+    const known = this.state.orders ?? [];
+    const at = known.findIndex((o) => o.order_id === order.order_id);
+    const orders = at < 0 ? [...known, order].sort((a, b) => b.placed_at.localeCompare(a.placed_at)) : known.with(at, order);
+    this.set({ orders });
+    this.link.update((c) => applyOrder(c, toTimeline(order, order.status === "CANCELLED" ? "cancel" : "track")));
+    this.track();
+  };
+
+  /** Asks again when the server said the order would move on. */
+  private track(): void {
+    if (this.tracker) clearTimeout(this.tracker);
+    this.tracker = null;
+    const active = (this.state.orders ?? []).filter((o) => !isOver(o));
+    if (!active.length || !this.browser.visible()) return;
+    const due = Math.min(...active.map((o) => (isWhole(o) && o.next_update_at ? Date.parse(o.next_update_at) - this.now() : 0)));
+    this.tracker = setTimeout(() => {
+      this.tracker = null;
+      void Promise.all(active.map((o) => this.readOrder(o.order_id))).then(() => this.tracker ?? this.track());
+    }, clamp(due + 300, 1500, 15_000));
+  }
+
+  cancelOrder = async (id: string): Promise<void> => {
+    try {
+      this.putOrder(await this.api.json<Order>(`orders/${id}/cancel`, { method: "POST" }));
+      this.say("The order is cancelled.");
+      this.browser.tell();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "CANCEL_NOT_ALLOWED") this.say("The kitchen has already started, so this order can no longer be cancelled.");
+      else this.say(this.words(error, `${UNREACHABLE} Look at the order before you try again.`));
+      void this.readOrder(id); // whatever happened, show what the server says
+    }
+  };
+
+  // ---- The chat ----------------------------------------------------------------------------------------------------
+
+  busy = (): boolean => {
+    const { chat, outgoing } = this.link.getSnapshot();
+    return outgoing !== null || isRunning(chat);
+  };
+
+  send = async (text: string, inReplyTo: string | null = null): Promise<Sent> => {
+    if (this.state.saving) return this.refuse("Your cart is being changed. Try again in a moment.");
+    this.mine = true;
+    const sent = await this.link.send(text, inReplyTo);
+    if (!sent.ok) return this.refuse(sent.message);
+    this.browser.tell(); // a tab with the same conversation shows the reply as well
+    return sent;
+  };
+
+  private refuse(message: string): Sent {
+    this.say(message);
+    return { ok: false, message };
+  }
+
+  private started = (id: string): void => {
+    if (this.browser.path() === "/") this.browser.push(`/c/${id}`);
+  };
+
+  /** The history is there. It is shown with the cart as it is now, also while a reply still runs. */
+  private opened = (): void => {
+    const { id, loading } = this.link.getSnapshot();
+    if (loading || this.state.ready || this.opening === id) return;
+    this.opening = id;
+    void this.readCart().then(() => {
+      if (this.opening !== id) return;
+      this.opening = null;
+      this.set({ ready: true });
+    });
+  };
+
+  /** A turn or the reading of a history has ended: everything a turn can change is read again. */
+  private settled = (): void => {
+    const own = this.mine;
+    this.mine = false;
+    this.refresh();
+    if (own) this.browser.tell();
+  };
+
+  deleteConversation = async (id: string): Promise<void> => {
+    try {
+      await this.api.json(`conversations/${id}`, { method: "DELETE" });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) return this.say(this.words(error));
+    }
+    this.set({ conversations: this.state.conversations.filter((c) => c.id !== id) });
+    if (this.link.getSnapshot().id === id) this.browser.push("/");
+    this.browser.tell();
+    void this.readConversations();
+  };
+
+  // ---- The cart ----------------------------------------------------------------------------------------------------
+
+  /** The version on screen: a change made on an older one is refused by the server. */
+  private version(): number | undefined {
+    const known = [this.cart?.cart_version, this.link.getSnapshot().chat.cart?.cart_version].filter((v) => v !== undefined);
+    return known.length ? Math.max(...known) : undefined;
+  }
+
+  /** One change at a time, each with its own key, so that a repeated request counts once. */
+  private async changeCart(path: string, call: Call, refused?: (error: ApiError) => boolean): Promise<void> {
+    if (this.state.saving) return;
+    if (this.busy()) return this.say(WAIT);
+    this.set({ saving: true });
+    try {
+      this.showCart(toSnapshot(await this.api.change<CartOut>(path, call)), true);
+      this.browser.tell();
+    } catch (error) {
+      if (error instanceof ApiError && refused?.(error)) return;
+      const elsewhere = error instanceof ApiError && ["CART_VERSION_CONFLICT", "ITEM_NOT_IN_CART", "CART_EMPTY"].includes(error.code);
+      this.say(elsewhere ? "Your cart was changed somewhere else. This is how it looks now." : this.words(error, `${UNREACHABLE} Look at your cart before you try again.`));
+      void this.readCart();
+    } finally {
+      this.set({ saving: false });
+    }
+  }
+
+  setQuantity = (dishId: string, quantity: number): Promise<void> => {
+    const version = this.version();
+    return quantity === 0
+      ? this.changeCart(`cart/items/${dishId}${version === undefined ? "" : `?expected_version=${version}`}`, { method: "DELETE" })
+      : this.changeCart(`cart/items/${dishId}`, { method: "PATCH", body: { quantity, expected_version: version } });
+  };
+
+  addDish = (dish: Dish, quantity = 1): Promise<void> =>
+    this.changeCart("cart/items", { method: "POST", body: { dish_id: dish.dish_id, quantity } }, (error) => {
+      if (error.code !== "CART_HAS_OTHER_RESTAURANT") return false;
+      const version = typeof error.details.cart_version === "number" ? error.details.cart_version : this.version();
+      this.set({ swap: { dish, quantity, from: this.cart?.restaurant_name ?? null, version } });
+      return true;
+    });
+
+  /** The person agreed to lose the cart they were asked about, and only that one. */
+  confirmSwap = (): Promise<void> => {
+    const { swap } = this.state;
+    if (!swap) return Promise.resolve();
+    this.set({ swap: null });
+    return this.changeCart("cart/items", { method: "POST", body: { dish_id: swap.dish.dish_id, quantity: swap.quantity, replace_existing_restaurant: true, expected_version: swap.version } });
+  };
+  closeSwap = (): void => this.set({ swap: null });
+
+  dropLimit = (limit: Limit): Promise<void> => this.changeCart(`cart/constraints?limit=${limit}`, { method: "DELETE" });
+
+  // ---- The profile -------------------------------------------------------------------------------------------------
+
+  /** What an order is checked against has changed. The server refuses one made before; the screen offers none. */
+  private profileChanged(me: Me): void {
+    this.set({ me });
+    this.link.update(withdraw);
+    this.refresh();
+    this.browser.tell();
+  }
+
+  private async act(work: () => Promise<unknown>, done: string): Promise<boolean> {
+    try {
+      await work();
+      this.profileChanged(await this.api.json<Me>("me"));
+      this.say(done);
+      return true;
+    } catch (error) {
+      this.say(this.words(error));
+      return false;
+    }
+  }
+
+  save = (patch: ProfilePatch) => this.act(() => this.api.json("me/profile", { method: "PATCH", body: patch }), "Preferences saved.");
+  addAddress = (address: AddressIn) =>
+    this.act(() => this.api.json<Address>("me/addresses?make_default=true", { method: "POST", body: address }), "Your orders now go to the new address.");
+  chooseAddress = (id: string) => this.act(() => this.api.json(`me/addresses/${id}/default`, { method: "POST" }), "Your orders now go to this address.");
+  removeAddress = (id: string) => this.act(() => this.api.json(`me/addresses/${id}`, { method: "DELETE" }), "Address removed.");
+
+  release = (what: { allergen: string } | "diet") =>
+    this.act(
+      () => this.api.json(`chat/restrictions?${what === "diet" ? "diet=true" : `allergen=${encodeURIComponent(what.allergen)}`}`, { method: "DELETE" }),
+      what === "diet" ? "Your usual diet applies again." : `Genie no longer avoids ${allergenName(what.allergen)}.`,
+    );
+
+  // ---- The session -------------------------------------------------------------------------------------------------
+
+  logOut = async (): Promise<void> => {
+    try {
+      const answer = await fetch("/session/logout", { method: "POST" });
+      if (!answer.ok) throw new Error();
+      this.leave("/login");
+    } catch {
+      this.say("You are still signed in: Twiggy can't be reached right now. Try again in a moment.");
+    }
+  };
+
+  private leave(url: string): void {
+    if (this.left) return;
+    this.left = true;
+    this.browser.leave(url);
+  }
+
+  private sessionEnd = (why: "ended" | "changed"): void => {
+    const path = this.browser.path();
+    // Somebody else signed in here: loading the page again shows theirs, and nothing of this one.
+    this.leave(why === "changed" ? "/" : `/login?ended=1${path === "/" ? "" : `&next=${encodeURIComponent(path)}`}`);
+  };
+
+  private serverTime = (ms: number): void => {
+    const ahead = ms - Date.now();
+    if (Math.abs(ahead - this.offset) > 2000) this.offset = ahead; // the header counts whole seconds
+  };
+
+  // ---- Telling the screen ------------------------------------------------------------------------------------------
+
+  say = (toast: string | null): void => this.set({ toast });
+
+  private words(error: unknown, unreachable = UNREACHABLE): string {
+    if (passing(error)) return unreachable;
+    if (error instanceof ApiError) return error.message;
+    throw error;
+  }
+
+  private set(change: Partial<LiveState>): void {
+    this.state = { ...this.state, ...change };
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+}

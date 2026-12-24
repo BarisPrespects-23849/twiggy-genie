@@ -1,0 +1,158 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+import { SwitchCart } from "@/components/cart/switch-cart";
+import { ChatActionsProvider, type ChatActions } from "@/components/chat/actions";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Toast } from "@/components/ui/toast";
+import { Workspace } from "@/components/workspace/workspace";
+import type { ConversationSummary, Me } from "@/lib/contracts/rest";
+import { withOutgoing } from "@/lib/live/chat-link";
+import { hereAt, listed } from "@/lib/live/places";
+import { LiveStore, type Browser } from "@/lib/live/store";
+import { fromOrder, isWhole } from "@/lib/orders";
+
+const CHANNEL = "twiggy";
+
+/** The app for one signed-in person. All it does is hand the store's state to the workspace, and the clicks back. */
+export function LiveApp({ me, cities, start }: { me: Me; cities: string[]; start: number }) {
+  // Pages change through the history API, which Next.js follows: nothing is loaded again and a running reply goes on.
+  const path = usePathname();
+  const [store] = useState(() => new LiveStore(me, browser(path)));
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const link = useSyncExternalStore(store.link.subscribe, store.link.getSnapshot, store.link.getSnapshot);
+  const [now, setNow] = useState(start);
+  const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
+
+  useEffect(() => {
+    store.start();
+    const timer = setInterval(() => setNow(store.now()), 1000);
+    const seen = () => document.visibilityState === "visible" && store.wake();
+    const lost = () => store.link.lost();
+    // A page kept by the browser from before a log-out must not come back to life.
+    const shown = (e: PageTransitionEvent) => e.persisted && window.location.reload();
+    const others = new BroadcastChannel(CHANNEL);
+    others.onmessage = store.wake;
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("online", store.wake);
+    window.addEventListener("offline", lost);
+    window.addEventListener("pageshow", shown);
+    if (!navigator.onLine) lost();
+    return () => {
+      store.stop();
+      clearInterval(timer);
+      others.close();
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("online", store.wake);
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("pageshow", shown);
+    };
+  }, [store]);
+
+  useEffect(() => store.visit(path), [store, path]);
+
+  const actions = useMemo<ChatActions>(
+    () => ({
+      send: store.send,
+      setQuantity: store.setQuantity,
+      addDish: (dish, quantity) => void store.addDish(dish, quantity),
+      cancelOrder: (id) => void store.cancelOrder(id),
+      go: (to) => {
+        const open = store.link.getSnapshot().id;
+        const goal =
+          to === "new" ? "/" : to === "chat" ? (open ? `/c/${open}` : "/") : typeof to === "string" ? `/${to}` : "order" in to ? `/orders/${to.order}` : `/c/${to.conversation}`;
+        if (goal !== window.location.pathname) window.history.pushState(null, "", goal);
+      },
+    }),
+    [store],
+  );
+
+  const here = hereAt(path);
+  const { chat: known, outgoing, problem } = link;
+  const loaded = store.chat();
+  const chat = useMemo(() => withOutgoing(loaded === known ? known : loaded, outgoing), [loaded, known, outgoing]);
+  const said = known.turns[0]?.userText ?? outgoing?.text;
+  const id = here?.talk ?? link.id;
+  const wanted = typeof here?.where === "object" ? here.where.order : null;
+  const order = state.orders?.find((o) => o.order_id === wanted);
+
+  return (
+    <ChatActionsProvider value={actions}>
+      <Workspace
+        sidebar={{
+          me: state.me,
+          now,
+          conversations: listed(state.conversations, link.id && said ? { id: link.id, text: said, now } : null),
+          onLogOut: () => void store.logOut(),
+          onDelete: setDeleting,
+        }}
+        conversationId={id}
+        where={here?.where ?? "chat"}
+        chat={chat}
+        quick={state.quick}
+        rated={state.rated}
+        cuisines={state.cuisines}
+        onRetryRows={store.retryRows}
+        orders={state.orders}
+        onMoreOrders={state.cursor ? () => void store.moreOrders() : undefined}
+        order={order && isWhole(order) ? fromOrder(order) : wanted && state.missingOrder === wanted ? "missing" : null}
+        restrictions={state.restrictions}
+        link={outgoing && link.link === "catching-up" ? "sending" : link.link}
+        history={problem === "gone" ? "missing" : problem === "outdated" ? "outdated" : state.ready ? undefined : "loading"}
+        saving={state.saving}
+        draftKey={`draft ${me.id}`}
+        addresses={{ cities, add: store.addAddress, choose: store.chooseAddress, remove: store.removeAddress }}
+        onDropLimit={(limit) => void store.dropLimit(limit)}
+        onSave={(patch) => void store.save(patch)}
+        onRelease={(what) => void store.release(what)}
+      />
+      {state.swap && (
+        <SwitchCart
+          dish={state.swap.dish.name}
+          reason={`One order comes from one restaurant, and your cart is from ${state.swap.from ?? "another one"}.`}
+          onClose={store.closeSwap}
+          onConfirm={() => void store.confirmSwap()}
+        />
+      )}
+      {deleting && (
+        <Dialog open onClose={() => setDeleting(null)} title="Delete this conversation?">
+          <p className="mt-2 text-soft [overflow-wrap:anywhere]">“{deleting.title}” is removed for good. Your orders, your cart and what you told Genie to avoid stay.</p>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button size="lg" className="flex-1" onClick={() => setDeleting(null)}>
+              Keep it
+            </Button>
+            <Button
+              variant="danger"
+              size="lg"
+              className="flex-1"
+              onClick={() => {
+                void store.deleteConversation(deleting.id);
+                setDeleting(null);
+              }}
+            >
+              Delete
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      <Toast text={state.toast} onDone={() => store.say(null)} />
+    </ChatActionsProvider>
+  );
+}
+
+/** On the server, where the first drawing happens, only the path is known. */
+const browser = (path: string): Browser => ({
+  path: () => (typeof window === "undefined" ? path : window.location.pathname),
+  push: (to) => window.history.pushState(null, "", to),
+  leave: (url) => window.location.assign(url),
+  online: () => navigator.onLine,
+  visible: () => document.visibilityState === "visible",
+  tell: () => {
+    const channel = new BroadcastChannel(CHANNEL);
+    channel.postMessage("changed");
+    channel.close();
+  },
+});
