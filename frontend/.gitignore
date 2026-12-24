@@ -1,0 +1,8 @@
+/node_modules/
+/.next/
+/.next-prototype/
+/test-results/
+/playwright-report/
+next-env.d.ts
+*.tsbuildinfo
+/screenshots/

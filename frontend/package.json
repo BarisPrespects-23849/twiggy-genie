@@ -1,0 +1,49 @@
+{
+  "name": "twiggy-genie-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "scripts/with-node.sh next dev --port 3000 --hostname localhost",
+    "prototype": "TWIGGY_PROTOTYPE=1 scripts/with-node.sh next dev --port 3100 --hostname 127.0.0.1",
+    "build": "scripts/with-node.sh next build",
+    "build:check": "scripts/with-node.sh scripts/check-bundle.sh",
+    "start": "scripts/with-node.sh next start",
+    "typecheck": "TWIGGY_PROTOTYPE=1 scripts/with-node.sh sh -c 'next typegen && tsc --noEmit' && scripts/with-node.sh sh -c 'next typegen && tsc --noEmit -p tsconfig.build.json'",
+    "lint": "scripts/with-node.sh eslint . --max-warnings 0",
+    "test": "scripts/with-node.sh node --test 'src/**/*.test.ts'",
+    "fixtures:check": "scripts/with-node.sh scripts/check-fixtures.sh",
+    "e2e": "scripts/with-node.sh playwright test prototype demo",
+    "e2e:live": "scripts/with-node.sh playwright test --config playwright.live.config.ts",
+    "screenshots": "scripts/with-node.sh sh -c 'playwright test screens && node scripts/contact-sheets.mjs'",
+    "walkthrough": "scripts/with-node.sh node scripts/walkthrough.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "5.3.1",
+    "@fontsource/rozha-one": "5.3.1",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.96.0",
+    "motion": "15.0.3",
+    "next": "16.5.3",
+    "radix-ui": "1.9.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.3"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

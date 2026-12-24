@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "@fontsource-variable/figtree/index.css";
+@import "@fontsource/rozha-one/latin.css";
+@import "@fontsource/rozha-one/latin-ext.css";
+
+/* Twiggy Genie. Every colour, size and radius the product uses is named here; docs/frontend-plan.md explains when to
+   use which. */
+@theme {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* Charcoal, a little warm so that food looks right on it. Depth comes from these steps, not from shadow or glow. */
+  --color-ground: #141211; /* the page */
+  --color-panel: #1b1817; /* sidebar, order panel, sheets */
+  --color-raised: #25211f; /* cards, your messages, the message box */
+  --color-lifted: #332e2b; /* controls on a card, hover */
+  --color-line: #322d2a;
+  --color-edge: #857c74; /* outlines of controls */
+  --color-shade: rgb(8 6 5 / 0.76); /* behind a sheet, and under text on a photo */
+
+  --color-ink: #fbf7f1;
+  --color-soft: #cfc7bd; /* supporting text */
+  --color-faint: #aca399; /* labels, placeholders */
+
+  --color-citrus: #ff8a1f; /* the next step, and what is happening now */
+  --color-citrus-hover: #ffa24d;
+  --color-citrus-ink: #1e0f02;
+  --color-leaf: #8fd19c; /* a protection is on, a step is done */
+  --color-leaf-wash: #1b2a1e;
+  --color-saffron: #f6c65b; /* needs your attention */
+  --color-saffron-wash: #2e2616;
+  --color-chilli: #ff8573; /* blocked, failed, cancelled */
+  --color-chilli-wash: #331d19;
+
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  /* Rozha One, drawn in India after painted signs. For greetings, page titles and where an order is. Never small. */
+  --font-display: "Rozha One", Georgia, serif;
+
+  --text-*: initial;
+  --text-caption: 0.875rem; /* 14: labels */
+  --text-caption--line-height: 1.25rem;
+  --text-small: 0.9375rem; /* 15: facts and controls */
+  --text-small--line-height: 1.4375rem;
+  --text-body: 1.0625rem; /* 17: conversation */
+  --text-body--line-height: 1.6875rem;
+  --text-lead: 1.25rem; /* 20: section and card headings */
+  --text-lead--line-height: 1.625rem;
+  --text-title: 1.625rem; /* 26: panel headings, totals */
+  --text-title--line-height: 2rem;
+  --text-page: 2.25rem; /* 36: page titles */
+  --text-page--line-height: 2.5rem;
+  --text-display: 3.5rem; /* 56: the greeting, the state of an order */
+  --text-display--line-height: 3.5rem;
+
+  --radius-*: initial;
+  --radius-chip: 8px;
+  --radius-control: 12px;
+  --radius-card: 18px;
+  --radius-stage: 28px; /* the message box, the welcome picture */
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-float: 0 18px 48px -16px rgb(0 0 0 / 0.75);
+
+  --breakpoint-wide: 90rem; /* 1440: a 13-inch laptop at its usual scale */
+
+  --animate-flame: flame 1.1s ease-in-out infinite;
+  @keyframes flame {
+    0%,
+    100% {
+      transform: rotate(-3deg) scaleY(1);
+    }
+    35% {
+      transform: rotate(4deg) scaleY(1.1);
+    }
+    65% {
+      transform: rotate(-1deg) scaleY(0.92);
+    }
+  }
+  --animate-breathe: breathe 1.6s ease-in-out infinite;
+  @keyframes breathe {
+    50% {
+      opacity: 0.45;
+    }
+  }
+
+  --animate-late: late 1ms 350ms both;
+  @keyframes late {
+    from {
+      opacity: 0;
+    }
+  }
+
+  --ease-settle: cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+/* A phone on its side, or a very low window. */
+@custom-variant short (@media (max-height: 500px));
+/* A laptop with browser bars: what the person must read before a yes still fits. */
+@custom-variant low (@media (max-height: 800px));
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-ground);
+    -webkit-text-size-adjust: 100%;
+  }
+  /* Everything is in rem, so a large screen gets a larger interface instead of more empty space. */
+  @media (min-width: 1800px) and (min-height: 900px) {
+    html {
+      font-size: 112.5%;
+    }
+  }
+  body {
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-weight: 430;
+    -webkit-font-smoothing: antialiased;
+  }
+  button,
+  [role="button"],
+  summary {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2.5px solid var(--color-citrus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-citrus);
+    color: var(--color-citrus-ink);
+  }
+}
+
+@utility type-display {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+@utility type-heading {
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+
+/* Prices and times line up in columns. */
+@utility figures {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@utility scroll-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-lifted) transparent;
+}
+
+@utility pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 16px);
+}
+
+/* A finger needs 44 px; a small control can keep its looks and still be easy to hit. */
+@utility hit {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
