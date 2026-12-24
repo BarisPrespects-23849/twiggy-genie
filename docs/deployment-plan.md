@@ -1,6 +1,6 @@
 # Going live, step by step
 
-24 December 2026, fourth version. For the two of us. **Phases 1 to 5 are done** (24 December); phases 6 and 7 are not. Every phase marked 🔒 needs its own approval.
+24 December 2026, fifth version. For the two of us. **Phases 1 to 5 are done** (24 December); phases 5B, 6 and 7 are not. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -21,6 +21,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | 3 Neon | Make the backup branch; read the hours used | Reads the SQL, migrates, grants, compares before and after |
 | 4 Railway: new build | Variables, healthcheck `/startup`, Deploy Latest Commit | `/ready`, MCP checks with two clients, live checks |
 | 5 Vercel | Training opt-out, import, variables, region, Deploy | Checks headers, cookies, log-in, the pages |
+| 5B Backend fix, then the web app | Railway: Deploy Latest Commit | Two pushes, with all checks in between |
 | 6 The model | Look at the limits in AI Studio and Groq, three variables, Deploy | A few real messages, streaming, one order |
 | 7 Test logins and hand-in | A look at the page on your phone | Makes the three accounts, updates the README |
 | Rollback | Rollback buttons on Railway and Vercel, restore on Neon | Says which, and checks afterwards |
@@ -40,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for the next deployment | The log-out fix, the faster pages, and with them the region |
+| Waiting for the next deployment | The backend's waiting line, the log-out fix, the faster pages, and with them the region |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -182,6 +183,29 @@ Not tested: a second network, a real phone, Safari and Firefox.
 
 **After the next deployment**, Claude checks: `x-vercel-id` of `/login` contains `sin1`; log-out in a browser; the pictures come from `/food/…avif` with `immutable`; the times in
 [frontend-performance.md](frontend-performance.md) again; a picture that doesn't exist answers 404.
+
+## Phase 5B: the backend fix first, then the web app 🔒 (30 minutes)
+
+**Why in this order.** The live backend stops for 30 seconds when too many requests arrive in one instant ([measured](frontend-performance.md#many-people-in-the-same-moment-found-here-fixed-in-the-backend)).
+The new web app asks for more at once and reaches that point earlier: 11 visits in one instant instead of 16. A push to `main` puts the web app live at once, Railway waits for your
+click. So the backend goes first, in a push of its own. No migration, no new variable, no change to the database.
+
+**Done on 24 December, locally:** the fix is one commit, `d99cdf3`, on the branch `fix/backend-waiting-line`, which starts at the live commit `851e782`. It holds four files of `backend/app` and
+one test file, and is merged into the local `main`. The web app that is live today passed its whole browser suite on it.
+
+1. **Claude:** pushes only that commit: `git push origin fix/backend-waiting-line:main`. It is a plain fast-forward. Waits for the four green CI jobs; the test job must say **1,949 passed,
+   7 skipped**.
+2. Vercel most likely builds the *old* web app again, since a push to `main` deploys every connected project. Then it runs in Singapore: `x-vercel-id` of `/login` contains `sin1`. If Vercel
+   skips the build, nothing is lost: the region then comes with step 6. **Claude** checks that log-in still works.
+3. **You:** Railway → the service → ⌘K → **Deploy Latest Commit**. In the details: commit `d99cdf3`, path `/startup`. The old build serves until the new one passes, and running replies get 30 seconds.
+4. **Claude:** `/ready` with four `ok`, `scripts/interop.py` 18 of 18 with both clients, `scripts/live_checks.py`, one log-in, search and cart change in the live web app. **No load test on the live
+   server:** the proof under load is local.
+5. **You:** ten minutes later look for `503` and `500` in Railway's log. There should be none.
+6. **Claude**, only if all of that is right and you approve: `git push origin main`, the rest. Vercel puts the new web app live. Then the checks listed at the end of Phase 5. Railway must not
+   deploy; it doesn't need to, because the backend is the same.
+
+**If the new backend misbehaves:** Railway → Deployments → the one before → Rollback. Its healthcheck path is the same and the database didn't change, so nothing else is needed. The rest
+is then not pushed. **If the web app misbehaves:** Vercel → Instant Rollback; the new backend works with both.
 
 ## Phase 6: the model, live 🔒 (at most 12 Gemini and 3 Groq requests)
 

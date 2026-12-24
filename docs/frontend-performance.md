@@ -106,17 +106,46 @@ The way from the visitor to the web server is not in this table.
 4. That log-out removes the cookie in a real browser on the real address.
 5. Lighthouse and the times above on the real address, on a real phone.
 
-## Many people in the same moment: a weakness of the backend
+## Many people in the same moment: found here, fixed in the backend
 
-Found on 24 December, while testing that two people never get each other's page. **It is in the live backend, and this work did not touch it.**
+Found on 24 December, while testing that two people never get each other's page. **The live backend still has the fault; the fix is in the repository and waits for its deployment.**
 
-- About 50 requests to `/api` in the same instant stop the whole backend for 30 seconds, for everybody. `/mcp` is not affected by its own calls: 100 at once are fine.
-- Why: a request keeps one of 10 database connections while it waits for one of 40 worker threads. When all threads wait for a connection,
-  neither side can go on until the wait of 30 seconds ends.
-- Whole visits in the same instant until it stops, measured locally: 16 with the old web app, **11 with the new one**, which asks for more at once.
-  People who arrive a few tenths of a second apart don't add up.
-- Tried on a copy, not in the repository: at most 8 such requests at a time, the others wait in line. Then 200 requests at once took 0.4 s and
-  64 visits 2.1 s, without an error. It needs its own review, because long answers and streams must not hold a place, and a Railway deployment.
+- About 50 requests to `/api` in the same instant stopped the whole backend for 30 seconds, for everybody. `/mcp` was not affected by its own calls.
+- Why: a request keeps one of 10 database connections while it waits for one of 40 worker threads. When all threads wait for a connection, neither side can go on.
+- Now a request first waits for one of 8 places, holding neither. How and why: [ARCHITECTURE.md](../ARCHITECTURE.md#many-requests-in-one-instant).
+
+Measured on one Mac with local Postgres, the committed backend against the corrected one.
+
+**A burst: this many people ask for their cart in one instant.** The slowest answer of three rounds, or of one where the server stopped.
+
+| At once | Before | After |
+|---|---|---|
+| 40 | 0.14 s | 0.08 s |
+| 50 | **30 s, 40 of 50 failed** | 0.10 s |
+| 100 | **over 45 s, none succeeded** | 0.21 s |
+| 200 | **over 45 s, none succeeded** | 0.35 s |
+
+**A steady mix** of search, cart, log-in, orders, MCP and chat, each person asking again at once, with about 3 ms added for the way to the database and back.
+Times in ms: median / 95% / 99%. A second round up to 32 people differed by less than 12%.
+
+| Busy people | Before | After | Answers a second |
+|---|---|---|---|
+| 4 | 36 / 339 / 531 | 38 / 373 / 476 | 64 → 61 |
+| 16 | 83 / 838 / 1,255 | 92 / 820 / 1,145 | 109 → 108 |
+| 32 | 158 / 1,851 / 3,077 | 237 / 1,036 / 1,687 | 103 → 104 |
+| 64 | **30,215, and 40 of 64 requests failed** | 554 / 1,243 / 2,214 | 0.8 → 107 |
+| 128 | not tried | 1,155 / 1,842 / 3,421 | 109 |
+
+**Whole visits in one instant.** The old web app stopped the old backend at 16, the new one at 11. On the corrected backend 64 take 2.3 s with the old web app and 2.1 s with the
+new one, without an error, so both fit it during the deployment.
+
+- The slowest values are chat messages, which take many steps. With 32 people their median fell from 2.4 to 1.3 s and that of MCP calls from 226 to 94 ms, because fewer page requests
+  stand in their way. Page requests wait longer in turn: the cart 141 → 229 ms.
+- About 105 answers a second is what one Python process can do on this Mac, before and after. Railway's trial machine will do less.
+- **One person alone** (medians of three rounds): the cart 25 → 24 ms, one more dish 67 → 68, an MCP call 42 → 41, a log-in 44 → 44, a chat message 345 → 345. **A search 34 → 38 and
+  the list of conversations 16 → 20:** their transaction now ends before the answer instead of after it, which is one round trip to the database. Between Railway and Neon, both in
+  Singapore, that should be less than the 3 ms added here.
+- Connections: at most 10 as before, at most 8 of them for page requests. Threads in use with 64 people: 40 → 22. Memory (260 to 400 MB) and processor use are alike.
 
 ## What stays slow
 
@@ -133,7 +162,7 @@ On 24 December the first two page loads right after the first deployment hung fo
 
 - It never came back: more than 100 loads on that day, and 7 probes over an hour after quiet times.
 - It was not our backend: `/login` without a cookie does not ask it anything. Sign-up asks for the list of cities, and waits at most 15 seconds.
-- The backend can stop for exactly 30 seconds (above), but one visitor asks for far too little at once to cause it, and the log-in page asks for nothing.
+- The backend could stop for exactly 30 seconds (above), but one visitor asks for far too little at once to cause it, and the log-in page asks for nothing.
 - A start of the function takes under 2 seconds, so an ordinary cold start doesn't explain it either.
 
 If it returns: note the time and the `x-vercel-id` of the answer, and look the request up in Vercel's log.

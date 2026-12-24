@@ -629,8 +629,36 @@ The table of failures and what each path answers is in [docs/deployment-plan.md]
   - order rows are also protected by triggers;
   - there is no DDL or `TRUNCATE`.
 - It is created with SQL, not in the Neon Console, so it is not a member of `neon_superuser`. On Neon it was created NOLOGIN, granted, verified, given a Console-reset password, re-verified, and only then allowed to log in. Neon accepts only plain-text passwords in `CREATE ROLE` (a pre-hashed SCRAM verifier is refused), so the throwaway was sent over TLS and then replaced.
-- The pool holds 5 connections plus 5 overflow, with `pool_pre_ping` and a 300 s recycle (Neon drops idle connections), on the pooled endpoint with prepared statements disabled (PgBouncer, transaction mode).
+- The pool holds 5 connections plus 5 overflow (who gets one: [below](#many-requests-in-one-instant)), with `pool_pre_ping` and a 300 s recycle (Neon drops idle connections), on the pooled endpoint with prepared statements disabled (PgBouncer, transaction mode).
 - The server is always on, the database is not: Neon sleeps after 5 minutes without a query, and the first request afterwards takes a few hundred milliseconds longer. Nothing in the server queries by itself.
+
+<a id="many-requests-in-one-instant"></a>
+**Many requests in one instant** (`app/core/db.py`, tests in `tests/test_overload.py`).
+
+FastAPI runs our synchronous code in 40 worker threads, one step at a time: open the session, check the token, do the work, check the answer. Between two steps the thread goes to another request, but the session keeps its database connection. That is a classic deadlock once about 50 requests arrive together:
+
+- 10 requests hold all 10 connections and wait for a thread for their next step;
+- 40 others hold all 40 threads and wait for a connection.
+
+Nothing moved until the pool gave up after 30 seconds, for every user. `/mcp` alone could not cause it: a tool or token check takes and returns its connection within one step.
+
+The fix makes every REST request take a **place** before it takes anything else (`WaitingLine`, used by `get_db`):
+
+- There are 8 places for 10 connections. Waiting happens on the event loop and costs neither a thread nor a connection.
+- A request with a place needs only a thread to finish. The other 2 connections are always there for MCP and chat, so their threads come free too. A test guards "fewer places than connections".
+- After 10 seconds in the line the answer is `503 SERVER_BUSY` with `Retry-After: 1`, and nothing was done. The wait for a connection has the same limit.
+- The web app treats this 503 like a lost answer. Reads are asked again after 5 s, a cart change up to 3 times with the same `Idempotency-Key`, a message or a yes up to 6 times with the same `client_message_id`, so the server can count each only once. Log-in, sign-up, cancelling and log-out are never repeated by themselves. Tried in the browser with every place taken, with the deployed and the new web app: at most one order each time, also when the first yes had arrived and only its answer was lost.
+- Place and connection go back when the work is done, before the answer is sent (`Depends(..., scope="function")`). Slow readers and open streams hold neither. The price is one round trip to the database (the rollback) before the answer instead of after it.
+- The limits for log-in, sign-up and evaluation tokens are checked before the line, so a flood of those can't fill it.
+
+| Alternative | Why not |
+|---|---|
+| More connections or threads, a longer timeout | Only moves the number at which it stops, and Neon's connections are limited |
+| Fewer threads than connections | Doesn't help: a waiting request holds its connection without holding a thread |
+| Middleware with a list of paths (the first trial) | Holds a place during slow uploads, slow downloads and streams, and every new route must be put on the list |
+| `max_concurrency` of FastAPI's `Depends` | The same idea ready-made, but the wait has no end and the answer to an overload can't be chosen |
+| Return the connection after every step | The threads would become the waiting line: chat and MCP would queue behind every burst, and each route would have to remember it |
+| Async SQLAlchemy | The real cure for the thread steps, but a rewrite of every service |
 
 **Supply chain.**
 - Base images are pinned by digest, and dependencies come from `uv.lock`, all over HTTPS (pypi.org / files.pythonhosted.org).
@@ -1108,7 +1136,7 @@ This lives in Genie and in one conversation. The MCP server can't enforce it for
 
 ### Open streams hold no database connection
 
-The token check of a chat stream used to keep its connection until the stream ended. With 10 streams open, the whole API stopped, `/mcp` included. The connection now goes back before streaming starts. This predates routing and was never deployed.
+The token check of a chat stream used to keep its connection until the stream ended. With 10 streams open, the whole API stopped, `/mcp` included. The connection now goes back before streaming starts. This predates routing and was never deployed. Its close relative, many short requests in one instant, was found later: [Many requests in one instant](#many-requests-in-one-instant).
 
 ### Known limits
 
@@ -1198,6 +1226,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
 | Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |
 | The web server signs the visitor's address for log-in limits | trust a header from Vercel's address range; send the shared secret itself | Vercel's addresses are shared by all its customers; a signature shows nothing reusable in logs and is worth nothing for another path or later |
+| A waiting line with 8 places in front of 10 connections | a bigger pool, more threads, async database code | Requests that hold a connection and wait for a thread stopped the server for 30 s; a bigger pool only moves the number |
 | Counts of model requests in memory | a table with one upsert per request | No second migration just before going live; the providers' limits hold after a restart, and nothing can be billed on a free plan |
 | Chat turns as background tasks with persisted events | run the turn inside the HTTP request | A dropped connection or closed tab must never cancel a mutation halfway; reconnecting reads the same log |
 | One running turn per user (partial unique index) | per-conversation locks | The cart is per user; two conversations acting at once could each confirm against a cart the other changed |

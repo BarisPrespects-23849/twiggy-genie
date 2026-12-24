@@ -99,6 +99,7 @@ The body is `{"error": {"code", "message"}}`.
 | 422 | | Validation (empty or long text, a bad id) |
 | 429 | `RATE_LIMITED` | Over `CHAT_MESSAGES_PER_MINUTE` (default 20) for this user |
 | 503 | `UNAVAILABLE` | Chat is not running (server shutting down) |
+| 503 | `SERVER_BUSY` | Too many requests at once; this one waited 10 seconds and did nothing. Send it again after `Retry-After` |
 
 ## The event stream
 
