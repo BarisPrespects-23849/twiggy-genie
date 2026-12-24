@@ -44,7 +44,7 @@ from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
 from app.genie.routing import Policy, Reading, Router, is_refusal
 from app.genie.safety import foods_named, merge, scan, terms_for, weigh
-from app.genie.state import Conversation, Option, PendingAction, PendingApproval, PendingPreview
+from app.genie.state import Conversation, Limits, Option, PendingAction, PendingApproval, PendingPreview
 from app.genie.tools import declarations
 
 Line = list[Any]  # [dish_id, quantity, name, unit price] - JSON-friendly, so it can sit in persisted state
@@ -54,6 +54,7 @@ CANONICAL_ALLERGENS = frozenset({"peanut", "tree_nut", "dairy", "gluten", "soy",
 MAX_MESSAGE_CHARS = 1000
 MAX_ITEMS = 4  # different dishes in one message: 4 searches + 4 adds + preview fit the tool budget
 MAX_QUANTITY = 20  # the server's per-line maximum; more is asked about, never silently capped
+STRANDED = ("OUT_OF_DELIVERY_AREA", "RESTAURANT_CLOSED")  # the cart's restaurant can take no order at all
 APPROVAL_CODES = ("OVER_BUDGET_CONFIRMATION_REQUIRED", "HIGH_VALUE_CONFIRMATION_REQUIRED")
 STALE_CODES = (
     "CONFIRMATION_STALE", "CONFIRMATION_EXPIRED", "CONFIRMATION_NOT_FOUND", "CONFIRMATION_SUPERSEDED",
@@ -242,6 +243,12 @@ _T: dict[str, tuple[str, str]] = {
                        "{current} mein aapki pasand ke hisaab se {dish} nahi mila."),
     "cart_moved": ("Your cart changed since I asked, so I haven't replaced anything: it now has {lines}.",
                    "Mere poochne ke baad cart badal gaya, isliye maine kuch replace nahi kiya: ab usme "
+    "stranded": ("{current} can't take your order now: {reason}",
+                 "{current} abhi aapka order nahi le sakta: {reason}"),
+    "stranded_next": ("Your items are still in the cart. Tell me what you'd like from another restaurant "
+                      "and I'll ask before starting a new cart.",
+                      "Aapki cheezein abhi bhi cart mein hain. Batao kisi aur restaurant se kya chahiye; "
+                      "naya cart shuru karne se pehle main poochunga."),
                    "{lines} hai."),
     "switch": ("Your cart has items from {current}. Start a new cart with {what}? Your current items will be "
                "removed.",
@@ -443,6 +450,8 @@ _FACT_WORDS = re.compile(
 _ANY = re.compile(r"\b(?:any|some|something|options?|kuch|koi|ideas?)\b")
 _CHANGE_COUNT = re.compile(r"\b(?:double|dugna|dugni|half|aadha|more|another|less|fewer|aur|extra)\b", re.I)
 _DONT_KNOW = re.compile(
+# "I want something with egg" names an ingredient, not a dish: the choice is the user's.
+_SOMETHING = re.compile(r"\b(?:something|anything|kuch|koi)\b", re.I)
     r"\b(?:don't know|dont know|do not know|not sure|unsure|no idea|no clue|idk|dunno|can't say|"
     r"never found out|"
     r"(?:pata|maloom|yaad) nahi|nahi (?:pata|maloom))\b"
@@ -1043,9 +1052,11 @@ class Genie:
             await self._invalidate(
                 t, "A new restriction changes the order, so the earlier summary no longer applies."
             )
-        if not conv.cart_lines():
-            return
-        limits = conv.limits.cart_limits(conv.diet, conv.restrictions)
+        filled = bool(conv.cart_lines())
+        if filled:
+            limits = conv.limits.cart_limits(conv.diet, conv.restrictions)
+        else:  # an empty cart too: a button or another app may fill it before Genie does
+            limits = Limits().cart_limits(conv.diet, conv.restrictions)
         if not limits:
             return
         r = await self._call(t, "set_cart_limits", {"limits": limits}, "planner")
@@ -1057,6 +1068,7 @@ class Genie:
             if v.ok:
                 self._learn_cart(conv, v.data)
 
+        if r.ok and filled:
     async def _after_restriction(self, t: _Turn) -> str:
         """The message only stated a restriction: show what it means for the cart, without a model call."""
         conv = t.conv
@@ -1271,8 +1283,15 @@ class Genie:
         r = await self._call(t, "preview_order", {}, "planner")
         if not r.ok:
             self._clear_consent(conv)
-            msg = r.error.get("message", "The cart can't be checked out yet.")
-            return f"{prefix} {self._say(conv, 'cant_prepare', reason=msg)}".strip()
+            blocking = [str(b.get("message", "")) for b in r.error.get("blocking") or []]
+            msg = " ".join(blocking) or r.error.get("message", "The cart can't be checked out yet.")
+            # The change just made may have failed for the same reason: say it once.
+            parts = [prefix]
+            if msg not in prefix:
+                parts.append(self._say(conv, "cant_prepare", reason=msg))
+            if any(b.get("code") in STRANDED for b in r.error.get("blocking") or []):
+                parts.append(self._say(conv, "stranded_next"))
+            return " ".join(x for x in parts if x)
         d = r.data
         conv.preview = PendingPreview(
             confirmation_id=d["confirmation_id"],
@@ -1750,7 +1769,8 @@ class Genie:
             kind = "order_food"
         if kind in ("order_food", "unclear") and rd.browsing(text):
             return "question" if kind == "unclear" and not items else "browse"
-        if items and (kind == "unclear" or (kind in ("browse", "question") and rd.buying(text))):
+        buying = rd.buying(text) and not _SOMETHING.search(text)
+        if items and (kind == "unclear" or (kind in ("browse", "question") and buying)):
             return "order_food"
         if items and kind == "browse" and not text.strip().endswith("?") and not _ANY.search(text.lower()):
             counted = any(rd.quantity_for(text, i.dish) for i in items)  # "one veg pulao"
@@ -2032,6 +2052,8 @@ class Genie:
                 (it, hits) for it in items
                 if (hits := [x for x in conv.cart_lines() if refs.matches_request(x["name"], it["dish"])])
             ]  # fmt: skip
+        if self._stranded(conv):
+            return None  # that line can't be ordered; the dish may well be sold elsewhere
 
         if not in_cart():
             return None
@@ -2072,7 +2094,7 @@ class Genie:
     ) -> str:
         conv, original = t.conv, dict(args)
         qty = requested[0]["quantity"] if requested else 1
-        rid, away = self._cart_place(conv)[0], rd.elsewhere(t.said)
+        rid, away = None if self._stranded(conv) else self._cart_place(conv)[0], rd.elsewhere(t.said)
         here: list[Option] = []  # the same dish at the cart's own restaurant: it needs no new cart
         if rid and requested and not away and "restaurant_name" not in args:
             r = await self._search(t, args, here=True)
@@ -2161,6 +2183,13 @@ class Genie:
 
     async def _within_total(
         self, t: _Turn, args: dict[str, Any], here: list[Option], wanted: str, qty: int
+    @staticmethod
+    def _stranded(conv: Conversation) -> str:
+        """Why the cart's restaurant can't take any order now (the address moved to another city, or it
+        closed), in the server's words; "" when it can. Its menu is then no place to look first."""
+        blocking = ((conv.cart or {}).get("checkout") or {}).get("blocking") or []
+        return next((str(b["message"]) for b in blocking if b["code"] in STRANDED), "")
+
     ) -> tuple[list[Option], str]:
         """Those that keep the whole cart within the total the user stated, a cheaper portion of the same dish
         included. If none does: why. A new cart is never offered as the way around a limit."""
@@ -2528,7 +2557,9 @@ class Genie:
         question = self._say(
             conv, "switch", current=name or "another restaurant", what=self._lines_text(conv, lines)
         )
-        if t.missing_here:
+        if why := self._stranded(conv):
+            question = f"{self._say(conv, 'stranded', current=name, reason=why)} {question}"
+        elif t.missing_here:
             question = f"{self._say(conv, 'not_at_current', dish=t.missing_here, current=name)} {question}"
         data = {"lines": lines, "cart": self._cart_state(conv)}
         return await self._ask_action(t, "switch_restaurant", data, question)

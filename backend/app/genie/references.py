@@ -170,8 +170,15 @@ _STATEMENT_FILLER = {
 }  # fmt: skip
 
 
+# "I'm allergic to dairy, something spicy": the evidence for an allergy runs to the end of a list, so it may
+# include the request that follows. The allergy is applied either way; the request must not be forgotten.
+_THEN_A_REQUEST = re.compile(r"[,;.]\s*(?:and\s+|aur\s+)?(?:something|kuch)\s+\w")
+
+
 def only_restriction(message: str, evidence: list[str]) -> bool:
     """The message only states a restriction ("oh, I'm also allergic to soy"): nothing else to act on."""
+    if _THEN_A_REQUEST.search(message.lower()):
+        return False
     words = re.findall(r"[a-z']+", message.lower())
     used = {w for e in evidence for w in re.findall(r"[a-z']+", e.lower())}
     rest = [w for w in words if w not in used and w not in _STATEMENT_FILLER]

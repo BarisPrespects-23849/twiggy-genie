@@ -576,6 +576,19 @@ def test_moving_city_flags_items_as_out_of_delivery_area(client: TestClient) -> 
     assert r.status_code == 201
     c = cart(client, session)
     assert codes(c["checkout"]["blocking"]) == ["OUT_OF_DELIVERY_AREA"]
+    assert c["eta_minutes"] is None  # no "2632 min": it is never delivered there
+    assert codes(c["items"][0]["problems"]) == ["OUT_OF_DELIVERY_AREA"]
+
+
+def test_a_time_limit_adds_no_second_reason_in_another_city(client: TestClient) -> None:
+    session = signup(client, allergens=[])["token"]
+    add(client, session, D0001, constraints={"max_eta_minutes": 90})
+    client.post(
+        "/api/me/addresses?make_default=true",
+        json={"label": "Work", "line1": "1 Marine Drive", "city": "Mumbai"},
+        headers=auth(session),
+    )
+    assert codes(cart(client, session)["checkout"]["blocking"]) == ["OUT_OF_DELIVERY_AREA"]
 
 
 @pytest.mark.usefixtures("restore_catalogue")

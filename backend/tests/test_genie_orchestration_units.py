@@ -309,6 +309,9 @@ def test_hinglish_detection_address_requests_and_pure_restriction_statements() -
     assert not refs.wants_address_change("what's the delivery time?")
     assert refs.only_restriction("Oh, I'm also allergic to soy", ["allergic to soy"])
     assert not refs.only_restriction("I'm allergic to soy, show me noodles", ["allergic to soy"])
+    said = "I'm allergic to soy, something spicy"  # the evidence for a list runs on to the end
+    assert not refs.only_restriction(said, ["allergic to soy, something spicy"])
+    assert refs.only_restriction("I'm allergic to something", ["allergic to something"])
     assert refs.same_dish("Masala Dosa (Large)", "masala dosas") and not refs.same_dish(
         "Mysore Masala Dosa", "masala dosa"
     )

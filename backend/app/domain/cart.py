@@ -241,7 +241,7 @@ def dish_problems(policy: Policy, e: Evaluated) -> list[Problem]:
             out.append(
                 Problem("OUTSIDE_OPENING_HOURS", f"This restaurant is open {r.open_hours} (India time).")
             )
-        elif f.code == "MAX_ETA":
+        elif f.code == "MAX_ETA" and r.city == policy.shopper.city:
             out.append(
                 Problem(
                     "ETA_LIMIT_EXCEEDED",
@@ -492,9 +492,11 @@ def summarize(
     eta = None
     if ordered:
         r = ordered[0].restaurant
-        eta = eta_minutes(
-            [ln.dish.prep_minutes for ln in ordered], distance_km(shopper.lat, shopper.lng, r.lat, r.lng)
-        )
+        if r.city == shopper.city:  # a restaurant in another city never delivers: no time to give
+            eta = eta_minutes(
+                [ln.dish.prep_minutes for ln in ordered],
+                distance_km(shopper.lat, shopper.lng, r.lat, r.lng),
+            )
     return CartSummary(
         version=version,
         fingerprint=fingerprint(shopper, policy, constraints, ordered, total),
