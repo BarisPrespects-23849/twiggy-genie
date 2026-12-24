@@ -1,95 +1,102 @@
-# Sharing the model quota fairly: a proposal
+# Sharing the models' daily limits
 
-24 December 2026. For the two of us. **Not built.** It needs a decision, because it can refuse a judge something.
+24 December 2026. For the two of us. **Built, tested locally, not deployed.** It replaces the proposal of the same day.
 
 ## In short
 
-- Today **one account can use up everybody's model requests for the day in about an hour.** Nothing but the providers' own limits stops it.
-- I propose a ceiling of 150 model requests per person and day, and a reserve: the last 300 of the day are only for people who have used fewer
-  than 30. Normal use never meets either.
-- It touches only new free-text requests to Genie. Log-in, the buttons, the cart, checkout, orders, "yes", "2", "make it two" and the whole MCP server need no
-  model and go on, also when nothing is left.
-- The graders' tests connect their own agent to `/mcp`. They use none of our quota, so this can't cost a point there.
+- One account can use at most **150 model requests a day**. Before, one account could use up everybody's in about an hour.
+- The last **30% of each model's day** is kept for people who have used fewer than 30 requests today.
+- It concerns only new free-text requests to Genie. The buttons, the cart, "yes", "2", "make it two", checkout, tracking, cancelling, log-in, the evaluation token and
+  the whole MCP server need no model and go on, also when nothing is left.
+- The graders' tests connect their own agent to `/mcp` and use none of these requests. There is no exception for anybody, and none is needed.
+- The counts live in memory. **A restart or deployment sets them to zero.** The providers' own limits then still hold, so nothing can be billed on a free plan.
 
-## What there is now
+## The limits
 
-| Limit | Value | Where | Survives a restart |
+| Model | A minute | A day | The day starts | 30% kept | Setting |
+|---|---|---|---|---|---|
+| Gemini 3.5 Flash-Lite | 15 requests, 250,000 tokens | 500 requests | midnight in California: 13:30 in India, 12:30 in summer | the last 150 | `GENIE_MODEL_LIMITS` |
+| Gemini 3.1 Flash-Lite | 15 requests, 250,000 tokens | 500 requests, its own | the same | the last 150 | `GENIE_MODEL_LIMITS` |
+| Groq GPT-OSS 120B | 10 requests, 8,000 tokens | 100 requests and 200,000 tokens | any time: the last 24 hours count | the last 30, and the last 60,000 tokens | `GROQ_RPM`, `GROQ_TPM`, `GROQ_RPD`, `GROQ_TPD` |
+
+- **These are the account's limits as you read them, not promises.** If a dashboard shows other numbers, change the setting; no new code is needed:
+  `GENIE_MODEL_LIMITS={"gemini-3.5-flash-lite": {"rpd": 400}}`. An unknown model or a misspelt limit stops the start instead of being ignored.
+- Each model is counted alone. The two Gemini models are not one pool: Google sets limits per model.
+- Google documents its reset ("midnight Pacific time"). Groq doesn't, so for Groq the last 24 hours count. That is never too generous.
+- With our cautious estimate, Groq's tokens are used up after about 75 requests, before the 100 requests are. That is why the reserve also counts tokens. Without that, it would keep nothing there.
+
+| Who may use what | Setting | Value | 0 means |
 |---|---|---|---|
-| Messages per person | 20 a minute, no limit per day | `CHAT_MESSAGES_PER_MINUTE` | no |
-| Model requests per message | at most 4 | `Genie.max_model_calls` | not needed |
-| Gemini 3.5 Flash-Lite | 15 a minute, 500 a day | `Pacer`, before sending | no |
-| Gemini 3.1 Flash-Lite | 15 a minute, 500 a day | the same | no |
-| Groq GPT-OSS 120B | 10 a minute, 100 a day, 8,000 tokens a minute, 200,000 a day | the same | no |
-| The providers' own limits | as in their dashboards | their servers | yes |
+| The most per account and day, all models together | `GENIE_USER_DAILY_REQUESTS` | 150 | no limit |
+| The part of each model's day that is kept | `GENIE_RESERVE_SHARE` | 0.30 | nothing is kept |
+| Who may use it: accounts with fewer requests today | `GENIE_RESERVE_FOR_BELOW` | 30 | not allowed |
 
-- The daily figures are ours from December. Google shows the current ones only in AI Studio.
-- **Together about 1,000 requests a day, not 500** as our deployment plan said: when 3.5 is used up, 3.1 takes over with a quota of its own. Groq adds about 76.
-- Every request is counted before it is sent, retries and lost races included. The count is kept in memory, for a rolling 24 hours. A deployment starts it
-  again at zero; then the providers refuse, and Genie leaves that model out for an hour.
-- **Nothing is counted per person.** That is the gap.
+An account's day starts with Google's.
 
-**Measured with our own pacer and a simulated clock** (`Pacer`, no network, one person sending 20 messages a minute):
+## What counts
 
-| | Requests | Everything used up after |
-|---|---|---|
-| Gemini only | 500 + 500 | 56 minutes |
-| With Groq | 500 + 76 + 500 | 61 minutes |
+| | Counts |
+|---|---|
+| Every request sent to a provider: the first, a fallback, a retry, the second one of a race | yes |
+| Sent, but the answer came too late, or nobody needed it any more | yes |
+| A connection that failed | yes. It may have arrived, so we assume it did |
+| Refused by our own limits, no free slot, a model that is resting | no |
+| Given up while it waited for its slot | no |
+| Refused by our own adapter before anything was sent | no |
+| "yes", "2", "make it two", "checkout", "track my order", the buttons, MCP | no: they never ask a model |
 
-**What normal use needs.** In our second live run 130 messages needed 56 requests: 60% of the messages needed no model at all. Somebody who tries
-Genie thoroughly with 40 messages uses about 17 to 25.
+**Requests at the same moment.** Looking and reserving is one step under one lock, before anything is sent. 40 threads at once with 3 requests left send 3.
 
-## The proposal
+Pacing, the circuit breakers, the order of the models and the limit of 4 requests per message are unchanged.
 
-| Setting | Proposed | Meaning | 0 means |
-|---|---|---|---|
-| `GENIE_USER_DAILY_REQUESTS` | 150 | the most one account may use in 24 hours | no limit |
-| `GENIE_DAILY_REQUESTS` | 1,000 | what we plan to spend a day, all models together | no limit |
-| `GENIE_RESERVED_REQUESTS` | 300 | the last part of the day's requests, kept for people who have used little | no reserve |
-| `GENIE_RESERVED_SHARE` | 30 | how much "little" is | |
+## What a person sees
 
-How it works, before a message is read by a model:
+> You've used today's messages that need the language model, so I can't work out new requests in your own words until 13:30 IST tomorrow. Nothing was added or
+> ordered. You can still browse restaurants and change your cart in the app, and 'checkout', 'track my order' and 'cancel my order' work here as usual.
 
-1. Has this account used its 150? Then no model.
-2. Are fewer than 300 left today, and has this account used 30 or more? Then no model.
-3. Otherwise the turn may use what is left for it, at most the 4 requests it may use today. What was really sent is counted afterwards.
+- There are two more versions: the rest is kept for people who have used it less, and the day is used up for everybody. All three also exist in Hinglish.
+- A daily limit is named only if nothing else was in the way. If one of the models was merely overloaded, Genie says "in a minute", as before.
+- The cart and the conversation stay as they are.
+- **An order that waits for a yes:** "yes" goes on working, with every approval it needs. But if a *new free-text message* can't be read, it may have been a change, so the
+  order is no longer waiting, and "checkout" shows it again. That was already the rule when all models are down. Nothing is ever ordered on an unread message.
+- In the events it is the existing notice `MODEL_UNAVAILABLE`. The chat's contract didn't change.
 
-- **Where:** one small class beside `Pacer`, asked once per turn. The answer lowers the turn's own limit of 4 requests, which `agent.py` already checks before every request. An account runs one turn at a time (the database makes
-  sure), so it can't overtake its own count. Different accounts together can exceed the plan by a few requests; the providers' limits still hold.
-- **What the person sees:** "You've used today's messages that need the language model; there are more at 14:20. Your cart is saved: the buttons, 'yes', 'checkout' and
-  'track my order' still work." Not an error, and no provider's name. In the events it is the existing check `MODEL_UNAVAILABLE`, so the chat contract
-  stays as it is.
-- **A waiting order:** exactly as today when no model answers. The unread message sets the open question aside, and "checkout" shows it again. Nothing is ever placed on an unread message.
-- **Where it is counted:** in memory, like all our other limits, because there is one process. That needs **no migration**. The price: a deployment or a crash
-  gives everybody a new allowance. A table would survive that, but means a second migration and new grants just before going live. Not worth it.
-- **Log:** one line a day per limit reached, with counts and without names.
+## After a restart
+
+| | |
+|---|---|
+| Where the counts are | in the memory of the one server process, like all our other limits |
+| A restart, crash or deployment | every account and every model starts at zero |
+| If a provider's day was already used up | its first refusal is noticed, that model rests for an hour, and the person gets the same explanation |
+| The worst case | an account can use another 150, and the reserve isn't exact until the next day. The providers' limits can't be passed |
+| Two processes for a moment, during a deployment | each counts for itself |
+
+**The alternative that survives a restart** is one table, `model_requests (day, model, user_id, requests, tokens)`, with one upsert before each request: a second migration, its
+grant, and a statement more for every request. **I recommend against it now.** It would change the reviewed Neon step just before going live, and it protects against little: we
+restart seldom, and a new account gets around a personal limit more easily than a restart does.
 
 ## What it means for the judging
 
-| Who | Needs | Effect |
-|---|---|---|
-| Hidden tests on `/mcp` | 0 of our requests | none |
-| A judge with an own account | 17 to 25 for 40 messages | none; about 350 such messages a day |
-| Several judges on one of our three test logins | they share 150 | about six thorough sessions a day on each login. After that Genie refuses new free text there; the README should then point to the sign-up |
-| The walkthrough | about 50 with rehearsal | none, with an own account |
-| Somebody who wants to use it all up | 150 per account, then 30 | about 15 accounts are needed instead of one |
+A person who tries Genie thoroughly with 40 messages uses about 17 to 25 requests (measured in our second live run: 56 requests for 130 messages).
 
-**Where a limit would hurt.** A small one, such as the 60 I suggested before, would stop the third judge on a shared login. That is the case to avoid, and why I
-now propose 150 with a reserve instead.
+| Who | Effect |
+|---|---|
+| Hidden tests on `/mcp` | none |
+| A judge with an own account | none |
+| Several judges on one test login | they share its 150: about six thorough sessions a day. After that they need another login or a sign-up; the README should say so |
+| Somebody who wants to use everything up | needs many accounts instead of one |
 
-**What it can't do.** Sign-up is free, so somebody can make more accounts. The reserve slows that down: near the end each new account gets 30. A limit on sign-ups
-per address and day would help more, but could shut out judges who share an office connection. I would leave it out, look at the use once a day, and act if
-it happens.
+**What it can't do.** Sign-up is free, so somebody can make more accounts, and each new one may use 30 requests of the reserve. A limit on sign-ups per address and day would
+help, but could shut out judges who share an office connection. Better to look at the use once a day.
 
-## Check of "everything else goes on"
+## In Railway's log
 
-Already covered by tests that run with every model failing or used up: `test_every_model_down_degrades_and_keeps_the_cart`,
-`test_all_providers_down_keeps_everything_and_simple_steps_work`, `test_both_models_down_degrades_but_deterministic_turns_work`,
-`test_the_fallback_is_not_waited_for_when_its_quota_is_used_up`. Log-in, the cart, orders and `/mcp` never call a model: only the chat's own route
-imports anything from Genie.
+`genie reading: {… 'skipped': {'gemini-3.5-flash-lite': 'reserved'}}`. The reasons are `personal_limit`, `reserved` and `quota_exhausted`. The line names no person.
 
-## Work
+## Where it is
 
-About 80 lines and a dozen tests (both limits, the reserve, a 24-hour window on a simulated clock, a yes and the MCP tools with nothing left, both languages). No contract,
-database or web app change. All four settings can be changed on Railway without new code, and all at 0 is today's behaviour.
+`Shares` and `Pacer` in [pacing.py](../backend/app/genie/pacing.py), the settings in [config.py](../backend/app/genie/config.py), the replies in
+[agent.py](../backend/app/genie/agent.py). Tests: [test_model_budget.py](../backend/tests/test_model_budget.py) (limits, races, resets, restart) and
+[test_model_budget_turns.py](../backend/tests/test_model_budget_turns.py) (replies, ordering without a model, MCP).
 
-**Decision needed:** build it with these numbers, with others, or leave it out and look at the use every day.
+Read on 24 December 2026: [Google's rate limits](https://aistudio.google.com/docs/rate-limits), [Groq's rate limits](https://console.groq.com/docs/rate-limits).

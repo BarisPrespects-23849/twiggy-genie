@@ -152,6 +152,10 @@ Model trouble (overload, timeouts, a refusal) arrives as an `agent.activity` not
 never names the model or the reason. It can also appear in a turn that then succeeds with another model, so
 show it only as a trace row.
 
+**Daily limits.** The same notice comes when the person, or everybody, has used up the day's model requests. The
+reply then names the limit and when it ends, and says what still works. There is no other event or status code for
+it ([model-budget.md](model-budget.md)).
+
 **Waiting.** While Genie waits for a model, it sends `agent.activity` with `kind: "progress"` and
 `details: {"stage": "waiting"}` every 5 seconds. These are real: a turn that isn't waiting sends none.
 

@@ -666,7 +666,7 @@ Phase 4B built the parts that the Phase 4C orchestrator (next section) drives. A
   - A claimed pre-approval sets `claims_preapproval` and grants nothing: the schema has no field that could mean consent.
   - The prompt carries only diet, allergens, city, budget and cart dish names.
 - **`pacing.py` and `telemetry.py`:**
-  - Requests per minute, tokens per minute and a rolling day are paced per model.
+  - Requests per minute, tokens per minute and the day's limits are kept per model. Google's day starts at midnight in California, as documented; Groq's is the last 24 hours.
   - A persistent ledger enforces an absolute request budget across restarts, counting retries.
   - Telemetry records tokens (thinking included), latency, outcome and the estimated paid cost, never prompt or response text.
 
@@ -1085,6 +1085,16 @@ flowchart TD
 
 **The same rules for every provider.** Whoever answers, the answer goes through `parse`, `_check_intent`, `ToolGuard` and the MCP server. Neither provider ever receives a confirmation id, an approval token or a credential.
 
+### Sharing the daily limits between people
+
+`Shares` in `pacing.py`; numbers, effects and settings in [docs/model-budget.md](docs/model-budget.md).
+
+- **Two rules, checked in the same locked step that reserves the slot:** an account may use 150 model requests a day, and the last 30% of each model's day is only for accounts that have used fewer than 30. For Groq the reserve also holds for tokens, because its tokens run out before its requests.
+- **What counts** is what was sent: fallbacks, retries, both requests of a race, late and unwanted answers. What was refused or given up before sending costs nothing (`ProviderError.sent`, `give_back`).
+- **Where:** only the chat app passes a person (`LLMRequest.user`, never sent to a provider). `/mcp`, REST and the evaluation token don't know this code; a test checks it.
+- **At the limit** the turn goes on without a model. `_without_model` names the limit and the time it ends, but only if nothing else was in the way. Consent, approvals, checkout, tracking and cancelling are deterministic and unchanged. A message nobody could read still sets a waiting order aside.
+- **In memory.** A restart starts at zero; the provider's own refusal then rests the model for an hour, and Genie gives the same explanation. A table would survive restarts, for one more migration and a statement per request: not worth it for one process that is rarely restarted.
+
 ### An allergy nobody can name
 
 "Something I ate here gave me hives", and the user doesn't know what it was. No dish can be checked for that.
@@ -1104,7 +1114,7 @@ The token check of a chat stream used to keep its connection until the stream en
 
 - A request that was sent can't be recalled. Its thread ends with the time limit, and it counts against the quota.
 - With Gemini down, Groq's free limits cover about 2 messages a minute for all users together. Beyond that, Genie falls back to the rules.
-- Circuits and caps live in one process, which fits our single worker.
+- Circuits, caps and the counts per person live in one process, which fits our single worker. A new account has a new allowance.
 - A refusal that isn't in English is not recognised as one unless the provider marks it. It counts as an unusable answer, and the next model is asked.
 - The 8 and 15 seconds come from one day of measurements.
 
@@ -1188,6 +1198,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
 | Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |
 | The web server signs the visitor's address for log-in limits | trust a header from Vercel's address range; send the shared secret itself | Vercel's addresses are shared by all its customers; a signature shows nothing reusable in logs and is worth nothing for another path or later |
+| Counts of model requests in memory | a table with one upsert per request | No second migration just before going live; the providers' limits hold after a restart, and nothing can be billed on a free plan |
 | Chat turns as background tasks with persisted events | run the turn inside the HTTP request | A dropped connection or closed tab must never cancel a mutation halfway; reconnecting reads the same log |
 | One running turn per user (partial unique index) | per-conversation locks | The cart is per user; two conversations acting at once could each confirm against a cart the other changed |
 | Per-turn `genie` token, MCP only, revoked at turn end | reuse the user's session or a long-lived MCP token | Genie gets exactly MCP powers for one turn; nothing reusable exists in the browser, events or prompts |
