@@ -100,7 +100,7 @@ with the new schema; only its own readiness check objects. It doesn't have `/sta
 1. Full secret scan of the history once more: `scripts/secret_scan.sh --history`.
 2. `git push origin main`. No force, no rewriting. `origin/main` is an ancestor, so it is a plain fast-forward.
 3. Look at Railway: nothing may be deploying.
-4. Wait for four green jobs: lint, test, image, secrets. The test job must say "Installed and verified: twiggy_genie_v1/" and **1,899 passed**. The image job starts the
+4. Wait for four green jobs: lint, test, image, secrets. The test job must say "Installed and verified: twiggy_genie_v1/" and **1,898 passed, 1 skipped** (the one that replays our private live answers, which GitHub doesn't have). The image job starts the
    real container and checks that `/startup` stays closed without a catalogue.
 
 The web app has no CI job yet; its checks ran only on this machine. A job with types, lint, unit tests and `build:check` is a small addition.
@@ -213,7 +213,7 @@ no "X-Twiggy-Visitor ignored".
 |---|---|
 | The new build doesn't pass `/startup` | Nothing to do: the old one goes on serving. The log of the failed deployment says "not started up yet" and names the check: `schema` = migration, `access` = grants |
 | The new build is live but faulty | **First** Healthcheck Path → `/health` with Alt + Deploy, **then** Deployments → the one from Phase 1 → Rollback, then look into its details. Railway's pages agree that a rollback brings back image and variables, but not on the other settings, and the old build has no `/startup`: checked there it would be restarted again and again. The new schema stays. Hobby keeps an old image for **72 hours**; after that "Redeploy" builds `81e6c9d` again |
-| Old build live again for longer | It is checked at `/health`, so Neon is awake: 6 hours a day |
+| Old build live again for longer | It is checked at `/health`, so Neon is awake all the time: 6 compute-unit hours a day |
 | The database is gone | Look at Neon first: are the month's hours used up? `/ready` names it; the server recovers by itself. If Railway has given up restarting: Redeploy |
 | Only the chat misbehaves | `GENIE_LLM_ENABLED=false` and deploy. Everything else goes on |
 | The web app is faulty | Vercel → Instant Rollback |
