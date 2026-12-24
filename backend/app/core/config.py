@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # "fast" lowers Argon2 cost so the test suite stays quick. Refused in production.
     password_hash_profile: Literal["default", "fast"] = "default"  # noqa: S105 - a mode name, not a secret
 
+    # Shared with the web app's server (its TWIGGY_PROXY_SECRET), which signs the visitor's address with it
+    # for log-in and sign-up (app/core/visitor.py). Unset: no such address is ever believed.
+    web_proxy_secret: SecretStr | None = None
+
     @model_validator(mode="after")
     def _production_guards(self) -> "Settings":
         if self.app_env == "production" and self.password_hash_profile != "default":  # noqa: S105

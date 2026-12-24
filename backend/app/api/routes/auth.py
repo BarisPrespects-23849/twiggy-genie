@@ -1,13 +1,13 @@
 from fastapi import APIRouter, Depends, Response
 
 from app.api.deps import DB, AppSettings, CurrentPrincipal, PasswordHasher
-from app.core.ratelimit import rate_limited
+from app.core.ratelimit import rate_limited, visitor_ip
 from app.schemas.user import LoginIn, SessionOut, SignupIn
 from app.services import auth as auth_service
 from app.services.profile import get_me
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-_limited = [Depends(rate_limited("auth", "auth_rate_limit_per_minute"))]
+_limited = [Depends(rate_limited("auth", "auth_rate_limit_per_minute", visitor_ip))]
 
 
 @router.post("/signup", status_code=201, response_model=SessionOut, dependencies=_limited)

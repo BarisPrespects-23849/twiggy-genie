@@ -12,6 +12,7 @@ from collections.abc import Callable
 from fastapi import Request
 
 from app.core.errors import AppError
+from app.core.visitor import address_group, signed_visitor
 
 
 class RateLimiter:
@@ -48,10 +49,18 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def rate_limited(bucket: str, setting: str) -> Callable[[Request], None]:
+def visitor_ip(request: Request) -> str:
+    """For log-in and sign-up, which people reach through our web server: the visitor's address if that
+    server signed it, otherwise the caller's own, exactly as for everybody else."""
+    return address_group(signed_visitor(request) or client_ip(request))
+
+
+def rate_limited(
+    bucket: str, setting: str, address: Callable[[Request], str] = client_ip
+) -> Callable[[Request], None]:
     def dependency(request: Request) -> None:
         limit = getattr(request.app.state.settings, setting)
-        if not request.app.state.rate_limiter.allow(f"{bucket}:{client_ip(request)}", limit):
+        if not request.app.state.rate_limiter.allow(f"{bucket}:{address(request)}", limit):
             raise AppError(429, "RATE_LIMITED", "Too many requests. Try again in a minute.")
 
     return dependency

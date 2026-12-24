@@ -7,6 +7,7 @@ live here rather than in a Settings validator.)
 
 from app.core.config import Settings
 from app.core.dburl import LOCAL_HOSTS, is_local_database, sslmode
+from app.core.visitor import MIN_SECRET
 
 SECURE_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 
@@ -44,6 +45,9 @@ def production_problems(settings: Settings) -> list[str]:
         )
     if "*" in settings.cors_origin_list:
         problems.append("CORS_ORIGINS must list origins explicitly, not '*'.")
+    secret = settings.web_proxy_secret
+    if secret is not None and secret.get_secret_value() and len(secret.get_secret_value()) < MIN_SECRET:
+        problems.append(f"WEB_PROXY_SECRET must have at least {MIN_SECRET} random characters.")
     if settings.allow_remote_database:
         problems.append("ALLOW_REMOTE_DATABASE is a development override; remove it in production.")
     return problems
