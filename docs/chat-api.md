@@ -64,6 +64,10 @@ the local server with a scripted model.
 `awaiting_reply_to`, `last_order_id`), `restrictions` and `diet`. To restore a page: load the detail, render
 the messages, and if `running_turn_id` is set, open `GET …/events?after=<last_seq you rendered>`.
 
+`awaiting_reply_to` is the question that can be answered **now**. It is null once an answer would no longer count: the cart, the profile or
+the address changed since, another conversation ran, or the price expired. The stored events still show the question, so compare its
+`prompt_id` with this field before you offer buttons, and read it again while an order waits. "checkout" brings the order back.
+
 ### Sending a message
 
 ```http
@@ -133,7 +137,7 @@ until the end or replayed as fake progress: a reconnect gets the stored events f
 | `results.dishes` | `MenuResults` | One restaurant's safe menu; `hidden_for_safety` counts what was filtered |
 | `results.comparison` | `ComparisonResult` | Numbered options to choose from, with `cheapest`, `fastest` and `mildest` badges |
 | `clarification.requested` | `{question, kind, prompt_id}` | Highlights that Genie is asking, not acting. `kind: "raise_limit"`: a plain yes with this `prompt_id` raises the user's spending limit; nothing else in the chat can |
-| `cart.updated` | `CartSnapshot` | The live cart panel (animate the change). `problems` on a line block checkout |
+| `cart.updated` | `CartSnapshot` | The live cart panel (animate the change). `problems` on a line block checkout. It also comes when Genie only read the cart, because it had changed outside this conversation: not every one means that something was added. `eta_minutes` is null for a restaurant in another city |
 | `checkout.preview` | `CheckoutSummary` | Order summary card. It never carries the confirmation id |
 | `confirmation.requested` | `ConfirmationAction` | Yes / No buttons |
 | `approval.requested` | `ApprovalRequest` | One spending gate (`step` of `of`), with the server's own question |

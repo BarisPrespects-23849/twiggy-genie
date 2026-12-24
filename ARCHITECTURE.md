@@ -573,7 +573,7 @@ scripts/interop.py ──┬── InspectorClient: mcp-inspector --cli (TypeScr
 ## Development database guard
 
 `backend/.env` holds the Neon URL, because migrations and the Neon smoke test need it. In Phase 3A a manual probe server therefore wrote one test user to Neon. Since 3B, `create_app()` calls `core/dbguard.check_database_target` before creating the engine:
-- outside `APP_ENV=production`, a database host that is not `localhost`, `127.0.0.1`, `::1` or a Unix socket is refused (libpq's `?host=` is honoured);
+- outside `APP_ENV=production`, a database host that is not `localhost`, `127.0.0.1`, `::1` or a Unix socket is refused. Every place counts from which libpq takes a server: `host` (also several), `hostaddr`, a service name, and `PGHOST`, `PGHOSTADDR` and `PGSERVICE`;
 - the error names only the host, never credentials;
 - a deliberate remote run sets `ALLOW_REMOTE_DATABASE=true` for that command.
 
@@ -599,11 +599,12 @@ client ──HTTPS──▶ Railway edge (TLS, X-Forwarded-Proto, X-Real-IP, Hos
 
 The checks report problems by name and never echo values. Pydantic validation errors embed the raw input, which is why these checks are not `Settings` validators.
 
-**Readiness.** `/ready` compares `alembic_version` with the head revision shipped in the image and checks that the catalogue is non-empty. Railway activates a deployment only when it returns 200, and keeps checking afterwards. There is deliberately no pre-deploy migration: schema changes to Neon stay a reviewed, manual step. A pending migration therefore blocks the deploy instead of being applied blindly.
+**Readiness.** `/ready` compares `alembic_version` with the head revision shipped in the image and checks that the catalogue is non-empty and that the runtime role may read `chat_restrictions`, which every search and cart needs: a migration without its grants gets no traffic either. Railway activates a deployment only when it returns 200, and keeps checking afterwards. There is deliberately no pre-deploy migration: schema changes to Neon stay a reviewed, manual step. A pending migration therefore blocks the deploy instead of being applied blindly.
 
 **Behind the proxy.**
 - `--proxy-headers` makes the scheme `https`, which is checked: a redirect's `Location` uses https.
 - Rate limits key on `X-Real-IP` when running on Railway (`CLIENT_IP_HEADER` overrides it). `X-Forwarded-For` is never used for this, because a client can prepend values to it.
+- People reach log-in and sign-up through the web app's server, so for these two the server names the visitor in `X-Twiggy-Visitor`, signed with HMAC-SHA256 over time, method, path and address (`app/core/visitor.py`, secret `WEB_PROXY_SECRET`). A header that is missing, wrong, older than 60 s or for another path is ignored and `X-Real-IP` counts. It only chooses which limit counts. `/api/eval/token` and `/mcp` never look at it. Details: [docs/frontend-plan.md](docs/frontend-plan.md), "Log-in limits per visitor".
 - `/mcp` keeps DNS-rebinding protection. Its Host allowlist gets `RAILWAY_PUBLIC_DOMAIN` (and `:*`) automatically, plus any custom domain from `MCP_ALLOWED_HOSTS`. Origin is checked only when present; non-browser MCP clients send none. The Origin allowlist is localhost-only, so a browser page on any other origin, including the deployment's own, gets 403 (verified live). That is deliberate: no page is served from the API host, and Genie calls `/mcp` from its backend.
 - One worker and one replica, because the rate limiter is in-process.
 - Railway closes idle HTTP/1.1 keep-alive connections after 60 s and caps a request at 15 minutes. JSON-response mode means MCP requests never hold a stream open.
@@ -842,7 +843,7 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 ### Known limitations
 
 - **Live model behaviour is unmeasured.** Every 4C and 4C.1 result uses mock models. Extraction quality, open answers and Hinglish phrasing by a real model are untested.
-- **Server-side scope of chat restrictions.** Cart limits set by `set_cart_limits` are enforced on adds, replacements, preview and placement, but `search_restaurants` and `get_menu` do not apply them automatically; the caller passes them (Genie always does). A grader's agent that forgets gets unsafe dishes *listed*, but cannot add or check out with them.
+- **Limits an agent sets on the cart.** Cart limits set by `set_cart_limits` are enforced on adds, replacements, preview and placement, but `search_restaurants` and `get_menu` do not apply them automatically; the caller passes them (Genie always does). A grader's agent that forgets gets unsafe dishes *listed*, but cannot add or check out with them. What the user told *Genie* is different: it is part of the floor everywhere ("Scope of chat restrictions").
 - **Reply ids are optional** in the engine unless `strict_replies=True`. The web chat API (4D) always runs strict.
 - **Server summaries are English and sometimes technical** ("Relaxing one preference would help: maximum price (15 match)…"), also inside Hinglish replies.
 - **With every model down**, only the deterministic actions work; a new dish request cannot be understood.
@@ -912,11 +913,13 @@ The browser authenticates with its session token. For each turn the runner mints
 ### Consent across conversations and devices
 
 - One running turn per user means two devices cannot both act at once; the second gets 409 or finds nothing to confirm.
-- **Resync**: if the previous turn of a conversation was interrupted, or another of the user's conversations ran since this one's last turn, the next turn re-reads the cart (`view_cart`) and drops any pending preview, approval or destructive choice. A later "yes" gets a fresh preview, never a placement. A yes in conversation B therefore cannot approve conversation A's order.
+- **Resync**: a turn starts by comparing what the conversation last saw with what is true now: the cart's version, the profile and the delivery address (one query, `_outside()` in `services/conversations.py`). If any of them changed, the previous turn was interrupted, or another of the user's conversations ran since, the turn re-reads the cart (`view_cart`) and drops any pending preview, approval or destructive choice. A later "yes" gets a fresh preview, never a placement. A yes in conversation B therefore cannot approve conversation A's order.
 - Deleting a conversation deletes its secrets; it is refused while a turn is running.
 - Strict reply ids: the web API runs Genie with `strict_replies=True`, so a yes without the current `prompt_id` never places.
 
 ### Scope of chat restrictions
+
+`load_shopper()` reads `chat_restrictions` together with the profile, in the same query, and `with_restrictions()` (`domain/policy.py`) puts them on top, tighten-only. Search, menus, the cart, previews, placement and the MCP tools all start there, so none of them can miss a restriction. Until 24 December the copy that Genie puts on the cart was the only link: if that one call was lost, a button or an agent could add the dish, and for a diet Genie itself could order it (`tests/test_chat_restrictions_floor.py`). The copy stays, because it takes effect within the running turn, before the turn is saved. An agent without a chat, such as a grader's evaluation user, has no such row and sees no difference.
 
 A restriction stated in any chat ("I'm allergic to sesame") is stored per **user** in `chat_restrictions` and inherited by every conversation at its next turn, which applies it with `set_cart_limits` on the server (tighten only). The **profile is never changed**; the cart is shared by all conversations, so the cart limits are shared too. `DELETE /api/chat/restrictions` (session only) ends the named ones everywhere: `allergen=…` (repeatable), `diet=true`, or `all=true` for every chat allergen and the chat diet. The same items are released from the cart; spending, delivery-time and spice limits are never touched by it. Allergies stated in chat therefore last until the user clears them, in every chat, instead of silently expiring with a conversation, and deleting a conversation does not clear them.
 
@@ -947,7 +950,7 @@ Why agents may drop time and spice limits but not money or safety (team decision
 
 ### Bounded context
 
-`Conversation.compact()` runs before every save: the last 300 seen dishes, 100 restaurants, 100 authorised dish ids, 8 transcript lines and 20 processed message ids. Restrictions, diet, limits, the cart, pending preview, approval, action and multi-dish queue and the last order are never trimmed. The profile is re-read when it is older than 5 minutes.
+`Conversation.compact()` runs before every save: the last 300 seen dishes, 100 restaurants, 100 authorised dish ids, 8 transcript lines and 20 processed message ids. Restrictions, diet, limits, the cart, pending preview, approval, action and multi-dish queue and the last order are never trimmed. The profile is re-read when it or the address changed (until Phase 5B.1 it was kept for up to 5 minutes, which let a chat work with an old city or allergy list).
 
 ### Limits
 
@@ -1176,6 +1179,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | No pre-deploy migration; `/ready` blocks a schema mismatch | migrate on every deploy | Neon migrations stay a reviewed step; a wrong schema can never serve traffic |
 | Runtime role created with SQL, owner only for migrations | the Neon owner role everywhere | A compromised app cannot alter the schema, the catalogue or the order history |
 | Rate limits keyed on `X-Real-IP` on Railway | `X-Forwarded-For` | Railway documents `X-Real-IP` as the client IP; a client can prepend to `X-Forwarded-For` |
+| The web server signs the visitor's address for log-in limits | trust a header from Vercel's address range; send the shared secret itself | Vercel's addresses are shared by all its customers; a signature shows nothing reusable in logs and is worth nothing for another path or later |
 | Chat turns as background tasks with persisted events | run the turn inside the HTTP request | A dropped connection or closed tab must never cancel a mutation halfway; reconnecting reads the same log |
 | One running turn per user (partial unique index) | per-conversation locks | The cart is per user; two conversations acting at once could each confirm against a cart the other changed |
 | Per-turn `genie` token, MCP only, revoked at turn end | reuse the user's session or a long-lived MCP token | Genie gets exactly MCP powers for one turn; nothing reusable exists in the browser, events or prompts |

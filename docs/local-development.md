@@ -80,6 +80,7 @@ Orders move three times faster than life (`--sim-speed`). Cancel within the firs
 
 ```bash
 cd frontend
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/../.tools/ms-playwright"   # once: npm run e2e needs `playwright install chromium-headless-shell`
 npm run typecheck && npm run lint && npm test && npm run fixtures:check
 npm run build:check      # production build; fails if it holds sample data or a prototype route
 npm run e2e:live         # the real app and backend, on ports 3200 and 8020 with the database twiggy_web_test

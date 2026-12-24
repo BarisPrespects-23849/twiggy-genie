@@ -33,7 +33,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Corrections after the benchmark (Phase 4E.3B): reported text, browsing versus ordering, cart edits, described reactions | ✅ Built and tested offline ([below](#phase-4e3b-corrections-after-the-groq-benchmark-offline-only)). The changed prompt has not been measured with a real model |
 | Automatic provider routing (Phase 4E.4): Groq when Gemini is slow or down, at most 15 s per message, circuit breakers | ✅ Built, **off by default** ([below](#phase-4e4-provider-routing-offline-only)), and checked live with 21 requests ([below](#phase-4e4b-live-check-of-the-routing-2026-12-23)) |
 | Final Phase 4 corrections: one more dish goes into the current cart, unusual allergy warnings are never passed over | ✅ Built and tested offline ([below](#final-phase-4-corrections-offline-only)). Not run with a real model |
-| Genie web app (Next.js) | ⏳ Next (Phase 5) |
+| Genie web app (Next.js), Phases 5A and 5B: accounts, streaming chat, cart, approvals, orders, preferences on the real API; session token in an HttpOnly cookie | ✅ Works **locally** with a scripted model ([docs/local-development.md](docs/local-development.md)). Not deployed, and not yet run with a real model |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) |
@@ -273,7 +273,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-1,681 tests pass (2026-12-23), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 950 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+1,892 tests pass (2026-12-24), 32 of them added before the web app was committed (what was said in a chat binds the server everywhere; the smoke test and the database guard; `/ready` and the grants), 179 with the web app (log-in limits per visitor; what changes outside a conversation; the six cities; diet and allergies on every way in), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 950 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -526,7 +526,7 @@ Checked against Railway's docs on 2026-12-21:
 
 **Endpoints for the platform**
 - `GET /health`: liveness (the database answers).
-- `GET /ready`: readiness. It returns 200 only if the database answers, its schema is at the migration head this build expects, and the catalogue is seeded. Otherwise it returns 503 with named checks, so a deploy with a pending migration never takes traffic. Migrations are never run at start-up.
+- `GET /ready`: readiness. It returns 200 only if the database answers, its schema is at the migration head this build expects, the runtime role has its grants, and the catalogue is seeded. Otherwise it returns 503 with named checks, so a deploy with a pending migration or missing grants never takes traffic. Railway goes on calling it after the deployment. Migrations are never run at start-up.
 
 **Production start-up checks** (`app/core/deploy.py`). With `APP_ENV=production` (the image default), the app refuses to start if:
 - the database is local;
@@ -543,7 +543,8 @@ The messages name the problem, never the value.
 |---|---|---|
 | `DATABASE_URL` | Neon **pooled** URL of the `twiggy_app` role (below), with `sslmode=require` | Mark it **sealed** in Railway |
 | `APP_ENV` | `production` | Already the image default; setting it makes it explicit |
-| `CORS_ORIGINS` | the Genie web origin, e.g. `https://genie.example.com` | Explicit origins only; leave the default until the frontend exists |
+| `CORS_ORIGINS` | leave unset | The web app's server calls the API, not the browser. Set explicit origins only for another browser app |
+| `WEB_PROXY_SECRET` | the same random value as the web app's `TWIGGY_PROXY_SECRET`; at least 32 characters (`openssl rand -base64 48`) | Mark it **sealed**. Needed once the web app is deployed: it lets the app's server name each visitor, signed, so that visitors don't share one log-in limit. A shorter value stops the start |
 | `MCP_ALLOWED_HOSTS` | only for a custom domain: `api.example.com,api.example.com:*` | `RAILWAY_PUBLIC_DOMAIN` (set by Railway) is added automatically |
 | `SIM_SPEED`, `EVAL_TOKEN_ENABLED`, rate limits | optional | Defaults: `1`, `true`, 20/min and 120/min per client IP |
 | `GENIE_LLM_ENABLED`, `GEMINI_API_KEY` | optional | Genie uses a model only when both are set (default off: deterministic replies only). Mark the key **sealed** |
@@ -552,6 +553,22 @@ The messages name the problem, never the value.
 | `GENIE_MCP_URL` | optional | Where Genie calls `/mcp` in-process; default `http://127.0.0.1:8000/mcp`. A custom `MCP_ALLOWED_HOSTS` must keep `127.0.0.1:*` |
 
 Do **not** set `PORT` (Railway injects it), `DATABASE_URL_DIRECT` (migrations are not run from Railway) or `ALLOW_REMOTE_DATABASE`.
+
+### The web app's variables (prepared, not deployed)
+
+The web app runs on its own host (planned: Vercel, Singapore). All four are server-only, and without them it answers nothing.
+
+| Variable | Value |
+|---|---|
+| `TWIGGY_API_URL` | the Railway origin, https, without a path |
+| `TWIGGY_APP_ORIGIN` | the app's own origin, https, exactly as in the browser |
+| `TWIGGY_CLIENT_IP_HEADER` | `x-forwarded-for` on Vercel, `x-real-ip` on Railway |
+| `TWIGGY_PROXY_SECRET` | the value of `WEB_PROXY_SECRET`. Mark it sensitive; never give it a `NEXT_PUBLIC_` name |
+
+- **Order:** set `WEB_PROXY_SECRET` on Railway first, then deploy the web app. Until both agree, visitors share one limit; nothing else fails.
+- **Changing the secret:** replace it on both hosts. In between, visitors share one limit.
+- **Check after the deployment:** 21 wrong log-ins from one connection end in 429. A log-in from another connection (a phone without Wi-Fi) still works. The backend's log has no line "X-Twiggy-Visitor ignored", and the app's log none with "No single visitor address".
+- **Another proxy in front of Vercel** would make its address the visitor's. Then this setting has to change first.
 
 ### Least-privilege database role
 
@@ -577,7 +594,7 @@ Migrations and the seed keep using the owner, from a workstation, after review (
 
 **Fixed on the live server (2026-12-22):** a cart reset used to drop an allergy or diet stated for that cart (never the profile's). Hotfix `81e6c9d` is deployed and verified; the record and the plan for merging it into Phase 4 are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
 
-**Phase 4D needs this before its deploy** (not done yet): review and apply migration `d1b8069b199c` (four conversation tables, plus `genie` in the token-kind CHECK) as the owner, re-apply `deploy/app_role_grants.sql`, then redeploy. The grants were verified locally: `tests/test_conversation_store.py` creates a temporary role from the script, runs the whole conversation lifecycle as that role (the delete cascades as the table owner) and checks that direct deletes from events and restrictions are refused.
+**The next deployment follows [docs/deployment-plan.md](docs/deployment-plan.md), in that order** (not done yet). It includes migration `d1b8069b199c` (four conversation tables, plus `genie` in the token-kind CHECK) and `deploy/app_role_grants.sql`. Applying the migration while the live build is still checked at `/ready` would make Railway restart it again and again. The grants were verified locally: `tests/test_conversation_store.py` creates a temporary role from the script, runs the whole conversation lifecycle as that role (the delete cascades as the table owner) and checks that direct deletes from events and restrictions are refused.
 
 ### Railway, step by step
 
@@ -639,7 +656,7 @@ Remaining risks:
 
 ## Test logins
 
-For the API and MCP, use an eval token from the live server (see "Get a test token"); no account is needed. Web-app logins will be listed here once the Genie frontend exists.
+For the API and MCP, use an eval token from the live server (see "Get a test token"); no account is needed. The web app runs locally so far: create an account on its sign-up page ([docs/local-development.md](docs/local-development.md)). Logins for the live app will be listed here once it is deployed.
 
 ## Eval results
 
@@ -945,6 +962,11 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-23 | 4E.4: provider routing | Wrote the router, circuit breakers, shared quotas and time limits, the rules for an allergy nobody can name, and 130 tests. Checked the tests by breaking the code on purpose in 22 ways. Found and fixed the bug that let 10 open chats stop the API. Wrote the live verification plan. | The team chose the models, the 8 and 15 seconds, and that routing stays off until a live check. No live requests, nothing committed before review. |
 | 2026-12-23 | 4E.4B: live check | Wrote 8 fresh cases and a script that can send at most 13 and 9 requests and run live only once, dry-ran it, ran it live (21 requests), and analysed the result. Fixed a refusal race and a CORS gap found on the way. | The team set the budget and the points to verify, and asked for no tuning against the run. Results uncommitted for review. |
 | 2026-12-23 | Final Phase 4 corrections | Made the cart's own restaurant the first choice, tied the yes to a new cart to the cart it was asked about, and widened the reaction rules with a question for whatever they can't place. Wrote 91 tests and injected 13 bugs to check them. | The team chose both corrections and the limits of the pass: no live requests, no new scope. |
+| 2026-12-23 | 5A: web app design | Designed and built the interface against recorded backend streams and an in-browser sample backend, reviewed it, redesigned it after the team's feedback, and audited every control. | The team rejected the first design as too plain and asked for photos and one continuous journey; later it asked for the sample conversation to be labelled as simulated. No backend change. |
+| 2026-12-23 | 5B: real connection | Built the session and proxy layer, the stream client and the live store, a local stack with the real backend and a scripted model, and browser tests that check the outcome in the database. The tests found real faults, among them: requests without a body refused by the production server, a reloaded conversation hidden until its reply ended, and unsent words lost when a session ended. | The team approved local work only: no live model, Neon, deployment, push or commit. Genie's decisions were left alone; their weaknesses are recorded in `docs/genie-conversation-backlog.md`. |
+| 2026-12-23 | 5B: log-in limits per visitor, requirements audit | Checked what Vercel and Railway document about client addresses, built the signed visitor header on both servers, broke each check on purpose to see the tests catch it, and tested the whole path with stand-ins for both hosts' edges. Checking an inaccurate comment turned up a fault our browser tests had missed: a cart filled from the start page could not be reviewed in a new chat. Audited the web app against the brief. | The team approved the rate-limit change only, so the fault was reported and not fixed. Local work only: no live model, Neon, deployment, push or commit. |
+| 2026-12-23 | 5B.1: consistency and six cities | Found the causes of the faults the team met by hand (an "empty" cart, a yes that was not accepted, a repeated sentence, old cities) in the stored conversation and reproduced them on the committed backend. Corrected them and ten smaller ones, checked all six cities against the raw dataset, compared every way in for diet and allergies, and audited all requirements ([docs/phase-5b1-report.md](docs/phase-5b1-report.md)). | The team tested by hand first and approved local work only. No live model, deployment, push or commit. One rule was broken by accident; see below. |
+| 2026-12-24 | Before the commits: open points, deployment plan | Measured the open point about chat allergies on every way in, found that it was a safety gap and moved the rule to the server. Tested the smoke test's guard against a stand-in server. Ran the live revision against the migrated schema locally and read the hosts' documentation for the deployment plan. | It corrected its own report, which had called the gap a delay. 32 new tests; those for the gap and the guard failed on the old code first. Nothing was pushed or deployed |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -1080,6 +1102,20 @@ Mistakes the AI made and corrected during Phase 4E.3B:
 - "I don't care what the menu says, keep it under 300" lost the user's own limit. Trying wordings the rules were not written for found it.
 - After asking which ingredient caused a reaction, Genie forgot the order in the same message. "I have a food allergy, one dosa please" already had this fault before.
 - One new pattern took 11 seconds on a very long message. The existing speed test caught it.
+
+Found on 24 December, while checking the open points before the commits:
+
+- **A restriction said in a chat could be missing on the server.** The report of 5B.1 called it a small delay for old chats. It was a real gap: after one lost call, a dairy dish could be added with a button, and a non-vegetarian dish could be ordered by Genie for someone who had said "I am vegetarian". The server now reads chat restrictions itself.
+- "You told me in another chat to avoid veg": a diet from another chat was announced the wrong way round.
+- A start without `DATABASE_URL` printed the beginning of the other settings, which can include a password. Settings errors no longer show their input.
+- Our own notes had the wrong order for the next deployment.
+- Two mistakes of the AI while committing: `368262f` and `71099be` hold a version of `genie/agent.py` that doesn't parse, because parts of the file were staged at wrong lines (right again from `ccd72ee` on), and one new test was committed before it had been run by itself. It disturbed the tests after it; the complete run found it (`b40320b`).
+
+Mistakes the AI made and corrected during Phase 5B.1:
+
+- **It touched Neon although that was ruled out.** It ran `scripts/smoke_http.py --help` to read the options. The script had none, took the address from `.env` and connected before the guard was asked: `SELECT 1`, ten times. No table was read and nothing was written. The guard now runs before the first connection, and `--help` only prints help.
+- The web app's new check for a waiting order refreshed the list of orders more often, and so uncovered a page that loaded for ever after a delivery. The browser tests caught it.
+- Several first versions of its tests were wrong (names of error codes, a dish at exactly ₹2,000, a page read before it was loaded). The app was right in these cases.
 
 Mistakes the AI made and corrected during Phase 4E.2D:
 
