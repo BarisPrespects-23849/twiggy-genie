@@ -830,7 +830,8 @@ async def test_the_conversation_layer_costs_a_bounded_number_of_statements(
 
     def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
         s = statement.lower()
-        if any(t in s for t in chat_tables):
+        # Commerce's own shopper query, one per tool call as ever, joins what was said in chats.
+        if any(t in s for t in chat_tables) and "join chat_restrictions" not in s:
             counts["chat"] += 1
         elif "auth_tokens" in s:
             counts["token"] += 1

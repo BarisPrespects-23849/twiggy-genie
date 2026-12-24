@@ -1,19 +1,21 @@
 """The policy engine: one place that decides whether a dish may be offered to a user.
 
-It combines the user's **profile** (diet, allergens; the safety floor) with a **request** (what they
-asked for now). The merge is tighten-only. A request can make the diet stricter, add allergens and
-narrow filters, but it can never weaken the profile. An attempt to loosen it is ignored and recorded
-as a note, so the agent can tell the user why.
+It combines the **floor** (the profile's diet and allergens, plus what the user told Genie) with a
+**request** (what they asked for now). The merge is tighten-only. A request can make the diet stricter, add
+allergens and narrow filters, but it can never weaken the floor. An attempt to loosen it is ignored and
+recorded as a note, so the agent can tell the user why.
 
 Search, menus and (later) the cart all go through `discovery.evaluate`, which calls `safety_failures`
 here, so discovery and checkout cannot disagree.
 """
 
 import re
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from app.domain.constants import ALLERGENS
+from app.domain.normalize import NormalizationError, normalize_allergens
 
 # ---------------------------------------------------------------- diet
 
@@ -114,7 +116,8 @@ def dish_allergens(name: str, declared: tuple[str, ...] | list[str], veg_type: s
 
 @dataclass(frozen=True, slots=True)
 class Shopper:
-    """The safety floor and delivery point, loaded from the user's profile and default address."""
+    """The safety floor and delivery point: the user's profile, what they said in a chat with Genie, and
+    the default address."""
 
     diet: str
     allergens: frozenset[str]
@@ -124,6 +127,26 @@ class Shopper:
     lat: float
     lng: float
     eta_basis: Literal["address", "city_centre"]
+
+
+def with_restrictions(shopper: Shopper, diet: str | None, terms: Iterable[str]) -> Shopper:
+    """The floor with what the user said in a chat on top. It only tightens. A term that can't be normalised
+    is matched against dish names, so a stored restriction never gets lost and never breaks a request."""
+    known, other = set(shopper.allergens), set(shopper.extra_allergens)
+    for term in terms:
+        try:
+            found = normalize_allergens([term])
+        except NormalizationError:
+            other.add(" ".join(term.lower().split()))
+        else:
+            known.update(found.canonical)
+            other.update(found.extra)
+    return replace(
+        shopper,
+        diet=stricter_diet(shopper.diet, diet) if diet else shopper.diet,
+        allergens=frozenset(known),
+        extra_allergens=frozenset(other - {""}),
+    )
 
 
 SortMode = Literal["recommended", "fastest", "cheapest", "top_rated"]

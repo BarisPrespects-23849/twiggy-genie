@@ -4,12 +4,15 @@ Host allowlist on a public domain, the least-privilege grants and the container 
 Fake URLs only for the configuration checks; nothing here connects to a remote database.
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from app.api.routes import meta
 from app.core.config import BACKEND_DIR, Settings
@@ -144,10 +147,41 @@ def test_mcp_accepts_the_railway_host_and_refuses_others(railway_client: TestCli
 def test_ready_reports_named_checks(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     r = client.get("/ready")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "checks": {"database": "ok", "schema": "ok", "catalogue": "ok"}}
+    checks = {"database": "ok", "schema": "ok", "access": "ok", "catalogue": "ok"}
+    assert r.json() == {"status": "ok", "checks": checks}
     monkeypatch.setattr(meta, "EXPECTED_REVISION", "not_the_head")
     r = client.get("/ready")
     assert r.status_code == 503 and r.json()["checks"]["schema"] == "migration_pending"
+
+
+def test_ready_refuses_a_migration_without_its_grants(client: TestClient, engine: Engine) -> None:
+    """The order of the two manual steps on Neon matters: every search and cart reads chat_restrictions."""
+    role = "twiggy_ready_probe"
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP ROLE IF EXISTS "{role}"'))
+        conn.execute(text(f'CREATE ROLE "{role}" NOLOGIN'))
+        conn.execute(text(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{role}"'))
+        conn.execute(text(f'REVOKE SELECT ON chat_restrictions FROM "{role}"'))  # noqa: S608 - a fixed name
+    try:
+        with engine.connect() as conn, Session(bind=conn) as db:
+            conn.execute(text(f'SET ROLE "{role}"'))
+            conn.commit()
+            missing = meta.ready(db)
+            conn.execute(text("RESET ROLE"))
+            conn.execute(text(f'GRANT SELECT ON chat_restrictions TO "{role}"'))
+            conn.execute(text(f'SET ROLE "{role}"'))
+            conn.commit()
+            granted = meta.ready(db)
+            conn.execute(text("RESET ROLE"))
+            conn.commit()
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f'DROP OWNED BY "{role}"'))
+            conn.execute(text(f'DROP ROLE "{role}"'))
+    checks = json.loads(bytes(missing.body))["checks"]
+    assert missing.status_code == 503
+    assert checks == {"database": "ok", "schema": "ok", "access": "grants_missing", "catalogue": "ok"}
+    assert granted.status_code == 200
 
 
 # ------------------------------------------------------------------ least privilege and the image

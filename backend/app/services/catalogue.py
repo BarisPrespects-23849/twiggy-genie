@@ -33,8 +33,8 @@ from app.domain.discovery import (
     search,
     similar_names,
 )
-from app.domain.policy import Criteria, Note, Policy, Shopper, build_policy
-from app.models import Address, Dish, Restaurant, UserProfile
+from app.domain.policy import Criteria, Note, Policy, Shopper, build_policy, with_restrictions
+from app.models import Address, ChatRestriction, Dish, Restaurant, UserProfile
 
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
 
@@ -68,6 +68,9 @@ DISH_COLUMNS = (
 
 
 def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
+    """Everything that decides about a dish starts here: search, menus, the cart, checkout and the MCP tools.
+    What the user said in a chat is therefore read here too. Genie also copies it onto the cart, but that copy
+    can be missing, and then a button or an agent would add the dish."""
     row = db.execute(
         select(
             UserProfile.diet,
@@ -77,15 +80,18 @@ def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
             Address.city,
             Address.lat,
             Address.lng,
+            ChatRestriction.diet.label("said_diet"),
+            ChatRestriction.allergens.label("said_allergens"),
         )
         .join(Address, and_(Address.user_id == UserProfile.user_id, Address.is_default))
+        .outerjoin(ChatRestriction, ChatRestriction.user_id == UserProfile.user_id)
         .where(UserProfile.user_id == user_id)
     ).one_or_none()
     if row is None:
         raise AppError(409, "NO_DELIVERY_ADDRESS", "Set a default delivery address first.")
     centre = CITY_CENTRES[row.city]
     at_centre = abs(row.lat - centre[0]) < 1e-6 and abs(row.lng - centre[1]) < 1e-6
-    return Shopper(
+    shopper = Shopper(
         diet=row.diet,
         allergens=frozenset(row.allergens),
         extra_allergens=frozenset(row.extra_allergens),
@@ -95,6 +101,7 @@ def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
         lng=row.lng,
         eta_basis="city_centre" if at_centre else "address",
     )
+    return with_restrictions(shopper, row.said_diet, row.said_allergens or ())
 
 
 def split_row(row, offset: int = 0) -> tuple[RestaurantRow, DishRow | None]:  # type: ignore[no-untyped-def]

@@ -7,7 +7,7 @@ from sqlalchemy import func, select, text
 from app.api.deps import DB
 from app.core.config import BACKEND_DIR
 from app.core.errors import AppError
-from app.models import City, Dish, Restaurant
+from app.models import ChatRestriction, City, Dish, Restaurant, UserProfile
 
 router = APIRouter(tags=["meta"])
 
@@ -33,7 +33,8 @@ EXPECTED_REVISION = _expected_revision()
 @router.get("/ready")
 def ready(db: DB) -> JSONResponse:
     """Readiness for the platform's deploy healthcheck: the database answers, its schema is at the
-    migration head this build expects (migrations are applied deliberately, never at start-up), and the
+    migration head this build expects (migrations are applied deliberately, never at start-up), this role may
+    read what every search and cart needs (grants are a second manual step after a migration), and the
     catalogue is seeded. Any failure is 503 with named checks only, so a bad deploy never takes traffic."""
     checks: dict[str, str] = {}
     try:
@@ -47,6 +48,12 @@ def ready(db: DB) -> JSONResponse:
         db.rollback()
         current = None
     checks["schema"] = "ok" if current == EXPECTED_REVISION else "migration_pending"
+    try:
+        db.execute(select(UserProfile.user_id, ChatRestriction.user_id).limit(1))
+        checks["access"] = "ok"
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        checks["access"] = "grants_missing" if checks["schema"] == "ok" else "unknown"
     seeded = db.scalar(select(func.count()).select_from(Restaurant)) and db.scalar(
         select(func.count()).select_from(Dish)
     )

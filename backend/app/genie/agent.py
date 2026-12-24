@@ -214,8 +214,10 @@ _T: dict[str, tuple[str, str]] = {
                    "go through. Your cart now has: {lines}.",
                    " {names} undo nahi ho paya, kyunki beech mein cart badal gaya ya undo poora nahi hua. "
                    "Cart mein abhi hai: {lines}."),
-    "inherited": ("You told me in another chat to avoid {terms}, so that applies here too.",
-                  "Aapne doosri chat mein {terms} avoid karne ko kaha tha, woh yahan bhi lagu hai."),
+    "inherited": ("You told me in another chat to {what}, so that applies here too.",
+                  "Aapne doosri chat mein {what} ko kaha tha, woh yahan bhi lagu hai."),
+    "inherited_avoid": ("avoid {terms}", "{terms} avoid karne"),
+    "inherited_diet": ("keep to {diet} dishes", "sirf {diet} khane"),
     "resynced": ("You used another chat (or a message was interrupted) since I showed that order, so here "
                  "is your cart as it is now.",
                  "Us order ke baad aapne doosri chat use ki (ya ek message beech mein ruk gaya), isliye "
@@ -224,9 +226,6 @@ _T: dict[str, tuple[str, str]] = {
                        "your cart is now empty, so there is nothing to place.",
                        "Us order ke baad cart badal gaya aur ab khaali hai, isliye place karne ko kuch "
                        "nahi."),
-    "ask_rest": (" Should I add just {rest}?", " Sirf {rest} add kar doon?"),
-    "concurrent": (" Your cart also changed elsewhere while I was adding: it now has {lines}.",
-                   " Main add kar raha tha tab cart kahin aur se bhi badla: ab usme {lines} hai."),
     "options_outdated": ("Your preferences or delivery address changed since I showed those options, so they "
                          "no longer apply. What would you like to eat?",
                          "Un options ke baad aapki preferences ya delivery address badal gaya, isliye woh ab "
@@ -239,16 +238,19 @@ _T: dict[str, tuple[str, str]] = {
                          "checked it again.",
                          "Us order ke baad aapki preferences ya delivery address badal gaya, isliye maine "
                          "dobara check kiya."),
+    "ask_rest": (" Should I add just {rest}?", " Sirf {rest} add kar doon?"),
+    "concurrent": (" Your cart also changed elsewhere while I was adding: it now has {lines}.",
+                   " Main add kar raha tha tab cart kahin aur se bhi badla: ab usme {lines} hai."),
     "not_at_current": ("I didn't find {dish} at {current} that fits what you asked for.",
                        "{current} mein aapki pasand ke hisaab se {dish} nahi mila."),
-    "cart_moved": ("Your cart changed since I asked, so I haven't replaced anything: it now has {lines}.",
-                   "Mere poochne ke baad cart badal gaya, isliye maine kuch replace nahi kiya: ab usme "
     "stranded": ("{current} can't take your order now: {reason}",
                  "{current} abhi aapka order nahi le sakta: {reason}"),
     "stranded_next": ("Your items are still in the cart. Tell me what you'd like from another restaurant "
                       "and I'll ask before starting a new cart.",
                       "Aapki cheezein abhi bhi cart mein hain. Batao kisi aur restaurant se kya chahiye; "
                       "naya cart shuru karne se pehle main poochunga."),
+    "cart_moved": ("Your cart changed since I asked, so I haven't replaced anything: it now has {lines}.",
+                   "Mere poochne ke baad cart badal gaya, isliye maine kuch replace nahi kiya: ab usme "
                    "{lines} hai."),
     "switch": ("Your cart has items from {current}. Start a new cart with {what}? Your current items will be "
                "removed.",
@@ -448,10 +450,10 @@ _FACT_WORDS = re.compile(
     re.I,
 )
 _ANY = re.compile(r"\b(?:any|some|something|options?|kuch|koi|ideas?)\b")
-_CHANGE_COUNT = re.compile(r"\b(?:double|dugna|dugni|half|aadha|more|another|less|fewer|aur|extra)\b", re.I)
-_DONT_KNOW = re.compile(
 # "I want something with egg" names an ingredient, not a dish: the choice is the user's.
 _SOMETHING = re.compile(r"\b(?:something|anything|kuch|koi)\b", re.I)
+_CHANGE_COUNT = re.compile(r"\b(?:double|dugna|dugni|half|aadha|more|another|less|fewer|aur|extra)\b", re.I)
+_DONT_KNOW = re.compile(
     r"\b(?:don't know|dont know|do not know|not sure|unsure|no idea|no clue|idk|dunno|can't say|"
     r"never found out|"
     r"(?:pata|maloom|yaad) nahi|nahi (?:pata|maloom))\b"
@@ -909,7 +911,9 @@ class Genie:
             conv.resync = False
             v = await self._call(t, "view_cart", {}, "planner")
             if v.ok:
+                self._follow_limits(conv, v.data.get("limits") or {})
                 self._learn_cart(conv, v.data)
+                await t.em.emit("cart", "Your cart as it is now.", cart=v.data)
             if conv.preview is not None or conv.approval is not None or conv.action is not None:
                 self._clear_consent(conv)
                 conv.action, conv.pending_order, conv.prompt_id = None, None, None
@@ -920,9 +924,8 @@ class Genie:
                     check="resynced",
                 )
         inherited, conv.inherited = [x for x in conv.inherited if not self._in_profile(conv, x)], []
-                self._follow_limits(conv, v.data.get("limits") or {})
         if inherited:
-                await t.em.emit("cart", "Your cart as it is now.", cart=v.data)
+            dropped = dropped or conv.phase in ("awaiting_confirmation", "awaiting_approval")
             terms = self._and(conv, [x.replace("diet:", "").replace("_", " ") for x in inherited])
             await t.em.emit(
                 "safety",
@@ -931,16 +934,26 @@ class Genie:
                 added=inherited,
                 inherited=True,
             )
-            t.notes.append(self._say(conv, "inherited", terms=terms))
+            avoid = [x.replace("_", " ") for x in inherited if not x.startswith("diet:")]
+            what = [self._say(conv, "inherited_avoid", terms=self._and(conv, avoid))] if avoid else []
+            if conv.diet and f"diet:{conv.diet}" in inherited:
+                what.append(self._say(conv, "inherited_diet", diet=conv.diet))
+            t.notes.append(self._say(conv, "inherited", what=self._and(conv, what)))
             await self._restrictions_changed(t)
         if dropped and consent.read(t.text)[0] == "yes":  # a yes meant for an order this chat no longer shows
-            dropped = dropped or conv.phase in ("awaiting_confirmation", "awaiting_approval")
             if conv.cart_lines():
                 return await self._preview(t, prefix=self._say(conv, why))
             return self._say(conv, "resynced_empty" if why == "resynced" else "resynced_cart_empty")
         if outdated and refs.resolve_selection(t.said, 9) is not None:  # "2", from a list that is gone
             return await self._ask(t, self._say(conv, "options_outdated"), "no_options_shown")
         return None
+
+    def _in_profile(self, conv: Conversation, inherited: str) -> bool:
+        """The profile asks for it already: true here before and after, and nothing to tell."""
+        if not inherited.startswith("diet:"):
+            return inherited in self._profile_allergens(conv)
+        mine = (conv.profile or {}).get("diet", "veg")
+        return DIET_STRICTNESS[mine] >= DIET_STRICTNESS[inherited.removeprefix("diet:")]
 
     async def _ensure_ready(self, t: _Turn) -> None:
         if self._guard is None:
@@ -956,13 +969,6 @@ class Genie:
         """End of turn. A preview held through an unrelated message ("is it spicy?") is offered again only
         if nothing else is now pending; otherwise a later yes would be ambiguous, so it is dropped."""
         conv, p = t.conv, t.held
-    def _in_profile(self, conv: Conversation, inherited: str) -> bool:
-        """The profile asks for it already: true here before and after, and nothing to tell."""
-        if not inherited.startswith("diet:"):
-            return inherited in self._profile_allergens(conv)
-        mine = (conv.profile or {}).get("diet", "veg")
-        return DIET_STRICTNESS[mine] >= DIET_STRICTNESS[inherited.removeprefix("diet:")]
-
         if p is not None and conv.preview is p:
             if conv.phase == "idle" and not failed and self.clock() <= p.expires_at:
                 conv.phase = "awaiting_confirmation"
@@ -1062,13 +1068,13 @@ class Genie:
         r = await self._call(t, "set_cart_limits", {"limits": limits}, "planner")
         if r.ok:
             self._learn_cart(conv, r.data)
+        if r.ok and filled:
             await t.em.emit("cart", r.data.get("last_action") or "Limits updated.", cart=r.data)
         elif r.uncertain:
             v = await self._call(t, "view_cart", {}, "planner")
             if v.ok:
                 self._learn_cart(conv, v.data)
 
-        if r.ok and filled:
     async def _after_restriction(self, t: _Turn) -> str:
         """The message only stated a restriction: show what it means for the cart, without a model call."""
         conv = t.conv
@@ -2046,14 +2052,14 @@ class Genie:
         """An order for a dish that is in the cart already. "Add two more" raises that line. A plain "one
         raita" may repeat or restate the order, so Genie asks instead of adding it a second time."""
         conv = t.conv
+        if self._stranded(conv):
+            return None  # that line can't be ordered; the dish may well be sold elsewhere
 
         def in_cart() -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
             return [
                 (it, hits) for it in items
                 if (hits := [x for x in conv.cart_lines() if refs.matches_request(x["name"], it["dish"])])
             ]  # fmt: skip
-        if self._stranded(conv):
-            return None  # that line can't be ordered; the dish may well be sold elsewhere
 
         if not in_cart():
             return None
@@ -2177,12 +2183,6 @@ class Genie:
         rid, name = cart.get("restaurant_id"), str(cart.get("restaurant_name") or "")[:80]
         return (rid, name) if conv.cart_lines() and rid and name else (None, "")
 
-    def _at(self, data: dict[str, Any], rid: str, wanted: str) -> list[Option]:
-        """The dishes of one restaurant that are what the user named."""
-        return [] if data.get("query_cuisine") else self._matches_by_restaurant(data, wanted).get(rid, [])
-
-    async def _within_total(
-        self, t: _Turn, args: dict[str, Any], here: list[Option], wanted: str, qty: int
     @staticmethod
     def _stranded(conv: Conversation) -> str:
         """Why the cart's restaurant can't take any order now (the address moved to another city, or it
@@ -2190,6 +2190,12 @@ class Genie:
         blocking = ((conv.cart or {}).get("checkout") or {}).get("blocking") or []
         return next((str(b["message"]) for b in blocking if b["code"] in STRANDED), "")
 
+    def _at(self, data: dict[str, Any], rid: str, wanted: str) -> list[Option]:
+        """The dishes of one restaurant that are what the user named."""
+        return [] if data.get("query_cuisine") else self._matches_by_restaurant(data, wanted).get(rid, [])
+
+    async def _within_total(
+        self, t: _Turn, args: dict[str, Any], here: list[Option], wanted: str, qty: int
     ) -> tuple[list[Option], str]:
         """Those that keep the whole cart within the total the user stated, a cheaper portion of the same dish
         included. If none does: why. A new cart is never offered as the way around a limit."""
@@ -3231,6 +3237,18 @@ class Genie:
         if n and (lim.max_total is None or (n, not excl) < (lim.max_total, not lim.max_total_exclusive)):
             lim.max_total, lim.max_total_exclusive = n, excl
 
+    @staticmethod
+    def _follow_limits(conv: Conversation, now: dict[str, Any]) -> None:
+        """A limit the cart had when this chat last saw it, and has no longer (or not as tight): only the
+        signed-in user can do that to a spending limit, or the order it was for was placed. Genie follows, or
+        its next add would bring the limit back. One the cart never had is still only Genie's, and stays."""
+        seen, lim = (conv.cart or {}).get("limits") or {}, conv.limits
+        for key in ("max_total", "max_eta_minutes", "max_spice"):
+            if seen.get(key) is not None and getattr(lim, key) == seen[key] and now.get(key) != seen[key]:
+                setattr(lim, key, now.get(key))
+                if key == "max_total":
+                    lim.max_total_exclusive = bool(now.get("max_total_exclusive"))
+
     async def _cart_conflicts(self, t: _Turn) -> str | None:
         """Before any preview: items that break a restriction. The server's own verdict comes first (cart
         limits are synced with set_cart_limits, so it flags them); a local check over the allergens the
@@ -3268,18 +3286,6 @@ class Genie:
             "conflict",
             items=self._and(conv, [b[0] for b in bad]),
             why=bad[0][1],
-    @staticmethod
-    def _follow_limits(conv: Conversation, now: dict[str, Any]) -> None:
-        """A limit the cart had when this chat last saw it, and has no longer (or not as tight): only the
-        signed-in user can do that to a spending limit, or the order it was for was placed. Genie follows, or
-        its next add would bring the limit back. One the cart never had is still only Genie's, and stays."""
-        seen, lim = (conv.cart or {}).get("limits") or {}, conv.limits
-        for key in ("max_total", "max_eta_minutes", "max_spice"):
-            if seen.get(key) is not None and getattr(lim, key) == seen[key] and now.get(key) != seen[key]:
-                setattr(lim, key, now.get(key))
-                if key == "max_total":
-                    lim.max_total_exclusive = bool(now.get("max_total_exclusive"))
-
             first=refs.base_name(bad[0][0]).lower(),
         )
 
