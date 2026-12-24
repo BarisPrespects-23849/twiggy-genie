@@ -11,15 +11,22 @@ Concurrency:
 - A turn holds a lease. A process that dies mid-turn leaves a running row whose lease expires; the next
   claim marks it `interrupted`, and the next turn re-reads the cart and drops any pending confirmation.
 - `client_message_id` is unique per conversation: a retried submission never starts a second turn.
+
+What changes outside a conversation:
+- The cart, the profile and the address can change between two messages (a button, another chat, an agent).
+  Each claim compares them with what this conversation last saw, in one query. If something differs, the turn
+  starts by reading it again, and a question that waited for a yes is dropped.
+- `awaiting_reply_to` is shown only while a yes would still count (`open_questions`, the same comparison).
 """
 
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import bindparam, exists, func, select, text, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,7 +34,17 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.domain.normalize import normalize_allergens
 from app.domain.policy import stricter_diet
-from app.models import ChatRestriction, Conversation, ConversationEvent, ConversationTurn
+from app.models import (
+    Address,
+    Cart,
+    CartItem,
+    ChatRestriction,
+    CheckoutPreview,
+    Conversation,
+    ConversationEvent,
+    ConversationTurn,
+    UserProfile,
+)
 
 LEASE = timedelta(seconds=150)  # longer than Genie's 90 s turn limit, so a live turn never loses it
 MAX_CONVERSATIONS = 100
@@ -35,6 +52,12 @@ MAX_TURNS = 500
 MAX_RESTRICTIONS = 40
 TITLE_CHARS = 60
 DEFAULT_TITLE = "New chat"
+
+# The phases in which a plain yes changes something.
+CONSENT_PHASES = frozenset({"awaiting_confirmation", "awaiting_approval", "awaiting_action"})
+# What changed since this conversation's last turn. "rules": the diet, an allergen or where it is delivered,
+# which also makes the options it showed outdated. "budget": only the usual budget.
+ProfileChange = Literal["", "budget", "rules"]
 
 _NOT_FOUND = AppError(404, "NOT_FOUND", "Conversation not found.")
 
@@ -48,6 +71,9 @@ class Claim:
     first_seq: int  # the seq of this turn's message.received event
     duplicate: bool = False  # the same client_message_id was already submitted
     resync: bool = False
+    cart_moved: bool = False  # not by a turn of any conversation: a cart button or another client
+    profile_change: ProfileChange = ""
+    address: str = ""  # a fingerprint of the delivery address as it is now
     inherited: list[str] = field(default_factory=list)
     restrictions: list[str] = field(default_factory=list)
     diet: str | None = None
@@ -185,6 +211,124 @@ def _restrictions(db: Session, user_id: uuid.UUID) -> ChatRestriction | None:
     return db.get(ChatRestriction, user_id)
 
 
+@dataclass(frozen=True)
+class _Outside:
+    """What a conversation depends on and does not own, as it is now."""
+
+    cart_version: int | None
+    cart_filled: bool
+    max_total: int | None
+    profile: dict[str, Any]
+    address: str
+    preview_version: int | None = None  # the cart version of the user's one live, unexpired preview
+
+
+def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
+    a, p = Address, UserProfile
+    row = db.execute(
+        select(
+            Cart.version,
+            exists().where(CartItem.cart_id == Cart.id).label("filled"),
+            Cart.max_total,
+            p.diet,
+            p.allergens,
+            p.extra_allergens,
+            p.default_budget,
+            a.id.label("address_id"),
+            a.city,
+            a.label,
+            a.line1,
+            a.lat,
+            a.lng,
+            CheckoutPreview.cart_version.label("preview_version"),
+        )
+        .select_from(p)
+        .outerjoin(Cart, Cart.user_id == p.user_id)
+        .outerjoin(a, (a.user_id == p.user_id) & a.is_default)
+        .outerjoin(
+            CheckoutPreview,
+            (CheckoutPreview.user_id == p.user_id)
+            & CheckoutPreview.superseded_at.is_(None)
+            & CheckoutPreview.used_at.is_(None)
+            & (CheckoutPreview.expires_at > now),
+        )
+        .where(p.user_id == user_id)
+    ).one()
+    where = f"{row.address_id}|{row.city}|{row.label}|{row.line1}|{row.lat}|{row.lng}"
+    return _Outside(
+        cart_version=row.version,
+        cart_filled=bool(row.filled),
+        max_total=row.max_total,
+        profile={
+            "city": row.city,
+            "diet": row.diet,
+            "allergens": sorted([*row.allergens, *row.extra_allergens]),
+            "default_budget": row.default_budget,
+        },
+        address=hashlib.sha256(where.encode()).hexdigest()[:16],
+        preview_version=row.preview_version,
+    )
+
+
+def _cart_moved(state: dict[str, Any], outside: _Outside) -> bool:
+    """Whether the cart is another one than this conversation last saw. Two empty carts are the same cart,
+    unless a spending limit waits in it: that saves reading it again after every order."""
+    seen = state.get("cart") or {}
+    if seen.get("cart_version") == outside.cart_version:
+        return False
+    return outside.cart_filled or bool(seen.get("items")) or outside.max_total is not None
+
+
+def _profile_change(state: dict[str, Any], outside: _Outside) -> ProfileChange:
+    seen = state.get("profile")
+    if not seen:
+        return ""  # nothing was read yet
+    if state.get("address") != outside.address or any(
+        seen.get(k) != outside.profile[k] for k in ("city", "diet", "allergens")
+    ):
+        return "rules"
+    return "" if seen.get("default_budget") == outside.profile["default_budget"] else "budget"
+
+
+def open_questions(
+    db: Session, user_id: uuid.UUID, convs: list[Conversation], now: datetime
+) -> set[uuid.UUID]:
+    """The conversations whose last question can still be answered. For a yes this is what the next turn
+    checks before it lets one count; an order also needs the user's live preview, made from this cart."""
+    asking = [c for c in convs if c.awaiting_reply_to]
+    if not asking:
+        return set()
+    outside = _outside(db, user_id, now)
+    since = min((c.last_turn_at for c in asking if c.last_turn_at), default=now)
+    turn = ConversationTurn
+    latest = db.execute(
+        select(turn.conversation_id, turn.started_at, turn.status)
+        .where(
+            turn.user_id == user_id,
+            (turn.started_at >= since) | turn.conversation_id.in_([c.id for c in asking]),
+        )
+        .ext(distinct_on(turn.conversation_id))
+        .order_by(turn.conversation_id, turn.number.desc())
+    ).all()
+
+    def holds(c: Conversation) -> bool:
+        state = c.state or {}
+        if any(t.conversation_id == c.id and t.status in ("running", "interrupted") for t in latest):
+            return False
+        change = _profile_change(state, outside)
+        if c.phase not in CONSENT_PHASES:
+            return change != "rules"
+        elsewhere = any(
+            t.conversation_id != c.id and c.last_turn_at is not None and t.started_at >= c.last_turn_at
+            for t in latest
+        )
+        if change or elsewhere or _cart_moved(state, outside):
+            return False
+        return c.phase == "awaiting_action" or outside.preview_version == outside.cart_version
+
+    return {c.id for c in asking if holds(c)}
+
+
 def claim(
     db: Session,
     user_id: uuid.UUID,
@@ -265,6 +409,9 @@ def claim(
         )
     )
     state, secrets = dict(conv.state or {}), dict(conv.secrets or {})
+    outside = _outside(db, user_id, now)
+    moved, change = _cart_moved(state, outside), _profile_change(state, outside)
+    waiting = conv.phase in CONSENT_PHASES
     row = _restrictions(db, user_id)
     had = set(state.get("restrictions") or [])
     allergens = sorted(had | set(row.allergens if row else []))
@@ -310,7 +457,14 @@ def claim(
         state,
         secrets,
         event.seq,
-        resync=previous == "interrupted" or elsewhere,
+        # A changed profile alone also asks for a fresh look: it can make a dish in the cart unsuitable.
+        resync=previous == "interrupted"
+        or elsewhere
+        or moved
+        or (bool(change) and (waiting or outside.cart_filled)),
+        cart_moved=moved and not elsewhere and previous != "interrupted",
+        profile_change=change,
+        address=outside.address,
         inherited=inherited,
         restrictions=allergens,
         diet=diet,

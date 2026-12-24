@@ -63,12 +63,14 @@ async def _release(db: Session) -> None:
     await anyio.to_thread.run_sync(db.close)
 
 
-def _out(conv: Conversation, running: uuid.UUID | None = None) -> ConversationOut:
+def _out(
+    conv: Conversation, running: uuid.UUID | None = None, *, open_question: bool = False
+) -> ConversationOut:
     return ConversationOut(
         id=str(conv.id),
         title=conv.title,
         phase=conv.phase,
-        awaiting_reply_to=conv.awaiting_reply_to,
+        awaiting_reply_to=conv.awaiting_reply_to if open_question else None,
         turn_count=conv.turn_count,
         last_seq=conv.next_seq,
         running_turn_id=str(running) if running else None,
@@ -86,12 +88,16 @@ def create_conversation(body: ConversationCreate, principal: SessionPrincipal, d
 def list_conversations(
     principal: SessionPrincipal,
     db: DB,
+    now: Now,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     before: datetime | None = None,
 ) -> ConversationList:
     rows = store.list_for(db, principal.user_id, limit=limit, before=before)
     nxt = rows[-1].updated_at if len(rows) == limit else None
-    return ConversationList(conversations=[_out(c) for c in rows], next_before=nxt)
+    still = store.open_questions(db, principal.user_id, rows, now)
+    return ConversationList(
+        conversations=[_out(c, open_question=c.id in still) for c in rows], next_before=nxt
+    )
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
@@ -132,7 +138,10 @@ def load_conversation(
     view = AgentState.from_record(
         str(principal.user_id), str(conv.id), dict(conv.state or {}), {}, view_only=True
     ).public()
-    base = _out(conv, running.id if running else None).model_dump()
+    still = conv.id in store.open_questions(db, principal.user_id, [conv], now)
+    if not still:
+        view["awaiting_reply_to"] = None
+    base = _out(conv, running.id if running else None, open_question=still).model_dump()
     return ConversationDetail(
         **base,
         messages=messages,

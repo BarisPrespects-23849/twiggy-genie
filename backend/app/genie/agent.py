@@ -226,6 +226,18 @@ _T: dict[str, tuple[str, str]] = {
     "ask_rest": (" Should I add just {rest}?", " Sirf {rest} add kar doon?"),
     "concurrent": (" Your cart also changed elsewhere while I was adding: it now has {lines}.",
                    " Main add kar raha tha tab cart kahin aur se bhi badla: ab usme {lines} hai."),
+    "options_outdated": ("Your preferences or delivery address changed since I showed those options, so they "
+                         "no longer apply. What would you like to eat?",
+                         "Un options ke baad aapki preferences ya delivery address badal gaya, isliye woh ab "
+                         "lagu nahi hain. Kya khana chahoge?"),
+    "resynced_cart": ("Your cart changed since I showed that order, so here it is as it is now.",
+                      "Us order ke baad aapka cart badal gaya, isliye abhi jaisa hai woh dikha raha hoon."),
+    "resynced_cart_empty": ("Your cart is empty now, so there is nothing to place.",
+                            "Aapka cart ab khaali hai, isliye place karne ko kuch nahi."),
+    "resynced_profile": ("Your preferences or delivery address changed since I showed that order, so I "
+                         "checked it again.",
+                         "Us order ke baad aapki preferences ya delivery address badal gaya, isliye maine "
+                         "dobara check kiya."),
     "not_at_current": ("I didn't find {dish} at {current} that fits what you asked for.",
                        "{current} mein aapki pasand ke hisaab se {dish} nahi mila."),
     "cart_moved": ("Your cart changed since I asked, so I haven't replaced anything: it now has {lines}.",
@@ -866,12 +878,24 @@ class Genie:
         return await self._ask(t, question, "allergy")
 
     async def _sync(self, t: _Turn) -> str | None:
-        """Set by the host before a turn. `resync`: the cart may have changed out of this conversation's
-        sight (another chat ran since, or the last turn was interrupted), so it is read again and any
-        pending confirmation is dropped: a yes can then never approve an order this chat no longer shows.
-        `inherited`: restrictions stated in the user's other chats, applied here like new ones."""
+        """Set by the host before a turn. `resync`: the cart or the profile changed out of this conversation's
+        sight (a cart button, another chat, an interrupted turn, new preferences), so the cart is read again
+        and any pending confirmation is dropped: a yes can then never approve an order this chat no longer
+        shows. `inherited`: restrictions stated in the user's other chats, applied here like new ones."""
         conv = t.conv
-        dropped = False
+        dropped, outdated, why = False, False, "resynced"
+        if conv.cart_moved or conv.profile_change:
+            why = "resynced_cart" if conv.cart_moved else "resynced_profile"
+        if conv.profile_change == "rules" and conv.options:  # found for another city, diet or allergy
+            outdated, conv.options, conv.pending_order, conv.last_search = True, [], None, None
+            if conv.phase == "choosing":
+                conv.phase, conv.prompt_id = "idle", None
+                await t.em.emit(
+                    "notice",
+                    "Your preferences or address changed, so the options shown before no longer apply.",
+                    check="options_outdated",
+                )
+        conv.cart_moved, conv.profile_change = False, ""
         if conv.resync:
             conv.resync = False
             v = await self._call(t, "view_cart", {}, "planner")
@@ -886,8 +910,10 @@ class Genie:
                     "The earlier question no longer applies; the cart was re-read.",
                     check="resynced",
                 )
-        inherited, conv.inherited = conv.inherited, []
+        inherited, conv.inherited = [x for x in conv.inherited if not self._in_profile(conv, x)], []
+                self._follow_limits(conv, v.data.get("limits") or {})
         if inherited:
+                await t.em.emit("cart", "Your cart as it is now.", cart=v.data)
             terms = self._and(conv, [x.replace("diet:", "").replace("_", " ") for x in inherited])
             await t.em.emit(
                 "safety",
@@ -899,9 +925,12 @@ class Genie:
             t.notes.append(self._say(conv, "inherited", terms=terms))
             await self._restrictions_changed(t)
         if dropped and consent.read(t.text)[0] == "yes":  # a yes meant for an order this chat no longer shows
+            dropped = dropped or conv.phase in ("awaiting_confirmation", "awaiting_approval")
             if conv.cart_lines():
-                return await self._preview(t, prefix=self._say(conv, "resynced"))
-            return self._say(conv, "resynced_empty")
+                return await self._preview(t, prefix=self._say(conv, why))
+            return self._say(conv, "resynced_empty" if why == "resynced" else "resynced_cart_empty")
+        if outdated and refs.resolve_selection(t.said, 9) is not None:  # "2", from a list that is gone
+            return await self._ask(t, self._say(conv, "options_outdated"), "no_options_shown")
         return None
 
     async def _ensure_ready(self, t: _Turn) -> None:
@@ -913,12 +942,18 @@ class Genie:
             if not r.ok:
                 raise RuntimeError("profile unavailable")
             t.conv.profile = {k: v for k, v in r.data.items() if k != "deliver_to"}
-            t.conv.profile_at = self.clock()
 
     async def _settle(self, t: _Turn, reply: str, failed: bool) -> str:
         """End of turn. A preview held through an unrelated message ("is it spicy?") is offered again only
         if nothing else is now pending; otherwise a later yes would be ambiguous, so it is dropped."""
         conv, p = t.conv, t.held
+    def _in_profile(self, conv: Conversation, inherited: str) -> bool:
+        """The profile asks for it already: true here before and after, and nothing to tell."""
+        if not inherited.startswith("diet:"):
+            return inherited in self._profile_allergens(conv)
+        mine = (conv.profile or {}).get("diet", "veg")
+        return DIET_STRICTNESS[mine] >= DIET_STRICTNESS[inherited.removeprefix("diet:")]
+
         if p is not None and conv.preview is p:
             if conv.phase == "idle" and not failed and self.clock() <= p.expires_at:
                 conv.phase = "awaiting_confirmation"
@@ -965,7 +1000,9 @@ class Genie:
         conv = t.conv
         before = set(conv.restrictions)
         merged = merge(self._profile_allergens(conv), conv.restrictions, model_terms or [], rules)
-        conv.restrictions = sorted(merged.session)  # a union: nothing in force is ever dropped
+        # A union. What was said in a chat stays, also while the profile says the same: the host compares this
+        # list with the user's other chats, so a term dropped here would look new in every turn.
+        conv.restrictions = sorted(merged.session | before)
         added = sorted(set(conv.restrictions) - before)
         refused = sorted(merged.loosen_refused & merged.in_force)
         if added or refused:
@@ -3200,6 +3237,18 @@ class Genie:
             "conflict",
             items=self._and(conv, [b[0] for b in bad]),
             why=bad[0][1],
+    @staticmethod
+    def _follow_limits(conv: Conversation, now: dict[str, Any]) -> None:
+        """A limit the cart had when this chat last saw it, and has no longer (or not as tight): only the
+        signed-in user can do that to a spending limit, or the order it was for was placed. Genie follows, or
+        its next add would bring the limit back. One the cart never had is still only Genie's, and stays."""
+        seen, lim = (conv.cart or {}).get("limits") or {}, conv.limits
+        for key in ("max_total", "max_eta_minutes", "max_spice"):
+            if seen.get(key) is not None and getattr(lim, key) == seen[key] and now.get(key) != seen[key]:
+                setattr(lim, key, now.get(key))
+                if key == "max_total":
+                    lim.max_total_exclusive = bool(now.get("max_total_exclusive"))
+
             first=refs.base_name(bad[0][0]).lower(),
         )
 

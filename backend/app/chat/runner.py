@@ -20,7 +20,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
@@ -47,7 +46,6 @@ from app.services import conversations as store
 
 log = logging.getLogger(__name__)
 
-PROFILE_TTL_S = 300.0  # re-read the profile at most this old (it may have changed in the app)
 KEEPALIVE_S = 10.0  # SSE comment interval; also when a stream re-checks the database
 FAILED_CODES = frozenset({"INTERNAL", "TURN_TIMEOUT"})
 
@@ -165,8 +163,10 @@ class TurnRunner:
         conv = Conversation.from_record(str(user_id), str(cid), claim.state, claim.secrets)
         conv.restrictions, conv.diet = list(claim.restrictions), claim.diet
         conv.inherited, conv.resync = list(claim.inherited), claim.resync
-        if conv.profile is not None and time.time() - conv.profile_at > PROFILE_TTL_S:
-            conv.profile = None
+        conv.cart_moved, conv.profile_change = claim.cart_moved, claim.profile_change
+        if claim.profile_change:
+            conv.profile = None  # read again through MCP, like the first time
+        conv.address = claim.address
         translator = Translator()
         result: TurnResult | None = None
         status, error_code = "completed", None

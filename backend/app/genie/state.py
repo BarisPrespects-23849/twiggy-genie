@@ -144,10 +144,12 @@ class Conversation:
     # the answer, so the user doesn't have to repeat it.
     pending_request: dict[str, Any] | None = None
     last_order_id: str | None = None
-    profile_at: float = 0.0  # when `profile` was read (epoch seconds); the host refreshes stale profiles
+    address: str = ""  # the host's fingerprint of the delivery address `profile` was read with
     # Set by the host before a turn (Phase 4D): the cart may have changed out of this chat's sight, so it
     # must be re-read and any pending confirmation dropped; and restrictions from the user's other chats.
     resync: bool = False
+    cart_moved: bool = False  # why: the cart itself, by a button or another client
+    profile_change: str = ""  # "budget", or "rules": diet, allergens or address, so old options don't count
     inherited: list[str] = field(default_factory=list)
     transcript: list[tuple[str, str]] = field(default_factory=list)  # last few (role, text)
     processed: dict[str, str] = field(default_factory=dict)  # message_id -> reply (dedupe)

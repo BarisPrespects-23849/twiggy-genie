@@ -1,9 +1,10 @@
 """The production Genie for the chat API.
 
 The model is used only when `GENIE_LLM_ENABLED=true` and a key is configured. Otherwise Genie runs
-deterministic-only: plain orders it can parse, yes/no, numbers, "make it two", track and cancel work, and
-open requests get an honest "I can't understand new requests right now". Tests build their own Genie
-with a scripted model, so no test can reach a provider through the app.
+deterministic-only: it reads yes/no, the number of an option, small changes ("make it two", "something
+cheaper"), "checkout", "track my order" and "cancel my order". Any new request, also a plain order such as
+"one masala dosa please", gets an honest "I can't understand new requests right now". Tests build their own
+Genie with a scripted model, so no test can reach a provider through the app.
 
 With `GENIE_FALLBACK_MODEL` and a Groq key, messages are read through `app.genie.routing`: Gemini first, Groq
 if Gemini is slow or fails. Without either, Genie uses Gemini alone, as before Phase 4E.4.
