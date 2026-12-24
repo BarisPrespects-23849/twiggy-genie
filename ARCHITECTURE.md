@@ -623,7 +623,7 @@ The table of failures and what each path answers is in [docs/deployment-plan.md]
 - the edge redirects `http://` to `https://` (301) and adds its own `Server: railway-hikari`.
 
 **Database access.**
-- The runtime role `twiggy_app` gets data access only (`backend/deploy/app_role_grants.sql`):
+- The runtime role `twiggy_app` gets data access only (`backend/deploy/app_role_grants.sql`). The live server uses it since 24 December; before, it logged in as the owner by mistake:
   - the catalogue and `alembic_version` are read-only;
   - users, tokens and orders are never deleted;
   - order rows are also protected by triggers;
@@ -859,7 +859,7 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 - "no egg fried rice" may over-tighten (egg becomes a restriction), which is the safe direction.
 - An explicit "cancel my order" runs directly (the server allows it only before preparation); a cancellation inferred by the model asks first.
 - Conversations persist in Postgres since Phase 4D (below), with secrets stored apart.
-- The live deployment still has 12 tools; `set_cart_limits` and the menu filters need a redeploy (and the interop check W1 expects 13).
+- The live deployment has all 13 tools since 24 December.
 - G2 preference memory is not built.
 
 ## Genie chat: persistent conversations and streaming (Phase 4D)

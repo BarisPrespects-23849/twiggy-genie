@@ -1,6 +1,6 @@
 # Sharing the models' daily limits
 
-24 December 2026. For the two of us. **Built, tested locally, not deployed.** It replaces the proposal of the same day.
+24 December 2026. For the two of us. **Built, tested locally, and live since the same day; it has nothing to count until the model is switched on.** It replaces the proposal of the same day.
 
 ## In short
 

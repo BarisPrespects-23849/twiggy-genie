@@ -1,14 +1,14 @@
 # Going live, step by step
 
-24 December 2026, third version: on the existing Railway trial, with the limits per person built. For the two of us.
-**Nothing here has been carried out.** Every phase marked 🔒 needs its own approval. The order matters: do not swap phases 1 to 4.
+24 December 2026, fourth version. For the two of us. **Phases 1 to 5 are done** (24 December); phases 6 and 7 are not. Every phase marked 🔒 needs its own approval.
+The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
 
-- The code is ready and committed locally. No purchase is needed to go live.
+- The API, the MCP server and the web app are live, without a language model (`GENIE_LLM_ENABLED=false`). No purchase was needed.
 - **You** do everything in the dashboards of Railway, Neon, Vercel, Google and Groq. **Claude** does the push, the CI check, the migration with its grants, all live checks and
   the test accounts, each after your approval.
-- Two dangers, both handled by the order: a push while Railway deploys by itself, and a migration while the live build is still checked at `/ready`. Phase 1 removes both.
+- **A push to `main` deploys the web app at once** (Vercel), and nothing on Railway, where automatic deployments are off.
 - The API and MCP server that the graders use stay up during every step. The web app is new, so it can't break anything that is live.
 - **Date to remember: the trial ends about 21 January 2027**, before judging may end (31 January). Then "your services stop". Upgrade by 18 January.
 
@@ -32,14 +32,15 @@
 
 ## Where we are
 
-| | Now |
+| | 24 December 2026, after Phase 5 |
 |---|---|
-| Live | Railway, Singapore, revision `81e6c9d` = `origin/main`. 12 tools, no chat API |
-| Railway | Trial: $4.85 and 28 days left. 1 GB of memory, at most 10 restarts after a failure, old images kept for **24 hours** |
-| Database | Neon, Singapore, schema `970279bf7c42`, role `twiggy_app`. 16.38 of 100 compute-unit hours used |
-| Local `main` | all of Phase 4 and 5 and the limits per person, not pushed |
-| Waiting for Neon | **one** migration, `d1b8069b199c`, and its grants. The limits per person add none |
-| Web app | not deployed anywhere |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `851e782`, 13 tools, healthcheck `/startup`, model off |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, commit `851e782` |
+| Its region | Set to Singapore (`sin1`) in the dashboard, but **the deployment that is live still runs in Washington (`iad1`)**: a new region counts from the next deployment |
+| Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
+| Backup | Neon branch `before-chat`: do not change it |
+| Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
+| Waiting for the next deployment | The log-out fix, the faster pages, and with them the region |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -61,18 +62,22 @@
 *Tested locally:* revision `81e6c9d` on a database with the new schema: `/health` 200, `/ready` **503**, MCP checks 18 of 18, HTTP smoke test 35 of 35. The old build works
 with the new schema; only its own readiness check objects. It doesn't have `/startup` (404).
 
+**Done on 24 December.**
+
 ## Phase 2: push and CI 🔒 (10 minutes)
 
 **Claude:**
 
 1. `scripts/secret_scan.sh --history`, then `git push origin main`. No force, no rewriting: `origin/main` is an ancestor.
-2. Waits for four green jobs: lint, test, image, secrets. The test job must say "Installed and verified: twiggy_genie_v1/" and **1,940 passed, 1 skipped** (the one that replays
-   our private live answers, which GitHub doesn't have). The image job starts the real container, checks that `/startup` stays closed without a catalogue, and that the container knows
+2. Waits for four green jobs: lint, test, image, secrets. The test job must say "Installed and verified: twiggy_genie_v1/" and **1,934 passed, 7 skipped** (they need our
+   private evaluation reports, which GitHub doesn't have; here predicted as 1 at first). The image job starts the real container, checks that `/startup` stays closed without a catalogue, and that the container knows
    the time zone of Google's reset.
 
 **You:** look at Railway. Nothing may be deploying.
 
 **Stop if** a job is red or Railway deploys. The web app has no CI job; its checks ran on this machine.
+
+**Done on 24 December:** four green jobs, Railway deployed nothing. One push was refused with HTTP 400; `git -c http.postBuffer=157286400 push origin main:main` went through.
 
 ## Phase 3: Neon 🔒 (10 minutes)
 
@@ -87,7 +92,7 @@ with the new schema; only its own readiness check objects. It doesn't have `/sta
 3. `uv run alembic current` must say `970279bf7c42`. Notes the rows of every table and the catalogue's fingerprint.
 4. Reads the SQL without connecting: `uv run alembic upgrade 970279bf7c42:d1b8069b199c --sql`.
 5. `uv run alembic upgrade head`
-6. **At once** the grants: `psql "$OWNER_DIRECT_URL" -v ON_ERROR_STOP=1 -v app_role=twiggy_app -f deploy/app_role_grants.sql`, the address from the environment.
+6. **At once** the grants: `psql "$OWNER_DIRECT_URL" -1 -v ON_ERROR_STOP=1 -v app_role=twiggy_app -f deploy/app_role_grants.sql`, the address from the environment.
 7. Checks: `alembic current` is `d1b8069b199c`, old rows and fingerprint unchanged, live `/health` still 200, and the MCP checks still pass on the live old build. Its
    `/ready` now says 503 `migration_pending`; that is expected until Phase 4.
 
@@ -97,6 +102,9 @@ including start-up.
 
 **The grants are not optional.** Every search, menu and cart now also reads `chat_restrictions`. A build without its grants never receives traffic (`access` in `/ready`).
 
+**Done on 24 December, 09:46 UTC.** 16 tables became 20; columns, constraints and indexes are the same as in a fresh local database; no old row and no dish changed; `twiggy_app` has no
+rights to change the schema or the catalogue. On the way we found that the live server was logging in as the owner and not as `twiggy_app`, so Phase 4 also changed `DATABASE_URL`.
+
 ## Phase 4: the new API on Railway 🔒 (15 minutes)
 
 **You:**
@@ -105,7 +113,8 @@ including start-up.
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL`, `APP_ENV` | leave them as they are |
+| `DATABASE_URL` | the **pooled** address of the role **`twiggy_app`**, with `sslmode=require`, sealed. Never the owner's |
+| `APP_ENV` | leave it as it is |
 | `WEB_PROXY_SECRET` | the new shared secret, **sealed** |
 | `GEMINI_API_KEY`, `GROQ_API_KEY` | from `backend/.env`, **sealed** |
 | `GENIE_LLM_ENABLED` | `false` for now |
@@ -117,10 +126,15 @@ including start-up.
 The old build serves until the new one passes. If Railway builds the old commit by mistake, that deployment fails at `/startup` (404) and nothing changes.
 
 **Claude:** `/ready` 200 with four `ok`; 13 tools; `scripts/interop.py` 18 of 18 with both clients; `scripts/live_checks.py` 19 of 19; a token from `/api/eval/token`. Each run
-deletes only its own users.
+deletes only its own users. And who is really logged in: as the owner, `select distinct usename from pg_stat_activity where datname = 'neondb'` must show `twiggy_app` for the server. A
+correct variable proves nothing by itself.
 
 **You: does Neon sleep?** Touch nothing for 10 minutes, then look at Neon → Branches: `production` must be "Idle" and "Last active" must stand still. If it is still active, tell Claude: the pool
 then needs a setting, a small change of code. Until then 6 hours a day are used: from now on the remaining 83 last about 13 days.
+
+**Done on 24 December, 10:10 UTC.** `/ready` with four `ok`, MCP checks 18 of 18 with both clients, smoke test 35 of 35, live checks 19 of 19, only `twiggy_app` logged in, one message proved that
+the model is off. All 60 temporary users are deleted. **Neon does sleep:** still awake after 8 quiet minutes, asleep after 16. Our guess is that its pooler keeps unused connections for about
+10 minutes, and only then do Neon's 5 minutes begin.
 
 ## Phase 5: the web app on Vercel 🔒 (20 minutes)
 
@@ -152,7 +166,22 @@ and that ours is covered is our reading.
 **Claude:** the public pages answer, the cookie is `Secure`, `HttpOnly` and starts with `__Host-`; sign up with a throwaway account, add with "+", change the quantity, log out and in;
 21 wrong log-ins end in 429.
 
+**Claude, about the log-out:** the check belongs in a browser on the https address. After "Log out" the cookie `__Host-twiggy` must be gone.
+
 **You:** meanwhile log in on a phone without Wi-Fi: it must still work. Railway's log has no "X-Twiggy-Visitor ignored".
+
+**Done on 24 December**, with 13 temporary accounts, all deleted. Passed: sign-up, log-in, isolation between people, cart, checkout with both approvals, tracking, cancelling, the log-in
+limit per visitor, streaming (13 events in 13 pieces, the first after 0.64 s), a reload in the middle of a reply, layouts from 360 to 1440 pixels. Found:
+
+- **Logging out ended the session on the server but left the cookie in the browser.** Browsers ignore a `Set-Cookie` that deletes a `__Host-` cookie without `Secure`. No data was open: the
+  token in it no longer worked. Fixed in the repository with tests over https; live from the next deployment.
+- **The region.** From Washington every request behind the log-in takes about 0.55 s, from India to the backend directly 0.13 s. Changed in the dashboard; it counts from the next deployment.
+- **Once, the first two page loads after the deployment hung for 30 seconds.** Never seen again in more than 100 loads: [frontend-performance.md](frontend-performance.md).
+
+Not tested: a second network, a real phone, Safari and Firefox.
+
+**After the next deployment**, Claude checks: `x-vercel-id` of `/login` contains `sin1`; log-out in a browser; the pictures come from `/food/…avif` with `immutable`; the times in
+[frontend-performance.md](frontend-performance.md) again; a picture that doesn't exist answers 404.
 
 ## Phase 6: the model, live 🔒 (at most 12 Gemini and 3 Groq requests)
 
@@ -221,7 +250,7 @@ details.
 
 - **Outside monitor:** any free one, with a mail to both of us, using GET (HEAD is answered with 405):
   - every 5 minutes `/startup` on Railway and `/login` on Vercel. Neither touches the database. Not `/signup`: it reads the cities;
-  - **once an hour `/ready`**. Each call wakes Neon for 5 minutes, about 15 compute-unit hours a month.
+  - **twice a day `/ready`**. Each call keeps Neon awake for up to 16 minutes (seen on 24 December), so once an hour could cost up to 48 of the 100 compute-unit hours a month.
 - **Once a day until the hand-in, then weekly:** one test token, one search over MCP, one message in the app; Railway usage, Neon hours, AI Studio requests.
 - **In Railway's log** look for: `genie turn failed`, `could not revoke`, `X-Twiggy-Visitor ignored`, `quota_exhausted`, any 5xx. Vercel Hobby keeps logs for one hour only.
 - Tokens for tests last 7 days, sessions 7 days, personal MCP tokens 90 days: the README shows the call instead of a token.
@@ -239,7 +268,7 @@ The five days end on 25 December.
 | Path | Asks the database | Says | For |
 |---|---|---|---|
 | `/startup` (new) | only until this process has passed the complete check once | the server started properly and answers | Railway; an outside monitor every few minutes |
-| `/ready` | at every call | whether the server can do its work now, and what is missing | us after each step; an outside monitor once an hour |
+| `/ready` | at every call | whether the server can do its work now, and what is missing | us after each step; an outside monitor twice a day |
 | `/health` | at every call, one statement | the database answers | Phase 1, and a rollback: it is the one path both builds have |
 
 `/ready` and `/health` keep their answers. The only difference: a catalogue that can't be read is now 503 with `"catalogue": "unreadable"` where it was a bare 500.
@@ -259,14 +288,14 @@ user reports 30 seconds. It can't be turned off without also losing the check of
 | Process hangs or crashes | no answer | no answer | Railway restarts it |
 | **Restart while the database is gone** | 503 until it is back | 503 | Railway tries again up to the limit of its restart policy (10 by default) and then may give up. Then: Redeploy by hand |
 
-**The trade-off.** Railway's green light no longer says anything about the database. `/ready` does, so somebody or something must ask it: a monitor once an hour.
+**The trade-off.** Railway's green light no longer says anything about the database. `/ready` does, so somebody or something must ask it: a monitor twice a day.
 The last row is the price for a check that can't be fooled by a restart. On the trial 10 is the most; on Hobby the number can be raised.
 
 *Tried on a real local server and Postgres:* 60 calls in 60 seconds sent not one statement; with the database taken away `/startup` 200 and `/ready` 503; after a restart
-during the outage `/startup` 503; with the database back everything 200, without a restart. Not provable locally: that Neon really goes to sleep. Phase 4 checks it.
+during the outage `/startup` 503; with the database back everything 200, without a restart. That Neon really goes to sleep could only be seen live: it does (Phase 4).
 
 **What else keeps Neon awake?** Nothing in the server runs by itself. An open page asks only while a reply is running, or while an order is under way and the page is visible.
-Neon's documents don't say in so many words that an open but idle connection lets it sleep; they speak of "active queries". Also part of the check in Phase 4.
+Neon's documents don't say in so many words that an open but idle connection lets it sleep; they speak of "active queries". Seen in Phase 4: it sleeps, only later than after 5 minutes.
 
 **The first request after a sleep** takes a few hundred milliseconds longer. The graders' tests may notice that once, not at every call.
 

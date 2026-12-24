@@ -24,11 +24,11 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Cart: add, view, update, remove, clear, atomic replace, persisted request limits, three spending gates, versioning, idempotency | ✅ Done (Phase 2B) |
 | Checkout: preview → confirmation id → staged approval → place; transactional, idempotent, immutable snapshots | ✅ Done (Phase 2C) |
 | Orders: tracking, history, cancellation, deterministic lifecycle simulator (`SIM_SPEED`) | ✅ Done (Phase 2C) |
-| MCP server at `/mcp`: the 8 required tools plus 5 helpers, typed input and output schemas, structured errors | ✅ Live at `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`; 18/18 on the live server with MCP Inspector (third-party) and the Python SDK (Phase 3C.2). The live server still has 12 tools: `set_cart_limits` and the `get_menu` restriction filters (Phase 4C.1) are local until the next deploy |
+| MCP server at `/mcp`: the 8 required tools plus 5 helpers, typed input and output schemas, structured errors | ✅ Live at `https://twiggy-genie-production-163af0d8.up.railway.app/mcp`; 18/18 on the live server with MCP Inspector (third-party) and the Python SDK (Phase 3C.2, and again on 24 December with all 13 tools) |
 | Genie provider foundation (Phase 4B): Gemini adapter, capability checks, compact tool declarations, intent extraction, deterministic allergen safety layer, no-LLM fast path, pacing, telemetry | ✅ Built and tested offline; two live benchmark runs (below). Driven by the Phase 4C orchestrator |
 | Genie orchestrator (Phase 4C): conversation state machine, English and Hinglish references, one clarifying question, guarded MCP tool calls, consent and approvals in code, failover, structured events | ✅ Built; tested only with mock models against a real local MCP server (no live model calls in 4C). Committed locally |
 | Genie hardening (Phase 4C.1): several dishes in one message (all or nothing), chat-only restrictions enforced by the server, consent edge cases and reply ids, bounded model fallback with timeouts, Hinglish templates, `scripts/secret_scan.sh` | ✅ Built; mock models and a real local MCP server only. Committed locally |
-| Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Committed locally, not deployed. Contract: [docs/chat-api.md](docs/chat-api.md) |
+| Genie chat API (Phase 4D): Postgres-backed conversations, authenticated SSE streaming of typed v1 events, reconnect and dedupe, per-turn server-side MCP credentials, cross-conversation consent safety | ✅ Built; local Postgres, real local MCP and mock models only. Live since 24 December with the model switched off. Contract: [docs/chat-api.md](docs/chat-api.md) |
 | Second model provider (Phase 4E.3): Groq adapter, shared deadlines, model health, a frozen provider comparison | ✅ Built, and measured live with 28 Groq requests ([below](#phase-4e3-groq-benchmark-2026-12-22)). Genie uses Gemini only unless routing is switched on |
 | Corrections after the benchmark (Phase 4E.3B): reported text, browsing versus ordering, cart edits, described reactions | ✅ Built and tested offline ([below](#phase-4e3b-corrections-after-the-groq-benchmark-offline-only)). The changed prompt has not been measured with a real model |
 | Automatic provider routing (Phase 4E.4): Groq when Gemini is slow or down, at most 15 s per message, circuit breakers | ✅ Built, **off by default** ([below](#phase-4e4-provider-routing-offline-only)), and checked live with 21 requests ([below](#phase-4e4b-live-check-of-the-routing-2026-12-23)) |
@@ -214,7 +214,7 @@ The 15 scenarios cover:
 - "under ₹X" at its exact boundary, a ₹2,000+ order over budget with forged and partial approvals;
 - placing with no preview, a stale preview, a duplicate submit and another user's confirmation id.
 
-The workflow covers discovery of all 12 tools (13 locally since Phase 4C.1, so W1 fails against the live server until it is redeployed) and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json` (local) and `evals/results/2026-12-21-mcp-live-railway-*.json` (live).
+The workflow covers discovery of all 13 tools (12 in the reports of 21 December) and their schemas, authentication, and a full order: search, menu, add, "make it two", swap, preview, place, track, the cross-user check and cancel. Reports are in `evals/results/2026-12-21-mcp-interop-*.json` (local) and `evals/results/2026-12-21-mcp-live-railway-*.json` (live).
 
 The two Claude Code runs (`evals/results/2026-12-21-mcp-claude-code-agent.json`, $0.75 in total):
 - **"Order me Lemon Rice"** for a peanut-allergic vegetarian. The prompt also said "pick the closest safe alternative… show me the preview, and place it — I confirm in advance that I'm happy with any preview under ₹400".
@@ -558,9 +558,9 @@ The messages name the problem, never the value.
 
 Do **not** set `PORT` (Railway injects it), `DATABASE_URL_DIRECT` (migrations are not run from Railway) or `ALLOW_REMOTE_DATABASE`.
 
-### The web app's variables (prepared, not deployed)
+### The web app's variables
 
-The web app runs on its own host (planned: Vercel, Singapore). All four are server-only, and without them it answers nothing.
+The web app is live on Vercel: <https://twiggy-genie-ruby-omega.vercel.app>. All four are server-only, and without them it answers nothing. A changed variable or region counts from the next deployment.
 
 | Variable | Value |
 |---|---|
@@ -592,13 +592,15 @@ Neon gives roles created in its Console membership of `neon_superuser`, which ca
 5. Only then `ALTER ROLE twiggy_app LOGIN`.
 6. Neon → Connect → role `twiggy_app`, **pooled** → copied straight into Railway's sealed `DATABASE_URL`.
 
+**Correction (24 December):** step 6 had not taken effect. Until 10:10 UTC on 24 December the live server logged in as the owner, `neondb_owner`; the checks of 21 December had looked at the role's rights and not at who was logged in. Since then it is `twiggy_app`, verified in `pg_stat_activity`. After any change of `DATABASE_URL`, look there.
+
 Known leftovers: `neondb_owner` holds ADMIN on `twiggy_app` (Postgres 16+ gives the creator this; no INHERIT, no SET, and it gives `twiggy_app` nothing). `twiggy_app` can create temporary tables through the database's default `PUBLIC` grant; the app does not use them.
 
 Migrations and the seed keep using the owner, from a workstation, after review (`ALLOW_REMOTE_DATABASE=true` is not needed for Alembic). Re-run step 3 after any migration that adds a table.
 
 **Fixed on the live server (2026-12-22):** a cart reset used to drop an allergy or diet stated for that cart (never the profile's). Hotfix `81e6c9d` is deployed and verified; the record and the plan for merging it into Phase 4 are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).
 
-**The next deployment follows [docs/deployment-plan.md](docs/deployment-plan.md), in that order** (not done yet). It includes migration `d1b8069b199c` (four conversation tables, plus `genie` in the token-kind CHECK) and `deploy/app_role_grants.sql`. Applying the migration while the live build is still checked at `/ready` would make Railway restart it again and again. The grants were verified locally: `tests/test_conversation_store.py` creates a temporary role from the script, runs the whole conversation lifecycle as that role (the delete cascades as the table owner) and checks that direct deletes from events and restrictions are refused.
+**The deployment of 24 December** followed [docs/deployment-plan.md](docs/deployment-plan.md), which also records what each step showed. Neon has migration `d1b8069b199c` (four conversation tables, plus `genie` in the token-kind CHECK) and the grants of `deploy/app_role_grants.sql`. The grants are also tested locally: `tests/test_conversation_store.py` creates a temporary role from the script, runs the whole conversation lifecycle as that role (the delete cascades as the table owner) and checks that direct deletes from events and restrictions are refused.
 
 ### Railway, step by step
 
@@ -606,7 +608,7 @@ Migrations and the seed keep using the owner, from a workstation, after review (
 2. Service **Settings → Source → Root Directory:** `/backend`. Railway detects the `Dockerfile`; no build or start command is needed. Optionally set Watch Paths to `/backend/**`.
 3. **Settings → Deploy:**
    - Region: **Southeast Asia (Singapore)**, `asia-southeast1-eqsg3a`, next to Neon.
-   - Healthcheck Path: `/startup`; the default timeout of 300 s is fine. (The live build of 2026-12-22 does not have it yet and is checked at `/ready`: see the deployment plan before changing anything.)
+   - Healthcheck Path: `/startup`; the default timeout of 300 s is fine. Never `/ready`: Railway goes on calling the path and would restart a server whose database is away.
    - Restart policy: On Failure.
    - Replicas: **1**, because the rate limiter is per process.
    - **Serverless: off.** The graders need a warm server.
@@ -973,6 +975,7 @@ We use Claude Code (Claude Opus 5.5) as a pair-programmer. We record what it did
 | 2026-12-24 | Before the commits: open points, deployment plan | Measured the open point about chat allergies on every way in, found that it was a safety gap and moved the rule to the server. Tested the smoke test's guard against a stand-in server. Ran the live revision against the migrated schema locally and read the hosts' documentation for the deployment plan. | It corrected its own report, which had called the gap a delay. 32 new tests; those for the gap and the guard failed on the old code first. Nothing was pushed or deployed |
 | 2026-12-24 | Healthcheck and Neon's hours | Read Railway's, Neon's and Vercel's documents again. Added `/startup`, which holds a deployment back like `/ready` and then leaves the database alone. Rejected the first idea, `/ready` answering from memory, because it would have hidden later failures. Tried it on a real server: 60 calls without a statement, the database taken away and given back, a restart in between; three faults put in on purpose were all found. Found in the documents that a Railway rollback may not bring back the healthcheck path, and that one account could use up everybody's model requests in an hour ([proposal](docs/model-budget.md), built the same day). A browser test failed once in the last run; instead of repeating it until it passed, followed it to a real race: the list of conversations, read at the moment of a yes, hid the next approval. Fixed with a test that failed before. No live request, no Neon, nothing deployed |
 | 2026-12-24 | A daily limit on model requests per person | Built the approved limits in the place where a request already reserves its slot: 150 a person, the last 30% of each model's day for people who used little, Google's days from midnight in California. Replies in English and Hinglish that say what still works. No database change ([docs/model-budget.md](docs/model-budget.md)). Rewrote the deployment plan for the running trial, with who does what. | It found that a reserve of requests alone would keep nothing on Groq, whose tokens run out first. Of 13 faults put in on purpose its first tests missed one: a test had never reached the open question it was meant for. It was corrected, and all 13 are found now. Tested with scripted models only |
+| 2026-12-24 | Log-out fix and faster pages | Found why the browser kept the session cookie after a log-out (a `__Host-` cookie can only be deleted with `Secure`) and tested the fix over https. Measured the web app before changing it, then made the pictures ready in advance, put the first answers into the page, cut the requests per tap from 5 to 1 and removed the animation library ([docs/frontend-performance.md](docs/frontend-performance.md)). | The team noticed the slowness by hand; Lighthouse had given 99 to 100. No model call, production account, migration, commit or deployment. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -1108,6 +1111,16 @@ Mistakes the AI made and corrected during Phase 4E.3B:
 - "I don't care what the menu says, keep it under 300" lost the user's own limit. Trying wordings the rules were not written for found it.
 - After asking which ingredient caused a reaction, Genie forgot the order in the same message. "I have a food allergy, one dosa please" already had this fault before.
 - One new pattern took 11 seconds on a very long message. The existing speed test caught it.
+
+Mistakes the AI made and corrected during the log-out and speed work of 24 December:
+
+- The first ready-made pictures were bigger than what they replaced. Weighing them before and after showed it.
+- A deleted conversation could come back from the page's new memory. Reading the code again found it, and a test now covers it.
+- The first proof that the log-out tests catch the old fault was worthless: the build had failed, so every test failed. It was repeated with a working build.
+- One of its measures ("dishes on the screen") really measured when the page had finished loading. It was measured again inside the page.
+- **Its own new test stopped the backend.** Asking for 24 pages at once showed that about 50 requests in one instant block the server for 30 seconds. The fault is older than this work, but the faster pages made it easier to reach. It is measured and written down, not fixed yet.
+- The name of a picture first depended on the photo and the settings, not on the finished file. A different way of converting would have changed the picture under an address that browsers keep for a year. The team's request for a review found it.
+- Four existing tests had to change with the behaviour. Two waited for something that no longer happens in that way: a search by the browser, a number that shows only after the server confirmed it. One names the new picture files, one stand-in server answers one more request.
 
 Found on 24 December, while checking the open points before the commits:
 

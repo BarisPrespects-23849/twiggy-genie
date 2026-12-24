@@ -202,7 +202,8 @@ If the secrets or clocks differ, nobody gains anything: all visitors share one l
   Region Singapore, next to the backend.
 - If the browser leaves, the forwarded request is aborted. The turn goes on: it belongs to the backend, not to the request.
 - Proven locally on the production build with `scripts/check-stream.mjs`: 100 seconds open, every event passed on within 6 ms.
-  **Not proven on Vercel**, which needs a deployment. If the host buffers or cuts it, the Next.js server moves to Railway; the
+  On Vercel (24 December): every event of a turn arrives in its own piece, the first after 0.64 s from Washington. A stream longer
+  than two seconds needs a live model and is not proven there yet. If the host cuts it, the Next.js server moves to Railway; the
   code stays the same.
 
 ### Events: resume, deduplicate, recover
@@ -219,7 +220,8 @@ If the secrets or clocks differ, nobody gains anything: all visitors share one l
 | `stream.replay` | Not shown as a new turn |
 | `409 TURN_IN_PROGRESS` | Attach to the running turn, keep the draft |
 | `interrupted` | Re-read cart and orders, then show what is known. Never resend a yes |
-| Page opened | Conversation detail, stored events through the same reducer, cart re-read, then live if a turn runs |
+| Page opened | Conversation detail, stored events and cart, all three at once; then live if a turn runs |
+| Conversation opened again | It is shown as it was left, from the memory of this page, with every button asleep until those three have answered. Only newer events are fetched |
 
 Not covered by the backend: a history of hundreds of turns replays every event. Not measured yet.
 
@@ -237,7 +239,8 @@ Not covered by the backend: a history of hundreds of turns replays every event. 
 - Truth is the server's cart. The higher `version` wins, from the stream or from an answer.
 - One change at a time. Each has an `Idempotency-Key`, kept through retries, and `expected_version`. On a version conflict:
   re-read, show the new cart, do not repeat the change by itself.
-- The number changes on screen when the server answers. The control waits meanwhile, and no total is worked out in the browser.
+- The number pressed for shows at once, paler, and further presses count from it; the last one is sent when the change before it is
+  through. Price and total stay the server's, paler too until it answers, and ordering waits for the final number.
 - A change by button voids the order on screen at once (`applyCart`); "Review order" asks Genie for a fresh one.
 - While Genie is working, the buttons wait: both write the same cart.
 - Undo after removing is a new add with a new key, not a rollback. It can fail, and then says so.
@@ -262,14 +265,11 @@ page not found.
 | | Restaurants, menus and filters as pages: [phase-5b-requirements-audit.md](phase-5b-requirements-audit.md) |
 | | Voice, group orders, "your usual" (bonus) |
 
-Before a deployment, each step only after approval:
-
-1. Migration `d1b8069b199c` and the grants on Neon, reviewed by hand. Then the backend, from `main`.
-2. The app on its host, in Singapore, with the four variables in `frontend/.env.example`. Without them it answers nothing.
-3. `scripts/check-stream.mjs`'s test repeated on that host, and the journey once with a live model.
+Live since 24 December ([deployment-plan.md](deployment-plan.md)). Still open: a long stream and the whole journey with a live model.
+How fast it is and why: [frontend-performance.md](frontend-performance.md).
 
 ## Versions
 
 Next.js 16.5.3, React 19.3.1, TypeScript 6.0.3 (typescript-eslint does not support 7 yet), Tailwind CSS 4.3.5, ESLint 9.39.5,
-Motion 15.0.3, Radix 1.9.1, Lucide 1.96.0, Playwright 1.66.1, axe 4.14.1. All pinned. Scripts run through
+Radix 1.9.1, Lucide 1.96.0, Playwright 1.66.1, axe 4.14.1. All pinned. Scripts run through
 `scripts/with-node.sh`, because npm would otherwise prefer a stray `node` from a parent folder.
