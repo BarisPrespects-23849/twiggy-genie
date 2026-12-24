@@ -90,6 +90,7 @@ def create_app(
     app.state.clock = clock or SystemClock()
     app.state.genie = genie or build_genie(settings)
     app.state.runner = None
+    app.state.started_at = None  # when this process first passed the readiness check (GET /startup)
 
     app.add_middleware(
         CORSMiddleware,

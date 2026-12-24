@@ -73,6 +73,12 @@ def main() -> int:  # noqa: C901, PLR0915 - one flat list of checks reads best
         )
         r = c.get("/ready")
         check("/ready 200, all checks ok", r.status_code == 200 and r.json()["status"] == "ok", r.json())
+        first, again = c.get("/startup"), c.get("/startup")  # the platform's healthcheck path
+        check(
+            "/startup 200, answered from the check made at start-up",
+            first.status_code == again.status_code == 200 and first.json() == again.json(),
+            first.text[:80],
+        )
         r = httpx.get(f"http://{host}/health", timeout=30, follow_redirects=False)
         check(
             "plain http is redirected to https (edge)",

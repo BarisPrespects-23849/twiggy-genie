@@ -104,6 +104,8 @@ jobs:
           code=$(curl -s -o ready.json -w '%{http_code}' http://127.0.0.1:8123/ready); cat ready.json
           test "$code" = 503
           grep -q '"schema":"ok"' ready.json && grep -q '"catalogue":"empty"' ready.json
+          # The platform's healthcheck path must stay closed as well.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8123/startup)" = 503
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8123/mcp)" = 401
           test "$(docker exec api id -u)" = 10001
       - if: always()
