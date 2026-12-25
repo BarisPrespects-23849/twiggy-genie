@@ -14,7 +14,7 @@ from typing import Literal
 from app.genie.evidence import own_words
 from app.genie.fastpath import normalise
 
-Kind = Literal["more", "different", "explain", "compare"]
+Kind = Literal["more", "different", "explain", "compare", "better"]
 Aspect = Literal["price", "eta_minutes", "rating", "mild", "spicy", "value"]
 
 # ---------------------------------------------------------------- wishes
@@ -23,7 +23,7 @@ Aspect = Literal["price", "eta_minutes", "rating", "mild", "spicy", "value"]
 # how to look for (app/genie/suggest.py). Moods and figures of speech are the model's to translate into
 # these.
 _WISHES = {
-    "light": r"light(?:er)?|halk[aei]|(?:not (?:too |so |very )?|nothing (?:too )?)heavy|(?:zyada )?heavy nahi",
+    "light": r"light(?:er)?|halk[aei]|(?:not|nothing|\w*n't|dont|without|no)\b[^.,;]{0,24}\bheavy|(?:zyada )?heavy nahi",
     "filling": r"filling|hearty|substantial|heav(?:y|ier)|pet bhar\w*(?: ja\w+)?|bhar ?pet",
     "comfort": r"comfort(?:ing)?(?: food)?|home[- ]?(?:style|ly|cooked)|ghar jais[aei]",
     "healthy": r"health(?:y|ier)",
@@ -41,6 +41,13 @@ _WISHES = {
                 r"jo (?:tumhe|aapko|tujhe) (?:\w+ )?lage",
 }  # fmt: skip
 WISHES = {name: re.compile(rf"\b(?:{rx})\b") for name, rx in _WISHES.items()}
+# A wish turned down: "nothing sweet", "forget sweets", "don't want anything cheap", "meetha nahi".
+_NOT_BEFORE = re.compile(
+    r"(?<!why )\b(?:no|not|nothing|without|forget|skip|bina|dont|\w+n't)(?: (?:want|need|like|fancy|feel|give|show|me|more|any|"
+    r"anything|something|the|a|an|too|very|so|really|that)){0,4} $"
+)
+_NOT_AFTER = re.compile(r"^ (?:(?:\w+ )?(?:nahi|nahin|mat)\b)")
+_SAVOURY = re.compile(r"\b(?:savou?ry|namkeen|salty)\b")
 
 
 def _set(words: str) -> frozenset[str]:
@@ -69,16 +76,32 @@ def _leftover(text: str, cores: list[re.Pattern[str]], extra: frozenset[str] = f
 def wishes(text: str) -> list[str]:
     """The wishes said in so many words, wherever they stand in the message."""
     t = normalise(own_words(text))
-    found = [name for name, rx in WISHES.items() if rx.search(t)]
+    against = unwanted(text)
+    found = [name for name, rx in WISHES.items() if rx.search(t) and name not in against]
     if "light" in found and "filling" in found and not re.search(r"filling|hearty|bhar", t):
         found.remove("filling")  # "not too heavy"
     return found
 
 
+def unwanted(text: str) -> set[str]:
+    """The wishes the words turn down and don't ask for elsewhere: "forget sweets, something quick"."""
+    wanted: set[str] = set()
+    against: set[str] = set()
+    for part in re.split(r"[.,;:!?\n–—]+| but | lekin | magar ", own_words(text).lower()):
+        t = normalise(part)
+        for name, rx in WISHES.items():
+            for m in rx.finditer(t):
+                no = _NOT_BEFORE.search(t[: m.start()]) or _NOT_AFTER.search(t[m.end() :])
+                (against if no else wanted).add(name)
+        if _SAVOURY.search(t):
+            against.add("sweet")
+    return against - wanted
+
+
 def only_wishes(text: str) -> list[str]:
     """The wishes, if the message is nothing else: "something light please"."""
     t = normalise(text)
-    found = wishes(t)
+    found = wishes(text)
     extra = _set(
         "good nice tasty accha acha achha mast badhiya khila khilao khilado try lunch dinner breakfast tonight"
     )
@@ -141,9 +164,17 @@ class FollowUp:
     on: Aspect | None = None  # what is compared; None: overall
 
 
+_SPAN = re.compile(r"\b(first|last|pehle|akhri|aakhri) (?:two|2|dono|do)\b")
+
+
 def options_named(text: str, count: int) -> tuple[int, ...]:
     """The options a message points at: "the second one", "1 and 3", "dusra wala"."""
     t = normalise(text)
+    span = _SPAN.search(t)
+    if span and count > 1:  # "the first two", "aakhri dono"
+        return (0, 1) if span[1] in ("first", "pehle") else (count - 2, count - 1)
+    if count == 2 and re.search(r"\b(?:both|dono|the two)\b", t):
+        return (0, 1)
     if re.search(
         r"\b(?:arriv\w*|reach\w*|com(?:e|es|ing)|deliver\w*|gets?)\s+(?:here\s+|to me\s+|me\s+)?(?:the\s+)?first\b",
         t,
@@ -177,6 +208,8 @@ def read(text: str, count: int) -> FollowUp | None:
         return None
     if _DIFFERENT.search(t) and not _leftover(t, [_DIFFERENT, _MORE], _ROUNDING):
         return None if about else FollowUp("different")
+    if not about and _BETTER.search(t) and not _leftover(t, [_BETTER], _CHOOSING):
+        return FollowUp("better", on="rating")
     on = aspect(t)
     asks = bool(_WHICH.search(t)) or (on is not None and re.match(r"(?:and |aur )?(?:the )?", t) and text.strip().endswith("?")
                                       and (_BEST.search(t) or "sabse" in t))  # fmt: skip
@@ -188,6 +221,96 @@ def read(text: str, count: int) -> FollowUp | None:
     if _MORE.search(t) and not _leftover(t, [_MORE], _ROUNDING):
         return FollowUp("more")
     return None
+
+
+# "Anything better?" The one thing a menu can say about better is the rating.
+_BETTER = re.compile(
+    r"\b(?:(?:any ?thing|something|kuch|koi|any(?: options?)?) (?:else )?(?:better|(?:zyada|aur) (?:acch?a|badhiya))|"
+    r"[iu](?:n|s)?se (?:better|behtar|(?:zyada |aur )?(?:acch?a|badhiya))|(?:better|higher)[- ]rat(?:ed|ings?))\b"
+)
+
+
+def better(text: str) -> bool:
+    return bool(_BETTER.search(normalise(own_words(text))))
+
+
+_LISTS = r"(?:lists?|options?|ones|suggestions?|picks|choices|set|dishes|wal[ei])"
+_FIRST_LIST = re.compile(
+    rf"\b(?:(?:very )?first|original|initial|shuru|pehl[ei]) (?:wal[ei] )?(?:few )?{_LISTS}\b"
+)
+_LAST_LIST = re.compile(
+    rf"\b(?:earlier|previous|old|last|before|pi(?:ch|chh|cch)l[ei]) (?:wal[ei] )?{_LISTS}\b"
+)
+_RETURNING = re.compile(
+    r"\b(?:go(?:ing)? back|back to|bring back|wapas|wapis|again|phir se|dobara|return to|show (?:me )?(?:the|those))\b"
+)
+
+
+# "The earlier ones looked nicer": the past tense is about a list that is no longer on screen.
+_WERE_BETTER = re.compile(
+    r"\b(?:ones|options|those|dishes) (?:were|looked|sounded|seemed) (?:\w+ )?(?:better|nicer|good|nice|fine)\b|"
+    r"\bwal[ei] (?:hi )?(?:zyada )?(?:better|behtar|acch?e|theek|sahi) the\b"
+)
+
+
+def goes_back(text: str) -> int | None:
+    """ "back to the first list" (0), "show me the earlier list again" (-1), or None. "Pehle wala" is one
+    dish, not a list, so a list must be named or the message must say that it returns to something."""
+    t = normalise(own_words(text))
+    if not _RETURNING.search(t) and not _WERE_BETTER.search(t) and not re.search(r"\bdikha\w*\b", t):
+        return None
+    if _WERE_BETTER.search(t):
+        return -1
+    if _FIRST_LIST.search(t):
+        return 0
+    if _LAST_LIST.search(t) or re.search(
+        r"\b(?:go back|show (?:me )?(?:those|them|that|these) again|wapas dikha\w*)\b", t
+    ):
+        return -1
+    return None
+
+
+_ASKING = re.compile(
+    r"\b(?:what|what's|whats|which|why|how|when|where|who|is|are|does|did|kya|kaun\w*|konsa|kyun?|kyon|kitn\w*|kais\w*|kab)\b"
+)
+
+
+def asks(text: str) -> bool:
+    """The message is a question, not a request to see something."""
+    own = own_words(text)
+    return own.rstrip().endswith("?") or bool(_ASKING.search(normalise(own)))
+
+
+def one_meant(text: str) -> bool:
+    """ "This one", "it", "yeh wala": one option, not the whole list."""
+    return bool(
+        re.search(
+            r"\b(?:th(?:is|at)(?: one| dish)?|it|(?:yeh|ye|woh|wo|yahi|wahi) wal[ai])\b",
+            normalise(own_words(text)),
+        )
+    )
+
+
+def definite(text: str) -> bool:
+    """ "Whichever ...", "the one that ...", "jo ... woh": one particular option, described."""
+    return bool(re.search(r"\b(?:whichever|the one|jo|jis\w*)\b", normalise(own_words(text))))
+
+
+_GLAD = re.compile(
+    r"\b(?:(?:looks?|sounds?|seems?|that's|thats|is|it's) (?:so |really |very |just |absolutely )?"
+    r"(?:good|great|nice|perfect|lovely|amazing|awesome|delicious|yummy|tasty)|"
+    r"(?:acch?a|mast|badhiya|sahi) (?:lag raha|hai)|love(?:ly| it)|wow|yum(?:my)?|nice|great|awesome|perfect|mast|badhiya)\b"
+)
+
+
+def likes(text: str) -> bool:
+    """Praise and nothing else. It is no request, and never a yes."""
+    t = normalise(own_words(text))
+    if re.search(r"\b(?:but|too|par|lekin|magar)\b", t):  # "looks good but too much"
+        return False
+    return bool(_GLAD.search(t)) and not _leftover(
+        t, [_GLAD], _set("ooh oh woah hmm so much all bahut bohot yaar tonight")
+    )
 
 
 _THANKS = re.compile(r"\b(?:thanks|thank you|thankyou|thx|ty|shukriya|dhanyavaad|dhanyavad)\b")
@@ -242,7 +365,7 @@ def excepts(text: str) -> bool:
 
 _UNRECORDED = re.compile(
     r"\b(?:health\w*|light(?:er|est)?|heav\w*|filling|tast(?:y|ier|iest)|bigg(?:er|est)|larg(?:er|est)|protein|"
-    r"calori\w*|nutriti\w*|fresh\w*|popular\w*|famous|authentic|halk[ae]|bhaari|swaad\w*)\b"
+    r"calori\w*|nutriti\w*|oil\w*|greas\w*|tel wal\w*|crisp\w*|crunch\w*|fresh\w*|popular\w*|famous|authentic|halk[ae]|bhaari|swaad\w*)\b"
 )
 
 

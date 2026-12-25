@@ -24,7 +24,7 @@ def _set(words: str) -> frozenset[str]:
     return frozenset(words.split())
 
 
-def _norm(text: str) -> str:
+def norm(text: str) -> str:
     text = re.sub(r"(?<=\d),(?=\d)", "", lower(text))  # 1,500 -> 1500
     return digits(" ".join(re.sub(r"[!?;:()\"]+", " ", text).split()))
 
@@ -86,7 +86,7 @@ def _unrefused(rx: re.Pattern[str], t: str) -> bool:
 
 def comparisons(text: str, *, swapping: bool = False) -> Comparisons:
     """What the user wants to be strictly better than the current dish or options."""
-    t = _LIMIT_NOT_COMPARISON.sub(" ", _norm(own_words(text)))
+    t = _LIMIT_NOT_COMPARISON.sub(" ", norm(own_words(text)))
     return tuple(
         k for k, rx in _COMPARE.items() if _unrefused(rx, t) or (swapping and _unrefused(_SOFT[k], t))
     )
@@ -94,7 +94,7 @@ def comparisons(text: str, *, swapping: bool = False) -> Comparisons:
 
 def unsupported_comparison(text: str) -> str | None:
     """A comparison no tool can check ("healthier", "spicier"): said honestly, never approximated."""
-    m = _UNSUPPORTED.search(_norm(text))
+    m = _UNSUPPORTED.search(norm(text))
     return m.group(0) if m else None
 
 
@@ -106,7 +106,7 @@ _QUALITY = re.compile(
 
 def unfilterable(text: str) -> str | None:
     """A quality no menu here records ("light", "crispy"): the user is told it was not used."""
-    m = _QUALITY.search(_norm(text))
+    m = _QUALITY.search(norm(text))
     return m.group(0) if m else None
 
 
@@ -120,7 +120,7 @@ _COMPARISON_FILLER = _set("""
 
 def only_comparison(text: str) -> Comparisons:
     """The comparisons, if the message is nothing else ("something cheaper and less spicy")."""
-    t = _norm(text)
+    t = norm(text)
     found = comparisons(t)
     if not found or _LIMIT_NOT_COMPARISON.search(t):
         return ()
@@ -222,7 +222,7 @@ def money_limits(text: str) -> list[Money]:
 
 
 def _money(text: str) -> list[Money]:
-    t = _norm(text)
+    t = norm(text)
     out: list[Money] = []
     denied = _denied(t)
     for rx, exclusive in _MONEY:
@@ -243,14 +243,14 @@ def _denied(t: str) -> set[int]:
 
 def money_denied(text: str) -> set[int]:
     """Amounts the user names as a floor or refuses as a limit: a model's limit at one of them is wrong."""
-    t = _norm(own_words(text))
+    t = norm(own_words(text))
     limits = {m.amount for m in _money(t)}
     return {int(m["n"]) for rx in _NOT_A_LIMIT for m in rx.finditer(t)} - limits
 
 
 def could_be_money(text: str, amount: int) -> bool:
     """The number is in the text and is not only a delivery time or a small count."""
-    t = _norm(text)
+    t = norm(text)
     if amount < 50 and not _HAS_CURRENCY.search(t):
         return False
     return bool(re.search(rf"(?<!\d){amount}(?!\d)(?!\s*-?\s*(?:mins?|minutes?|minat)\b)", t))
@@ -262,7 +262,7 @@ def eta_limit(text: str) -> int | None:
 
 
 def _eta(text: str) -> int | None:
-    t = _NOT_A_DEADLINE.sub(" ", _norm(text))
+    t = _NOT_A_DEADLINE.sub(" ", norm(text))
     found = [int(m["n"]) - bool(m["strict"] or m["strict2"]) for m in _MINUTES.finditer(t)]
     for rx, n in (*_LONG, (_HALF_HOUR, 30), (_HOUR, 60)):
         if rx.search(t) and not re.search(rf"(?:{rx.pattern})\s+(?:away|ago|drive|walk|late|baad)\b", t):
@@ -274,7 +274,7 @@ def _eta(text: str) -> int | None:
 def could_be_deadline(text: str, minutes: int) -> bool:
     """The message can mean this delivery time: it holds the number, or speaks of time in other words. A
     number that is only a distance or an age ("I live 30 minutes away") does not count."""
-    t = _norm(text)
+    t = norm(text)
     elsewhere = (
         rf"(?<!\d){minutes}\s*-?\s*(?:mins?|minutes?|minat)\s+(?:away|ago|from|drive|walk|door|late)\b"
     )
@@ -331,7 +331,7 @@ def diet(text: str) -> str | None:
 
 
 def _diet(text: str) -> str | None:
-    t = _norm(text)
+    t = norm(text)
     if _WEEKDAY.search(t):
         return None
     no_meat = _NO_MEAT.search(t)
@@ -347,12 +347,12 @@ def _diet(text: str) -> str | None:
 
 def diet_denied(text: str) -> bool:
     """The user says they have no such diet ("I'm not vegetarian", "I eat everything")."""
-    t = _norm(own_words(text))
+    t = norm(own_words(text))
     return _diet(t) is None and bool(_NOT.search(t) or _ANYTHING.search(t) or re.search(r"but i'?m not\b", t))
 
 
 def diet_words(text: str) -> list[str]:
-    t = _norm(text)
+    t = norm(text)
     return [m.group(0) for rx in (*_DIETS.values(), _NONVEG, _NO_MEAT) for m in rx.finditer(t)]
 
 
@@ -394,7 +394,7 @@ def spice(text: str) -> str | None:
 
 
 def _spice(text: str) -> str | None:
-    t = _norm(text)
+    t = norm(text)
     if _EITHER.search(t):
         return None
     refused = any(
@@ -412,15 +412,35 @@ def _spice(text: str) -> str | None:
     return "spicy" if any(_SPICY.search(c) for c in sure) else None
 
 
+# The kinds of kitchen whose names can't be the name of a dish ("biryani" can).
+_KITCHEN = {
+    "North Indian": r"north indian", "South Indian": r"south indian", "Chinese": r"chinese",
+    "Street Food": r"street food", "Desserts": r"desserts?",
+}  # fmt: skip
+
+
+def kitchen(text: str) -> str | None:
+    """The one kind of food the words name, unless they turn it down ("no Chinese", "Chinese nahi")."""
+    t = norm(own_words(text))
+    named = [k for k, rx in _KITCHEN.items() if re.search(rf"\b{rx}\b", t)]
+    if (
+        len(named) != 1
+        or _NEGATION.search(t)
+        or re.search(r"\b(?:except|but|bored|tired|instead of|other than|forget|skip)\b", t)
+    ):
+        return None
+    return named[0]
+
+
 def spice_denied(text: str) -> bool:
     """Either is fine, or the user refuses the change ("don't make it less spicy")."""
-    t = _norm(own_words(text))
+    t = norm(own_words(text))
     rx = _COMPARE["less_spicy"]
     return _spice(t) is None and bool(_EITHER.search(t) or (rx.search(t) and not _unrefused(rx, t)))
 
 
 def mentions_spice(text: str) -> bool:
-    return bool(_SPICE_WORD.search(_norm(text)))
+    return bool(_SPICE_WORD.search(norm(text)))
 
 
 # ---------------------------------------------------------------- browsing, buying, swapping
@@ -452,7 +472,7 @@ _BUY = re.compile(
 
 def browsing(text: str) -> bool:
     """The user asks to see choices. Then nothing is added, whatever the model calls the message."""
-    t = _norm(text)
+    t = norm(text)
     if _SHOW.search(t) or _CHOICES_WANTED.search(t):
         return True
     if _CHOICES_MEANT.search(t) and not _BUY.search(t):
@@ -477,7 +497,7 @@ _STAYING_AFTER = re.compile(r"^\s*(?:se\s+|ka\s+|ki\s+)?(?:nahi|nahin|mat)\b")
 
 def elsewhere(text: str) -> bool:
     """The user asks for a restaurant other than the cart's, without naming one."""
-    t = _norm(text)
+    t = norm(text)
     return any(
         not _STAYING.search(t[: m.start()]) and not _STAYING_AFTER.match(t[m.end() :])
         for m in _ELSEWHERE.finditer(t)
@@ -491,13 +511,13 @@ def no_place_name(name: str) -> bool:
             rf"(?:(?:the|a|an|from|same|this|that|current|my|another|different|any|some|other|yahi|wahi|usi|isi|"
             rf"(?:dus|doos)r[aei]|kis[ie]|koi|aur|kahin|alag)\s+)*(?:{_PLACES}|here|there|same|one|else|elsewhere|"
             r"somewhere else|kahin aur|yahan|wahan|yahin|wahin|cart)",
-            _norm(name).strip(),
+            norm(name).strip(),
         )
     )
 
 
 def buying(text: str) -> bool:
-    return bool(_BUY.search(_norm(text))) and not browsing(text) and not text.strip().endswith("?")
+    return bool(_BUY.search(norm(text))) and not browsing(text) and not text.strip().endswith("?")
 
 
 _OLD = r"(?P<old>.*?)"
@@ -540,7 +560,7 @@ class Swap:
 
 def swap(text: str) -> Swap | None:
     """A request to replace something. "Change it to three" changes a quantity, so it is not one."""
-    t = re.sub(r"[.,]+$", "", _norm(text))
+    t = re.sub(r"[.,]+$", "", norm(text))
     if re.search(r"\b(?:don't|dont|do not|never|no need to) (?:swap|replace|change|exchange|switch)\b", t):
         return None
     for rx in _SWAPS:
@@ -592,15 +612,15 @@ class CountChange:
     more: bool = False  # `n` is added to the line, not its new count
 
 
-def _plain(text: str) -> str:
-    t = re.sub(r"[.,]+$", "", _norm(own_words(text)))
+def plain(text: str) -> str:
+    t = re.sub(r"[.,]+$", "", norm(own_words(text)))
     return re.sub(r"^[\s.,]+", "", _POLITE_END.sub("", re.sub(r"[.,]+$", "", t)))
 
 
 def count_change(text: str) -> CountChange | None:
     """ "The second one, make that three", "change the raita to two", "one more naan": the whole message
     changes the count of something already ordered. The caller checks that it names a line of the cart."""
-    t = _plain(text)
+    t = plain(text)
     if re.search(r"\b(?:don't|dont|do not|never|instead)\b", t):
         return None
     for rx in _COUNT_CHANGES:
@@ -619,7 +639,7 @@ def count_change(text: str) -> CountChange | None:
 
 def removal(text: str) -> str | None:
     """The words for the one thing to take out of the cart, when that is the whole message."""
-    t = _plain(text)
+    t = plain(text)
     m = next((m for rx in _REMOVE if (m := rx.search(t))), None)
     if m is None or re.fullmatch(r"(?:drop|lose|scrap) (?:it|that|this)", t):  # "drop it": forget it, perhaps
         return None
@@ -640,18 +660,18 @@ _ADDS = re.compile(r"\b(?:add|more|another|extra|also|too|aur|bhi|again|phir se)
 
 
 def removes(text: str) -> bool:
-    t = _norm(text)
+    t = norm(text)
     return bool(_REMOVES.search(t) or _NON_LATIN.search(t))
 
 
 def edits(text: str) -> bool:
     """The words describe a change to something already there, not only a new order."""
-    return bool(_EDITS.search(_norm(text))) or removes(text)
+    return bool(_EDITS.search(norm(text))) or removes(text)
 
 
 def adds(text: str) -> bool:
     """The user says the food comes on top of what they have ("add", "one more", "also")."""
-    return bool(_ADDS.search(_norm(text)))
+    return bool(_ADDS.search(norm(text)))
 
 
 _NOT_A_DISH = _set("""
@@ -679,14 +699,14 @@ def names_food(phrase: str) -> bool:
     """Whether a phrase the model gave as a dish can be one. "Something lighter" and "your best
     recommendation" are made only of wishes, comparisons and ordinary words, so they name nothing that could
     be looked up."""
-    t = _norm(phrase)
+    t = norm(phrase)
     for rx in (*WISHES.values(), *_COMPARE.values(), *_SOFT.values(), _UNSUPPORTED, _QUALITY):
         t = rx.sub(" ", t)
     known = any(_food(w) for w in dish_key(t))
     describes = re.fullmatch(
-        r"(?:some|any)thing \S+", _norm(phrase)
+        r"(?:some|any)thing \S+", norm(phrase)
     )  # "something gentle": an adjective follows
-    if not known and (describes or _SENTENCE & set(_norm(phrase).split())):
+    if not known and (describes or _SENTENCE & set(norm(phrase).split())):
         return False
     talk = _FILLER | _CONTEXT | _NOT_A_DISH
     return known or any(w not in talk for w in dish_key(t))
@@ -694,7 +714,7 @@ def names_food(phrase: str) -> bool:
 
 def dish_words(phrase: str) -> str:
     """The dish a phrase names once comparisons and filler are gone: "a less spicy dosa" -> "dosa"."""
-    t = _norm(phrase)
+    t = norm(phrase)
     for rx in (*_COMPARE.values(), *_SOFT.values(), _UNSUPPORTED, _VERY_SPICY, _SPICY):
         t = rx.sub(" ", t)
     return " ".join(w for w in dish_key(t) if w not in _NOT_A_DISH)
@@ -721,7 +741,7 @@ def quantity_for(text: str, dish: str, nth: int = 0) -> int | None:
     """The count written next to this dish ("10 paneer biryanis", "masala dosa x2", "... for two").
     `nth`: which mention of it, for "two idlis ... and one more idli". None: no count is written.
     Limits and delivery times are taken out first."""
-    t = _norm(text).replace(",", " , ")
+    t = norm(text).replace(",", " , ")
     for rx in (*(rx for rx, _ in _MONEY), _MINUTES):
         t = rx.sub(" . ", t)
     toks = [w.strip(".") or "." for w in t.split()]
@@ -760,12 +780,12 @@ _SERVED = re.compile(r"\b(\w+) (?:plates?|portions?|servings?|pieces?|bowls?)\b"
 
 def servings(text: str) -> int | None:
     """The count in "do plate", "two portions of that", said without the name of a dish."""
-    return next((n for m in _SERVED.finditer(_norm(text)) if (n := number(m[1])) is not None), None)
+    return next((n for m in _SERVED.finditer(norm(text)) if (n := number(m[1])) is not None), None)
 
 
 def says_number(text: str, n: int) -> bool:
     """The number is written somewhere. A bare "do" is usually "give", so it counts only before a verb."""
-    t = _norm(text)
+    t = norm(text)
     if n == 2 and re.search(r"\bdo (?:kar|kardo|plate|chahiye)\b", t):
         return True
     return any(w != "do" and number(w) == n for w in re.findall(r"[a-z0-9]+", t))
@@ -791,7 +811,7 @@ def food_words(text: str) -> str | None:
     """The words that name food, for a message in which the model found nothing to act on: "umm dosa i
     guess". Only words known to be food count. Whatever else is left of a message is talk, not the name of a
     dish."""
-    t = _norm(text)
+    t = norm(text)
     for rx in (*(rx for rx, _ in _MONEY), _MINUTES, *_DIETS.values(), _NONVEG, *_COMPARE.values(), _SPICY):
         t = rx.sub(" ", t)
     kept = [food for w in re.findall(r"[a-z']+", t) if (food := _food(w))]
@@ -860,7 +880,7 @@ def unexplained(text: str, known: Iterable[str]) -> list[str]:
     """The words left once everything understood is taken out: limits, times, diets, spice, comparisons,
     ordinary talk, and `known` (the dishes, places and restrictions already recognised). If something is
     left, the model may have read a meaning there that the code can't see; if nothing is, it has not."""
-    t = _norm(text)
+    t = norm(text)
     if _NON_LATIN.search(t):
         return ["non-latin"]
     for rx in (*(rx for rx, _ in _MONEY), *_NOT_A_LIMIT, _MINUTES, _HALF_HOUR, _HOUR, _NO_MEAT, _NONVEG,
@@ -868,7 +888,7 @@ def unexplained(text: str, known: Iterable[str]) -> list[str]:
                _SPICE_WORD):  # fmt: skip
         t = rx.sub(" ", t)
     seen = {
-        w for k in known for p in (k, _norm(k)) for w in (*re.findall(r"[a-z']+", p.lower()), *dish_key(p))
+        w for k in known for p in (k, norm(k)) for w in (*re.findall(r"[a-z']+", p.lower()), *dish_key(p))
     }
     words = [w for w in re.findall(r"[a-z']+", t) if len(w) > 2 and w not in _FILLER | _CONTEXT | _DISH_WORDS]
     return [
@@ -887,7 +907,7 @@ _MEALS = {
 
 def meal(text: str) -> str | None:
     """The meal the food is for."""
-    t = _norm(own_words(text))
+    t = norm(own_words(text))
     return next((name for name, rx in _MEALS.items() if rx.search(t)), None)
 
 
@@ -897,7 +917,7 @@ def corrects_itself(text: str) -> bool:
 
 def outside(text: str, phrases: Iterable[str], word_or_phrase: str) -> bool:
     """The words appear in the text apart from the given dish names ("veg" in "veg thali" does not)."""
-    t = " ".join(re.findall(r"[a-z]+", _norm(text)))
+    t = " ".join(re.findall(r"[a-z]+", norm(text)))
     for p in phrases:
-        t = t.replace(" ".join(re.findall(r"[a-z]+", _norm(p))), " ")
-    return bool(re.search(rf"\b{re.escape(_norm(word_or_phrase))}s?\b", t))
+        t = t.replace(" ".join(re.findall(r"[a-z]+", norm(p))), " ")
+    return bool(re.search(rf"\b{re.escape(norm(word_or_phrase))}s?\b", t))

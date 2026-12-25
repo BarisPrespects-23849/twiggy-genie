@@ -37,6 +37,7 @@ _COMPARED = {
     "cheaper": ("max_price", "price"),
     "less_spicy": ("max_spice", "spice"),
     "faster": ("max_eta_minutes", "eta_minutes"),
+    "better": ("above_rating", "rating"),  # Genie's own filter: the search can't ask for it
 }
 _AS_COMPARISON = {
     "cheap": "cheaper",
@@ -46,9 +47,8 @@ _FIXED = ("limit", "sort", "max_price", "max_eta_minutes")  # worked out again f
 # The order in which a wish gives a list its opening words.
 _LEADS = (
     "hidden_gem", "sweet", "light", "healthy", "filling", "comfort", "quick", "cheap", "top_rated",
-    "different",
-    "surprise",
 )  # fmt: skip
+_OPEN = ("different", "surprise")  # wishes that name nothing: any other word of the request says more
 
 
 class Talk:
@@ -74,6 +74,8 @@ class Talk:
                 return await self._compare(t, f.about, f.on)
             if f is not None and f.kind == "explain":
                 return await self._explain(t, f.about)
+            if f is not None and f.kind == "better":
+                return await self._refine_options(t, ("better",))
             if f is not None:
                 return await (self._more(t) if f.kind == "more" else self._different(t))
             if wishes:
@@ -97,23 +99,21 @@ class Talk:
         if n and not intent.items and follow == "explain":
             return await self._explain(t, about)
         said = self._stated(intent)
+        if n and not intent.items and not said and fu.better(t.said):
+            return await self._refine_options(t, ("better",))
         if fu.same_place(t.said) and not intent.items:
             place = self._place_meant(conv, about)
-            if place is None:
-                names = list(dict.fromkeys(o.restaurant_name for o in conv.options if o.restaurant_name))
-                if not names:
-                    return None
+            names = list(dict.fromkeys(o.restaurant_name for o in conv.options if o.restaurant_name))
+            if place is None and names:
                 question = self._say(conv, "which_place", names=self._and(conv, names))
                 return await self._ask(t, question, "which_restaurant")
-            return await self._suggest(t, {**said, "restaurant_name": place}, wishes=wishes)
+            if place is not None:
+                return await self._suggest(t, {**said, "restaurant_name": place}, wishes=wishes)
+            # no restaurant to go back to: "wahi khana" was "the same old food"
         place = intent.restaurant_name
         if intent.items or (place and not rd.no_place_name(place)):
             return None
         limits = intent.max_total or intent.max_eta_minutes
-        if kind == "order_food" and not (said or limits or t.added or t.trace.get("tightened")):
-            named = fu.options_named(t.said, n)  # not only the model says so: their words name the place
-            if len(named) == 1 and follow in (None, "refine") and not fu.excepts(t.said):
-                return await self._select(t, conv.options[named[0]], rd.servings(t.said))
         if follow == "more" and not said and not limits:
             return await self._more(t)
         if n and (follow == "different" or {"different", "surprise"} & set(wishes)):
@@ -141,7 +141,14 @@ class Talk:
             said = fu.only_wishes(
                 t.said
             )  # a keyword does not make a message clear that the model finds unclear
-        return list(dict.fromkeys([*said, *intent.wishes]))
+        against = fu.unwanted(t.said)  # "nothing sweet": not a wish for sweets, whatever the model read
+        read = [w for w in intent.wishes if w not in said and w not in against]
+        if intent.follow_up != "different" and (
+            said or len(read) > 1 or self._stated(intent) or intent.kitchens
+        ):
+            # "Something tangy" is a wish of its own, not a wish for a change: only their words can say that
+            read = [w for w in read if w not in _OPEN]
+        return list(dict.fromkeys([*said, *read]))
 
     @staticmethod
     def _stated(intent: Intent) -> dict[str, Any]:
@@ -188,6 +195,8 @@ class Talk:
         if odd:  # "light Chinese food": Chinese it is, and no claim about light
             wishes = [w for w in wishes if w not in suggest.BY_KITCHEN]
             aside = self._say(conv, "not_judged", word=self._say(conv, f"word_{odd}"))
+        elif (word := fu.unrecorded(t.said)) and not fu.wishes(word):  # "nothing oily": their word, not ours
+            aside = self._say(conv, "not_judged_word", word=word)
         if wanted and ("cuisine" in args or "restaurant_name" in args):
             wanted = ()  # they named the kitchen themselves
         elif len(wanted) == 1 and any(suggest.SUITS.get(w) == wanted for w in wishes):
@@ -198,7 +207,9 @@ class Talk:
             plain = [w for w in wishes if w not in suggest.BY_KITCHEN]
             args = dict(home or args)
             r, picked = await self._look(t, args, {}, plain, (), skip, avoid)
-            lead = self._say(conv, "cannot_find", what=what) + self._say(conv, "if_not")
+            if len(plain) < len(wishes) or home:
+                lead = self._say(conv, "cannot_find", what=what) + self._say(conv, "if_not")
+            # else only the model had a kitchen in mind: nothing they asked for is missing
             wishes, wanted = plain, ()
         if not r.ok:
             return self._say(conv, "search_failed", reason=r.error.get("message", r.code))
@@ -221,18 +232,18 @@ class Talk:
 
     @staticmethod
     def _suited(wishes: Sequence[str], kitchens: Sequence[str]) -> tuple[str, ...]:
-        """Which kitchens to look in. A clear wish limits what the model may propose; a mood does not."""
+        """Which kitchens to look in. For a clear wish that is known here; for a mood the model may say."""
         for w in wishes:
             ours = suggest.SUITS.get(w)
             if ours and w != "comfort":
-                return tuple(k for k in kitchens if k in ours) or ours
+                return ours
         return tuple(kitchens) or next((suggest.SUITS[w] for w in wishes if w in suggest.SUITS), ())
 
     async def _look(  # type: ignore[misc]
         self: "Genie",
         t: "_Turn",
         args: dict[str, Any],
-        implied: dict[str, int],
+        implied: dict[str, float],
         wishes: Sequence[str],
         kitchens: Sequence[str],
         skip: Iterable[str] = (),
@@ -250,15 +261,19 @@ class Talk:
             args["max_price"] = max(cap, 1)
         if conv.limits.max_eta_minutes:
             args["max_eta_minutes"] = conv.limits.max_eta_minutes
-        q = {**args, **{k: min(v, args.get(k, v)) for k, v in implied.items()}}
+        above = implied.get("above_rating")
+        q = {**args, **{k: min(v, args.get(k, v)) for k, v in implied.items() if k != "above_rating"}}
         skip, avoid = set(skip), set(avoid)
-        if rd.meal(t.said) and "sweet" not in wishes:
+        if "sweet" not in wishes and (rd.meal(t.said) or "sweet" in fu.unwanted(t.said)):
             avoid.add("Desserts")
-        ranked = next((w for w in wishes if w in suggest.SORT), None)
+        ranked = "top_rated" if above else next((w for w in wishes if w in suggest.SORT), None)
         if ranked:
             q["sort"] = suggest.SORT[ranked]
-        q["limit"] = 20 if kitchens or skip or avoid or ranked or rd.meal(t.said) else 8
+        refused = set(conv.looking.get("refused") or [])
+        q["limit"] = 20 if kitchens or skip or avoid or refused or ranked or rd.meal(t.said) else 8
         named = "cuisine" in q
+        if len(kitchens) == 1 and not {"cuisine", "query", "restaurant_name"} & q.keys():
+            q["cuisine"] = kitchens[0]  # only where to look: `args` keeps what they said
         rid = self._cart_place(conv)[0]
         have = {x["dish_id"] for x in conv.cart_lines()}
         picked: list[Dish] = []
@@ -274,6 +289,8 @@ class Talk:
                 found = [d for d in found if refs.matches_request(d.name, q["query"])]
             if rid and rd.elsewhere(t.said):
                 found = [d for d in found if d.place != rid]
+            if above:
+                found = [d for d in found if d.rating > above]
             if ranked == "cheap":
                 found.sort(key=lambda d: d.price)
             elif ranked == "quick":
@@ -285,6 +302,8 @@ class Talk:
             usual = [d for d in found if not self._over_budget(conv, d.price, qty)]
             if len({d.kind for d in usual} - skip) >= n:  # enough to choose from within the usual budget
                 found = usual
+            if not ranked and "query" not in q:  # what they turned down before is the last idea
+                found.sort(key=lambda d: d.kind in refused)
             if not q.get("query"):  # what is in the cart already is no new idea
                 found = [d for d in found if d.id not in have]
             plain = "cuisine" in q or bool(kitchens)
@@ -377,6 +396,11 @@ class Talk:
         implied, possible, best = dict(look.get("implied") or {}), True, 0
         for how in comps:
             key, attr = _COMPARED[how]
+            if how == "better":
+                ratings = [d.rating for d in self._on_screen(conv)]
+                best, possible = max(ratings), all(ratings)
+                implied[key] = best
+                continue
             values = [getattr(o, attr) for o in shown]
             if None in values or min(values) - 1 < (0 if how == "less_spicy" else 1):
                 possible = False
@@ -403,7 +427,8 @@ class Talk:
             await self._show(t, shown, same=True)
             return self._say(conv, "none_better", how=how, n=len(shown))
         what = self._what(conv, args, wishes)
-        reply = self._say(conv, f"least_{comps[0]}", n=rupees(best), what=self._for(conv, what))
+        n = best if comps[0] == "better" else rupees(best)
+        reply = self._say(conv, f"least_{comps[0]}", n=n, what=self._for(conv, what))
         reply = reply[:1].upper() + reply[1:]
         soft = bool(kitchens) or "min_spice" in args
         if possible and soft:
@@ -465,6 +490,10 @@ class Talk:
         diet, allergies and stated limits stay. "Not these" turns down the dishes shown, not the cuisine or
         the dish they had asked for: that stays too."""
         conv, said = t.conv, dict(said or {})
+        if fu.rejects(t.said):
+            named = fu.options_named(t.said, len(conv.options)) or range(len(conv.options))
+            gone = {refs.base_name(conv.options[i].name) for i in named}
+            conv.looking = {**conv.looking, "refused": sorted({*(conv.looking.get("refused") or []), *gone})}
         named = {"query", "cuisine", "restaurant_name", "min_spice", "max_spice"} & (
             conv.last_search or {}
         ).keys()
@@ -518,13 +547,18 @@ class Talk:
                 args.get("query") if refs.matches_request(picked[0].name, args.get("query") or "") else None
             )
             over = self._say(conv, "options_over", budget=rupees(self._budget(conv)))
-            over += await self._in_budget(t, {**args, **implied, "limit": 5}, least, wanted, qty)
+            asked = {k: v for k, v in implied.items() if k != "above_rating"}
+            over += await self._in_budget(t, {**args, **asked, "limit": 5}, least, wanted, qty)
         lines = await self._show(t, [
             Option(i, d.id, d.name, d.price, d.place, d.where, d.eta or None, d.spice)
             for i, d in enumerate(picked, 1)
         ])  # fmt: skip
-        why = "" if over or len(picked) < 2 else self._recommend(conv, picked, wishes)
+        best = self._best_of(picked)
+        why = "" if over or len(picked) < 2 else self._recommend(conv, picked, best, wishes)
+        own = {*fu.wishes(t.said), *(look.get("own") or [])}
         basis = next((w for w in wishes if w in suggest.BY_KITCHEN and w not in told), "")
+        if aside and basis not in own:  # their own word was answered already
+            basis = ""
         if basis:
             told.append(basis)
         ask = "ask_single" if len(picked) == 1 else "ask_pick" if "hint" in told else "ask_pick_hint"
@@ -533,13 +567,21 @@ class Talk:
         conv.looking = {
             "wishes": list(wishes), "kitchens": list(kitchens), "implied": implied, "told": told,
             "shown": sorted(shown | {d.kind for d in picked}), "facts": conv.looking.get("facts") or {},
+            "own": [w for w in wishes if w in own], "refused": look.get("refused") or [],
+            **({"pick": best} if why else {}),
         }  # fmt: skip
         return f"{lead}: {lines}.{self._basis(conv, basis)}{aside}{over}{why}{self._say(conv, ask)}"
 
-    def _recommend(self: "Genie", conv: Conversation, dishes: Sequence[Dish], wishes: Sequence[str]) -> str:  # type: ignore[misc]
+    @staticmethod
+    def _best_of(dishes: Sequence[Dish]) -> int:
+        return (
+            suggest.balance(dishes) if all(d.rating for d in dishes) else suggest.winners(dishes, "price")[0]
+        )
+
+    def _recommend(  # type: ignore[misc]
+        self: "Genie", conv: Conversation, dishes: Sequence[Dish], i: int, wishes: Sequence[str]
+    ) -> str:
         """ "I'd go for 2: the best rated of these (4.6)"."""
-        rated = all(d.rating for d in dishes)
-        i = suggest.balance(dishes) if rated else suggest.winners(dishes, "price")[0]
         return self._say(conv, "pick", i=i + 1, why=self._reason(conv, dishes, i, wishes))
 
     def _reason(
@@ -573,7 +615,7 @@ class Talk:
             limit = self._limit_text(conv, lim.max_total, lim.max_total_exclusive)
         if lim.max_eta_minutes and rd.eta_limit(t.said):
             eta = self._say(conv, "lead_time", n=lim.max_eta_minutes)
-        wish = next((w for w in _LEADS if w in wishes), None)
+        wish = self._main_wish(args, wishes, {*fu.wishes(t.said), *(conv.looking.get("own") or [])})
         if args.get("restaurant_name") and len({d.place for d in picked}) == 1:
             here = picked[0].place == self._cart_place(conv)[0]
             lead = self._say(conv, "lead_here" if here else "lead_place", restaurant=picked[0].where)
@@ -591,6 +633,15 @@ class Talk:
             return eta or self._say(conv, "lead_options")
         return lead + self._and_limit(t)
 
+    @staticmethod
+    def _main_wish(args: dict[str, Any], wishes: Sequence[str], own: set[str]) -> str:
+        """The wish that names the request: one they put in words, else one Genie read between the lines, but
+        only if they said nothing more definite (a spice level, a kind of food)."""
+        stated = any(args.get(k) is not None for k in ("min_spice", "max_spice", "cuisine"))
+        known = [w for w in _LEADS if w in wishes]
+        read = [] if stated else [*known, *(w for w in _OPEN if w in wishes)]
+        return next((w for w in known if w in own), next(iter(read), ""))
+
     def _and_limit(self: "Genie", t: "_Turn") -> str:  # type: ignore[misc]
         """ ", all under ₹200": the limit, if this message set one."""
         lim = t.conv.limits
@@ -601,7 +652,7 @@ class Talk:
 
     def _what(self: "Genie", conv: Conversation, args: dict[str, Any], wishes: Sequence[str]) -> str:  # type: ignore[misc]
         """The request in a few words, or "" if there was nothing particular about it."""
-        wish = next((w for w in _LEADS if w in wishes), None)
+        wish = self._main_wish(args, wishes, set(conv.looking.get("own") or []))
         if args.get("query"):
             return str(args["query"])
         if wish:
@@ -619,7 +670,9 @@ class Talk:
 
     # ---------------------------------------------------------------- questions about the options on screen
 
-    def _on_screen(self, conv: Conversation) -> list[Dish]:
+    @staticmethod
+    def _on_screen(conv: Conversation, options: Sequence[Option] | None = None) -> list[Dish]:
+        """The options with their facts: those on screen, or `options` from an earlier list."""
         facts = conv.looking.get("facts") or {}
         blank = {"rating": 0.0, "kitchen": "", "place_rating": 0.0}
         return [
@@ -629,7 +682,7 @@ class Talk:
                 "place": o.restaurant_id or "", "where": o.restaurant_name or "",
                 **(facts.get(o.dish_id) or blank),
             })
-            for o in conv.options
+            for o in (conv.options if options is None else options)
         ]  # fmt: skip
 
     async def _compare(self: "Genie", t: "_Turn", about: tuple[int, ...], on: str | None) -> str:  # type: ignore[misc]
@@ -639,6 +692,10 @@ class Talk:
         dishes = self._on_screen(conv)
         idx = list(about) if len(about) > 1 else list(range(len(dishes)))
         some = [dishes[i] for i in idx]
+
+        def won(i: int) -> None:  # "that one" and "the cheaper of the two" come back to this
+            self._talked_about(conv, idx[i], idx if len(about) > 1 else ())
+
         rated = all(d.rating for d in some)
         if on == "rating" and not rated:
             on = None
@@ -657,16 +714,24 @@ class Talk:
                 names = self._and(conv, [f"{idx[i] + 1} ({some[i].name})" for i in best])
                 reply = self._say(conv, "cmp_tie", names=names, n=show(some[best[0]]))
             else:
+                won(best[0])
                 d = some[best[0]]
                 n = {"price": rupees(d.price), "eta_minutes": d.eta, "rating": d.rating}.get(on, d.spice)
                 reply = self._say(conv, f"cmp_{on}", i=idx[best[0]] + 1, name=d.name, n=n)
-            rest = ", ".join(f"{idx[i] + 1} {show(d)}" for i, d in enumerate(some) if i not in best)
+            others = [
+                self._say(conv, "cmp_of", i=idx[i] + 1, n=show(d))
+                for i, d in enumerate(some)
+                if i not in best
+            ]
+            rest = self._and(conv, others)
             return reply + (self._say(conv, "cmp_rest", rest=rest) if rest else "")
         if not rated:
             i = suggest.winners(some, "price")[0]
+            won(i)
             cheapest = self._say(conv, "cmp_price", i=idx[i] + 1, name=some[i].name, n=rupees(some[i].price))
             return instead + cheapest
         i = suggest.balance(some, time=on != "value")
+        won(i)
         d, reply = some[i], instead
         if len(about) > 1:
             reply += " ".join(self._line(conv, idx[k] + 1, x) for k, x in enumerate(some)) + " "
@@ -708,6 +773,9 @@ class Talk:
     async def _explain(self: "Genie", t: "_Turn", about: tuple[int, ...]) -> str:  # type: ignore[misc]
         """Why an option was shown: the request it answers and its facts, nothing else."""
         conv, look = t.conv, t.conv.looking
+        about = about or tuple(self._focus(conv))
+        if not about and fu.one_meant(t.said) and "pick" in look:  # "why this one?": the one Genie would take
+            about = (look["pick"],)
         dishes = self._on_screen(conv)
         args, wishes = conv.last_search or {}, look.get("wishes") or []
         what = self._what(conv, {k: v for k, v in args.items() if k != "query"}, wishes)
@@ -720,6 +788,7 @@ class Talk:
         if len(about) != 1 and len(dishes) > 1:
             return self._say(conv, "why_all", what=what or self._say(conv, "what_any"))
         i = about[0] if about else 0
+        self._talked_about(conv, i)
         d = dishes[i]
         key = "facts_rated" if d.rating else "facts_unrated"
         facts = self._say(conv, key, price=rupees(d.price), rating=d.rating, spice=d.spice, eta=d.eta)
@@ -727,7 +796,9 @@ class Talk:
         if any(o.alternative for o in conv.options):
             reply = self._say(conv, "why_instead", name=name, facts=facts)
         elif what:
-            reply = self._say(conv, "why_one", what=what, name=name, facts=facts)
+            wish = self._main_wish(args, wishes, set(look.get("own") or []))
+            read = wish and wish not in (look.get("own") or []) and lim.max_total is None
+            reply = self._say(conv, "why_one_read" if read else "why_one", what=what, name=name, facts=facts)
         else:
             reply = self._say(conv, "why_one_open", name=name, facts=facts)
             reply = reply[:1].upper() + reply[1:]

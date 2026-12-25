@@ -89,16 +89,17 @@ Rules:
   question about them.
   Do not replace a dish the user asked for. Only food: "something lighter" or "your best pick" is no dish.
 - intent, one of:
-  order_food: they want a dish that is not a change to their cart;
-  modify_cart: they change what is in the cart shown above the message: a count, a removal, a swap, a
-  reference such as "that one" or "the second one", or a cheaper or milder dish in place of one they have.
-  Fill cart_edit, and leave items empty unless they also order something new;
+  order_food: they want a dish that is not a change to their cart, or pick an option on screen;
+  modify_cart: they change what is in a cart that is not empty: a count, a removal, a swap, or a cheaper or
+  milder dish in place of one they have. Fill cart_edit, and leave items empty unless they also order
+  something new;
   browse: they ask to see or be suggested food ("show me", "any options"), or state a mood, craving or
   hunger. Telling you what a menu says is not browsing;
   checkout: they want to pay for or finish the cart; track_order; cancel_order;
   question: they ask about food or the service; unclear: nothing above fits.
 - wishes: what a mood or figure of speech asks for. Great hunger: filling; tired, sad, bad weather: comfort;
   upset stomach, halka: light; little money: cheap; "your best": top_rated; undecided, you choose: surprise.
+  Spicy or tangy: spice, no wish.
 - kitchens: those that suit the wish, best first; for a named dish or cuisine, those closest to it.
 - follow_up, about the options on screen: more; different (rejected, or another kind); refine (cheaper,
   milder, "under 200"); compare (which is better, faster); explain (why this one). "Cheaper" is refine and

@@ -262,6 +262,12 @@ def test_public_view_hides_secrets_and_round_trip_keeps_them():
     assert back.preview == c.preview and back.approval == c.approval and back.limits == c.limits
 
 
+def test_a_conversation_saved_by_a_newer_version_still_opens() -> None:
+    """After a rollback the fields this version doesn't know are left out; everything else is kept."""
+    saved = Conversation(owner="u", id="c", turn=3).to_dict() | {"from_the_future": {"a": 1}}
+    assert Conversation.from_dict(saved).to_dict() == Conversation(owner="u", id="c", turn=3).to_dict()
+
+
 def test_store_is_owner_scoped():
     store = ConversationStore()
     a = store.create("alice")

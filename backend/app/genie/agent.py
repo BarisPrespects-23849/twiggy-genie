@@ -30,6 +30,7 @@ from typing import Any
 
 import anyio
 
+from app.genie import cart_words as cw
 from app.genie import consent, suggest
 from app.genie import followups as fu
 from app.genie import reading as rd
@@ -45,6 +46,7 @@ from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
 from app.genie.phrases import PHRASES
 from app.genie.phrases import rupees as _rs
+from app.genie.picking import Picking
 from app.genie.routing import Policy, Reading, Router, is_refusal
 from app.genie.safety import foods_named, merge, scan, terms_for, weigh
 from app.genie.state import Conversation, Limits, Option, PendingAction, PendingApproval, PendingPreview
@@ -576,7 +578,7 @@ class _Turn:
         return read_message(self.text).own
 
 
-class Genie(Talk):
+class Genie(Talk, Picking):
     def __init__(
         self,
         llm: Any | None,
@@ -658,6 +660,7 @@ class Genie(Talk):
             if t.notes:
                 reply = " ".join([*t.notes, reply])
             reply = " ".join(_CODES.sub(" ", reply).split()).replace(" .", ".")
+            reply = reply[:1].upper() + reply[1:]
             conv.transcript = [*conv.transcript, ("user", t.text[:300]), ("genie", reply[:300])][-8:]
             if message_id is not None:
                 conv.processed[message_id] = reply
@@ -728,6 +731,8 @@ class Genie(Talk):
         if not warned and (
             reading == "yes" or (reading == "unclear" and why in ("quoted", "third_party", "question"))
         ):
+            if reading == "yes" and conv.phase == "choosing" and conv.options and not conv.unconfirmed:
+                return await self._yes_to_options(t)
             # advance, out-of-context or second-hand approval never counts
             await t.em.emit("safety", "A yes counts only right after a preview.", check="no_pending_consent")
             if conv.unconfirmed:  # a yes to which question? ask it again rather than guess
@@ -915,13 +920,13 @@ class Genie(Talk):
         """The user wants Genie to choose or suggest, which it won't do blind."""
         self._decide(t, "no_suggestions", "unknown_allergy")
         await t.em.emit("safety", "No suggestions while the ingredient is unknown.", check="unknown_allergy")
-        t.conv.options = []
+        t.conv.options, t.conv.past = [], []
         return await self._ask(t, self._say(t.conv, "unknown_no_pick"), "unknown_allergy")
 
     async def _ask_about(self, t: _Turn, terms: Iterable[str], question: str) -> str:
         conv = t.conv
         conv.pending_safety = sorted(terms)
-        conv.options, conv.phase = [], "idle"  # options shown before may contain it
+        conv.options, conv.past, conv.phase = [], [], "idle"  # options shown before may contain it
         return await self._ask(t, question, "allergy")
 
     async def _sync(self, t: _Turn) -> str | None:
@@ -933,7 +938,9 @@ class Genie(Talk):
         dropped, outdated, why = False, False, "resynced"
         if conv.cart_moved or conv.profile_change:
             why = "resynced_cart" if conv.cart_moved else "resynced_profile"
-        if conv.profile_change == "rules" and conv.options:  # found for another city, diet or allergy
+        if conv.profile_change == "rules":  # earlier lists were found for another city, diet or allergy
+            conv.past = []
+        if conv.profile_change == "rules" and conv.options:
             outdated, conv.options, conv.pending_order, conv.last_search = True, [], None, None
             if conv.phase == "choosing":
                 conv.phase, conv.prompt_id = "idle", None
@@ -1089,6 +1096,7 @@ class Genie(Talk):
         fingerprint covers these limits too), and the cart gets the new limits server-side, without
         touching the profile, so every later add, swap, preview and placement is checked against them."""
         conv = t.conv
+        conv.past = []  # found under the old rules
         if conv.preview is not None or conv.approval is not None:
             t.held = None
             await self._invalidate(
@@ -1113,8 +1121,13 @@ class Genie(Talk):
 
     async def _after_restriction(self, t: _Turn) -> str:
         """The message only stated a restriction: show what it means for the cart, without a model call."""
-        conv = t.conv
+        conv, look = t.conv, t.conv.looking
         if not conv.cart_lines():
+            listed = conv.phase == "choosing" and conv.options and not conv.options[0].alternative
+            conv.options = []  # the new rule may exclude some of them
+            if listed and conv.last_search is not None and not conv.unconfirmed:
+                kept = {"wishes": look.get("wishes") or [], "kitchens": look.get("kitchens") or []}
+                return await self._suggest(t, dict(conv.last_search), **kept, goes_on=True)
             return await self._ask(t, self._say(conv, "what_order"), "restriction_only")
         return await self._preview(t)  # re-checks the cart (and names any conflict) before a fresh summary
 
@@ -1208,13 +1221,16 @@ class Genie(Talk):
             self._new_prompt(conv)
             return f"{self._say(conv, 'unclear_hedged')} {self._say(conv, 'reask', question=question)}"
         if reading not in ("yes", "no"):
-            conv.action, conv.phase = None, "idle"
+            conv.action, conv.phase = None, "choosing" if conv.options else "idle"
             await t.em.emit("notice", "The pending question was dropped.", check="action_dropped")
             if reading == "amend":
                 t.text = rest
             return None
         if reading == "no":
             conv.action, conv.phase = None, "idle"
+            if conv.options and "option" in a.data:
+                await self._show(t, conv.options, same=True)
+                return self._say(conv, "unchanged") + self._say(conv, "options_stay")
             return self._say(conv, "unchanged")
         a.confirmed_turn = conv.turn
         conv.phase = "idle"
@@ -1222,13 +1238,15 @@ class Genie(Talk):
         try:
             if a.kind == "switch_restaurant":
                 return await self._switch(t, a)
+            if a.kind == "partial_order" and "option" in a.data:  # "the third looks good" - "shall I add it?"
+                return await self._select(t, Option(**a.data["option"]), a.data["count"])
             if a.kind == "partial_order":
                 return await self._add_lines(t, a.data["lines"])
             if a.kind == "unknown_allergy":
                 conv.risk_accepted = sorted({*conv.risk_accepted, *a.data["dishes"]})
                 if a.data.get("swap"):
-                    old, new, comps = a.data["swap"]
-                    return await self._swap_to(t, old, new, tuple(comps))
+                    old, new, comps, *count = a.data["swap"]
+                    return await self._swap_to(t, old, new, tuple(comps), *count)
                 return await self._add_lines(t, a.data["lines"], replace=bool(a.data["replace"]))
             if a.kind == "cancel_order":
                 return await self._cancel(t)
@@ -1345,7 +1363,8 @@ class Genie(Talk):
             approvals_required=[x["code"] for x in d.get("approvals_required") or []],
         )
         conv.approval, conv.phase = None, "awaiting_confirmation"
-        conv.options, conv.last_question, conv.pending_order = [], None, None
+        self._put_away(conv)
+        conv.last_question, conv.pending_order = None, None
         prompt = self._new_prompt(conv)
         items = ", ".join(f"{i['quantity']} × {i['name']} (₹{_rs(i['line_total'])})" for i in d["items"])
         await t.em.emit(
@@ -1439,7 +1458,7 @@ class Genie(Talk):
         conv.last_order_id = d["order_id"]
         self._clear_consent(conv)
         conv.cart = {"items": [], "total": 0}
-        conv.requested, conv.authorised = [], []
+        conv.requested, conv.authorised, conv.past, conv.looking = [], [], [], {}
         conv.limits.max_total, conv.limits.max_total_exclusive = None, False  # it was for this order
         await t.em.emit("order_status", f"Order {d['status']}.", source="placed", **self._order_view(d))
         at = _ist(d.get("estimated_delivery_at"))
@@ -1467,7 +1486,13 @@ class Genie(Talk):
 
     async def _deterministic(self, t: _Turn) -> str | None:
         conv = t.conv
+        back = fu.goes_back(t.said)
+        if back is not None and (conv.past or conv.options) and not self._states_more(t.said):
+            return await self._again(t, back)
         if conv.phase == "choosing" and conv.options:
+            reply = await self._pointed_at(t)
+            if reply is not None:
+                return reply
             i = refs.resolve_selection(t.said, len(conv.options))
             if i is not None:
                 return await self._select(t, conv.options[i])
@@ -1480,7 +1505,9 @@ class Genie(Talk):
             comps = rd.only_comparison(t.said)
             if comps:
                 return await self._refine_options(t, comps)
-        elif refs.resolve_selection(t.said, 9) is not None:
+        elif (reply := await self._pointed_at(t)) is not None:
+            return reply
+        elif refs.resolve_selection(t.said, 9) is not None and not conv.past:
             return await self._ask(t, self._say(conv, "no_options"), "no_options_shown")
         conv.pending_order = None
         lines = [CartLine(line["dish_id"], line["name"], line["quantity"]) for line in conv.cart_lines()]
@@ -1488,6 +1515,9 @@ class Genie(Talk):
             if not lines:
                 return await self._ask(t, self._say(conv, "empty_which"), "empty_cart")
             return await self._cart_change(t, "update_cart_item", {"dish_id": "last", "quantity": 0})
+        reply = await self._cart_talk(t) if lines else None
+        if reply is not None:
+            return reply
         comps = rd.only_comparison(t.said)
         if lines and comps:
             return await self._swap(t, rd.Swap("", t.said))
@@ -1500,6 +1530,29 @@ class Genie(Talk):
                 return reply
         fp = route(t.said, awaiting_confirmation=False, cart=lines)
         return await self._fast(t, fp) if fp else await self._talk_plainly(t)
+
+    async def _cart_talk(self, t: _Turn) -> str | None:
+        """What people say about a cart without naming a dish: one less, a smaller one, the total, or praise
+        for the order that waits for their yes."""
+        conv = t.conv
+        choosing = conv.phase == "choosing"
+        size = cw.size_change(t.said) if not choosing else None
+        if size and (len(conv.cart_lines()) == 1 or not rd.dish_words(t.said)):
+            return await self._resize(t, conv.cart_lines()[-1], size)
+        if not choosing and cw.asks_total(
+            t.said
+        ):  # with a list on screen, "how much is it" is about the list
+            return await self._preview(t)
+        if t.held is not None and fu.likes(t.said):  # not a yes: the order goes on waiting for one
+            self._decide(t, "small_talk", "praise")
+            return self._say(conv, "glad")
+        reply = await self._count_step(t)
+        n = cw.just_count(t.said) if reply is None else None
+        if n is not None and not choosing and len(conv.cart_lines()) == 1:
+            self._decide(t, "set_quantity")
+            args = {"dish_id": conv.cart_lines()[0]["dish_id"], "quantity": n}
+            return await self._cart_change(t, "update_cart_item", args)
+        return reply
 
     @staticmethod
     def _states_more(text: str) -> bool:
@@ -1535,6 +1588,7 @@ class Genie(Talk):
             "safety", f"You picked {o.name}.", check="user_selection", dish=o.name, alternative=o.alternative
         )
         po, conv.pending_order = conv.pending_order, None
+        count = count or conv.looking.pop("count", None)  # "two of those" - "which one?" - "the second"
         if po is not None and po.get("swap"):  # which kind should replace the cart line
             return await self._swap_to(t, po["swap"], o.dish_id, tuple(po["strategies"]))
         if po is not None:  # an open choice of a multi-dish request: ask the next one, or add everything
@@ -1555,12 +1609,13 @@ class Genie(Talk):
         under the answer to a question about them, so that they can still be picked."""
         conv = t.conv
         if not same:
+            self._put_away(conv)
             conv.options = [
                 replace(o, index=i + 1, alternative=alternative) for i, o in enumerate(options[:3])
             ]
             # A new list answers a new request: no threshold or wish of the last one may outlive it. What this
             # one rests on, `_offer` notes.
-            kept = {k: v for k, v in conv.looking.items() if k in ("told", "shown")}
+            kept = {k: v for k, v in conv.looking.items() if k in ("told", "shown", "refused")}
             conv.looking = {**kept, "facts": self._facts_kept(t, conv.options)}
         else:
             alternative = any(o.alternative for o in conv.options)
@@ -1785,13 +1840,19 @@ class Genie(Talk):
             upd["spice"] = None
             dropped.append("spice level")
 
+        hinted: list[str] = []
         for key in ("restaurant_name", "cuisine"):
             value = getattr(intent, key)
             also = _CUISINE_WORDS.get((value or "").lower(), ())
             if value and not refs.mentioned_in(text, " ".join((value, *also))):
                 upd[key] = None
                 dropped.append(key.replace("_", " "))
+                vague = rd.food_words(text) and not (items or intent.kitchens or fu.asks(t.text))
+                if key == "cuisine" and vague:
+                    hinted = [value]  # "idli or dosa, that sort of thing": where to look, not what they said
         cuisine = upd.get("cuisine", intent.cuisine)
+        if not cuisine and not items and not fu.asks(t.text):  # the words name it, and the model missed it
+            cuisine = upd["cuisine"] = rd.kitchen(text)
         if cuisine and (cuisine.lower() in SPICE or "spicy" in cuisine.lower()):
             upd["cuisine"] = None  # benchmark run 2: "spicy" put in the cuisine field
 
@@ -1810,7 +1871,7 @@ class Genie(Talk):
             t.trace["corrected_intent"] = kind
         if intent.cart_edit is not None and kind != "modify_cart":
             upd["cart_edit"] = None  # observed in benchmark run 1: a stray edit on an order
-        upd["kitchens"] = t.kitchens = list(dict.fromkeys(intent.kitchens))[:3]
+        upd["kitchens"] = t.kitchens = list(dict.fromkeys([*intent.kitchens, *hinted]))[:3]
         if intent.language in ("hinglish", "hi") and not refs.plainly_english(t.text):
             t.conv.language = "hinglish"
         intent = intent.model_copy(update=upd)
@@ -1834,6 +1895,11 @@ class Genie(Talk):
             return "modify_cart"
         if kind == "modify_cart" and not conv.cart_lines() and items:
             kind = "order_food"
+        edit = intent.cart_edit  # "just one plate" with a correct edit and the wrong label is still an edit
+        if edit and not items and conv.cart_lines() and kind != "modify_cart" and not fu.asks(t.text):
+            counted = bool(edit.quantity) and rd.says_number(text, edit.quantity or 0)
+            if rd.edits(text) or counted:
+                return "modify_cart"
         if kind in ("order_food", "unclear") and rd.browsing(text):
             return "question" if kind == "unclear" and not items else "browse"
         buying = rd.buying(text) and not _SOMETHING.search(text)
@@ -1963,7 +2029,7 @@ class Genie(Talk):
         ):
             return await self._after_restriction(t)  # "actually I'm Jain": show what it means for the cart
 
-        reply = await self._talk(t, intent)
+        reply = await self._chosen(t, intent) or await self._talk(t, intent)
         if reply is not None:
             return reply
         if kind == "track_order":
@@ -1977,7 +2043,11 @@ class Genie(Talk):
         if kind == "modify_cart":
             return await self._modify(t, intent)
         named = signals & {"dish", "cuisine", "restaurant"}
-        searchable = signals - {"spice"} and rd.browsing(t.said)  # "what can I get under 200?"
+        # "What can I get under 200?", and any wish that a model only called a question.
+        searchable = signals and not fu.asks(t.text) or signals - {"spice"} and rd.browsing(t.said)
+        about_cart = conv.phase != "choosing" and conv.cart_lines()
+        if kind == "question" and cw.costs(t.said) and about_cart and not named:
+            return await self._preview(t)
         if kind == "question" and not named and not searchable:  # "how does this work?"
             return await self._assist(t)
         if signals:
@@ -1995,6 +2065,11 @@ class Genie(Talk):
             guess = intent.model_copy(update={"items": [Item(dish=topic)], "intent": "browse"})
             t.unsure.add(topic)
             return await self._discover(t, guess, or_ask=self._question(conv, intent))
+        if t.held is not None and not fu.rejects(t.said):
+            # nothing in it asks for a change: show the order again, so that a later yes is about it
+            return await self._preview(t, prefix=self._say(conv, "not_changed"))
+        if conv.phase == "choosing" and conv.options:
+            return await self._ask_which(t, conv.options)
         return await self._ask(t, self._question(conv, intent), "nothing_to_search")
 
     def _question(self, conv: Conversation, intent: Intent) -> str:
@@ -2220,7 +2295,8 @@ class Genie(Talk):
         self._decide(t, "show_options", options=len(found))
         if conv.unknown_allergy:  # they named the dish: show it, with what Genie can't know
             self._warn_unknown(t)
-        picked = [t.facts[o.dish_id] for o in found[:3]]
+        facts = [t.facts[o.dish_id] for o in found]
+        picked = suggest.choose(facts, ["sweet"], named=True)  # different dishes, or one from several places
         return await self._offer(t, picked, args, {}, (), (), self._say(conv, "lead_options"))
 
     async def _search(
@@ -2398,6 +2474,7 @@ class Genie(Talk):
 
     async def _ask_choice(self, t: _Turn, wanted: str, kinds: list[Option]) -> str:
         conv = t.conv
+        self._put_away(conv)
         conv.options = [replace(o, index=i + 1, alternative=False) for i, o in enumerate(kinds[:3])]
         conv.phase = "choosing"
         self._decide(t, "ask", "which_dish")
@@ -2692,17 +2769,19 @@ class Genie(Talk):
         )
         food = food or ("yeh" if self._lang(conv) else "that")
         gone = nm.get("reason") == "not_sold_in_city"
-        if gone and t.kitchens and not conv.unknown_allergy:  # what the model thinks comes closest
-            _, picked = await self._look(t, {}, {}, (), t.kitchens)
+        kitchens = t.kitchens or suggest.near(wanted if wanted != "that" else food)
+        if gone and kitchens and not conv.unknown_allergy:  # the kinds of kitchen that come closest
+            _, picked = await self._look(t, {}, {}, (), kitchens)
             if picked:
                 near = tuple(dict.fromkeys(d.kitchen for d in picked))
                 alts = [
                     Option(i, x.id, x.name, x.price, x.place, x.where, x.eta or None, x.spice, True)
                     for i, x in enumerate(picked, 1)
                 ]
+        found = self._say(conv, "nothing_added", dish=wanted if wanted != "that" else food)
         await t.em.emit(
             "safety",
-            self._say(conv, "nothing_added", dish=wanted if wanted != "that" else food),
+            found[:1].upper() + found[1:],
             check="no_substitution",
             wanted=wanted,
             reason=nm.get("reason"),
@@ -2739,7 +2818,8 @@ class Genie(Talk):
             return self._say(
                 conv, "no_match_nearby", summary=summary, kitchens=self._and(conv, list(near)), lines=lines
             )
-        return self._say(conv, "no_match", summary=summary, lines=lines)
+        sweet = gone and "Desserts" in ((nm.get("facts") or {}).get("cuisines") or [])
+        return self._say(conv, "no_match_else" if sweet else "no_match", summary=summary, lines=lines)
 
     # ---------------------------------------------------------------- cart mutations
 
@@ -2790,7 +2870,8 @@ class Genie(Talk):
             done.append([did, args["quantity"], name, _])
         if failure is not None:
             return await self._undo(t, lines, done, prior, failure, replace)
-        conv.options, conv.pending_order = [], None
+        self._put_away(conv)
+        conv.pending_order = None
         await t.em.emit("cart", (conv.cart or {}).get("last_action") or "Cart updated.", cart=conv.cart)
         if _unexpected(conv.cart_lines(), prior, done):  # changed elsewhere meanwhile: say so, never hide it
             await t.em.emit("notice", "The cart also changed elsewhere.", check="concurrent_change")
@@ -2868,9 +2949,7 @@ class Genie(Talk):
                 alternative=True,
             )
             offer = self._say(conv, "fitting_options", lines=shown)
-        await t.em.emit(
-            "safety", f"Not added: {e.get('message', r.code)}", check="server_refused", code=r.code
-        )
+        await t.em.emit("safety", f"{name} was not added.", check="server_refused", code=r.code)
         return self._say(conv, "not_added", name=name, reason=e.get("message", r.code)) + offer
 
     async def _cart_change(self, t: _Turn, tool: str, args: dict[str, Any], *, preview: bool = True) -> str:
@@ -2950,6 +3029,9 @@ class Genie(Talk):
         if line is None:
             names = ", ".join(ln["name"] for ln in conv.cart_lines())
             return await self._ask(t, self._say(conv, "which_item", names=names), "which_cart_item")
+        size = cw.size_change(sw.new) or cw.size_change(hint)
+        if size:
+            return await self._resize(t, line, size)
         comps = rd.comparisons(sw.new, swapping=True) or rd.comparisons(hint, swapping=True)
         if not comps:
             odd = rd.unsupported_comparison(sw.new)
@@ -3004,12 +3086,16 @@ class Genie(Talk):
         conv.authorised.append(best.dish_id)
         return await self._swap_to(t, line["dish_id"], best.dish_id, comps)
 
-    async def _swap_to(self, t: _Turn, old: str, new: str, comps: tuple[str, ...]) -> str:
+    async def _swap_to(
+        self, t: _Turn, old: str, new: str, comps: tuple[str, ...], count: int | None = None
+    ) -> str:
         """The server checks the chosen dish against the comparison again before it changes anything."""
         if self._unknown_risk(t.conv, [new]):
-            return await self._ask_risk(t, [new], {"swap": [old, new, list(comps)]})
+            return await self._ask_risk(t, [new], {"swap": [old, new, list(comps), count]})
         self._decide(t, "swap", ",".join(comps) or "named_dish")
         args: dict[str, Any] = {"dish_id": old, "new_dish_id": new}
+        if count:
+            args["quantity"] = count
         if comps:
             args["strategy"] = comps[0]
         if comps[1:]:
@@ -3056,6 +3142,11 @@ class Genie(Talk):
             return await self._ask(t, self._say(conv, "which_item", names=names), "which_cart_item")
         line = hits[0] if hits else lines[-1]
         if edit.action == "remove":
+            fewer = edit.quantity if edit.quantity and rd.says_number(t.said, edit.quantity) else 0
+            if 0 < fewer < line["quantity"] and rd.removes(t.said):  # "take one of the dosas off"
+                self._decide(t, "change_count")
+                args = {"dish_id": line["dish_id"], "delta": -fewer}
+                return await self._cart_change(t, "update_cart_item", args)
             if not rd.removes(t.said):  # nothing they said takes anything away
                 return await self._ask(t, self._say(conv, "change_what"), "unclear_cart_change")
             self._decide(t, "remove")

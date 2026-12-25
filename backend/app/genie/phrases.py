@@ -46,6 +46,7 @@ PHRASES: dict[str, tuple[str, str]] = {
     "lead_cuisine": ("For {food}, these suit you", "{food} mein yeh hain"),
     "lead_limit": ("These are all {limit}", "Yeh sab {limit} mein hain"),
     "lead_time": ("These should reach you within {n} minutes", "Yeh lagbhag {n} minute ke andar aa jayenge"),
+    "better": ("better rated", "behtar rating wale"),
     "lead_better": ("{how} than those", "Unse {how}"),
     "lead_more": ("Here are some more", "Yeh bhi dekho"),
     "lead_more_b": ("A few others", "Kuch aur options"),
@@ -73,6 +74,10 @@ PHRASES: dict[str, tuple[str, str]] = {
         " Menus here don't say which of them are '{word}', so I can't tell you that part.",
         " Menu mein yeh nahi likha ki inme se kaunsa '{word}' hai, isliye yeh main nahi bata sakta.",
     ),
+    "not_judged_word": (
+        " Menus here don't say which dishes are '{word}', so I can't promise that part.",
+        " Menu mein yeh nahi likha ki kaunsi dish '{word}' hai, isliye uska vaada nahi kar sakta.",
+    ),
     "lead_beyond": ("Looking beyond {left} for {what}", "{left} ke alawa, {what}"),
     # ---- the recommendation and its reason
     "pick": (" I'd go for number {i}: {why}.", " Mera suggestion number {i}: {why}."),
@@ -96,6 +101,7 @@ PHRASES: dict[str, tuple[str, str]] = {
     "least_cheaper": ("₹{n} is already the lowest price I can find{what}.", "{what}₹{n} se sasta kuch nahi mila."),
     "least_faster": ("About {n} minutes is already the quickest I can find{what}.", "{what}lagbhag {n} minute se jaldi kuch nahi mila."),
     "least_less_spicy": ("Those are already the mildest I can find{what}.", "{what}unse kam teekha kuch nahi mila."),
+    "least_better": ("{n} is already the highest rating I can find{what}.", "{what}{n} se upar ki rating kahin nahi mili."),
     "for_what": (" for {what}", "Aisi cheezon mein "),
     "if_not": (" If that's not a must, there's this", " Agar woh zaroori nahi, to yeh hai"),
     "still_there": (" The ones I showed still stand: say a number.", " Pehle wale options abhi bhi hain, number bolo."),
@@ -113,6 +119,40 @@ PHRASES: dict[str, tuple[str, str]] = {
         "Menus here don't record '{word}'. Going by what they do record: ",
         "Menu mein '{word}' nahi likha hota. Jo likha hai uske hisaab se: ",
     ),
+    # ---- choosing from a list
+    "which_option": ("Which one shall I add: {names}?", "Kaunsa add karun: {names}?"),
+    "nothing_waiting": ("There's nothing waiting for a yes yet. ", "Abhi kisi haan ka intezaar nahi hai. "),
+    "shall_i_add": ("Shall I add {what} from {where} (₹{price}) to your cart?", "{where} se {what} (₹{price}) cart mein daal doon?"),
+    "two_kitchens": (
+        "{names} come from different restaurants, and one order comes from one restaurant. Which one shall I start with?",
+        "{names} alag-alag restaurants se hain, aur ek order ek hi restaurant se aata hai. Pehle kaunsa daalun?",
+    ),
+    "back_to": ("Back to the earlier ones: {lines}.", "Pehle wale options phir se: {lines}."),
+    "only_list": (
+        "These are the only ones I've shown you so far: {lines}. Which one shall I add?",
+        "Abhi tak maine yahi dikhaye hain: {lines}. Kaunsa add karun?",
+    ),
+    "options_stay": (" The options are still there: say a number.", " Options abhi bhi hain, number bolo."),
+    "no_size": (
+        "I don't see a {size} {dish} at {place}: the others there are {others}. Your cart is unchanged.",
+        "{place} mein {size} {dish} nahi dikha, baaki yeh hain: {others}. Cart waisa hi hai.",
+    ),
+    "no_size_at_all": (
+        "{place} has {dish} in just this one version, so I left it as it is.",
+        "{place} mein {dish} bas isi tarah milta hai, isliye waisa hi rehne diya.",
+    ),
+    "size_regular": ("smaller", "chhota"),
+    "size_large": ("larger", "bada"),
+    "size_label": (
+        "Menus give only the label '{size}', not how much is on the plate.",
+        "Menu mein sirf '{size}' likha hota hai, plate mein kitna aayega yeh nahi.",
+    ),
+    # ---- an order that waits for a yes
+    "glad": ("Good to hear.", "Badhiya."),
+    "not_changed": (
+        "I'm not sure what you'd like to change, so I left it as it is.",
+        "Samajh nahi aaya kya badalna hai, isliye kuch nahi badla.",
+    ),
     # ---- questions about the options
     "cmp_price": ("Option {i}, {name}, is the cheapest at ₹{n}.", "Option {i}, {name}, sabse sasta hai: ₹{n}."),
     "cmp_eta_minutes": (
@@ -123,7 +163,8 @@ PHRASES: dict[str, tuple[str, str]] = {
     "cmp_mild": ("Option {i}, {name}, is the mildest: spice {n} out of 5.", "Option {i}, {name}, sabse kam teekha hai: 5 mein se {n}."),
     "cmp_spicy": ("Option {i}, {name}, is the spiciest: spice {n} out of 5.", "Option {i}, {name}, sabse teekha hai: 5 mein se {n}."),
     "cmp_tie": ("{names} are level on that: {n}.", "{names} isme barabar hain: {n}."),
-    "cmp_rest": (" The others: {rest}.", " Baaki: {rest}."),
+    "cmp_rest": (" That compares with {rest}.", " Baaki: {rest}."),
+    "cmp_of": ("{n} for option {i}", "option {i} {n}"),
     "cmp_pick": ("I'd go for option {i}, {name}: {why}.", "Mera suggestion option {i}, {name}: {why}."),
     "cmp_value": (
         "For the money I'd take option {i}, {name}: rated {rating} for ₹{price}.",
@@ -140,6 +181,11 @@ PHRASES: dict[str, tuple[str, str]] = {
     "why_one": (
         "You asked for {what}, and {name} fits: {facts}.",
         "Aapne {what} maanga tha, aur {name} usme aata hai: {facts}.",
+    ),
+    # what Genie made of a message is never put into the person's mouth
+    "why_one_read": (
+        "I took your message as {what}, and {name} fits that: {facts}.",
+        "Aapki baat se mujhe laga {what} chahiye, aur {name} usme aata hai: {facts}.",
     ),
     "why_one_open": ("{name} fits your diet: {facts}.", "{name} aapki diet ke hisaab se hai: {facts}."),
     "option_name": ("option {i}, {name},", "option {i}, {name},"),
@@ -189,5 +235,13 @@ PHRASES: dict[str, tuple[str, str]] = {
         "{summary} Maine kuch add nahi kiya. Sabse milta-julta, {kitchens} kitchens se: {lines}. Number bolo, ya kuch "
         "aur batao.",
     ),
-    "nothing_added": ("No match for {dish}; nothing was added.", "{dish}: kuch nahi mila, kuch add nahi kiya."),
+    # nothing in the city is like it, so what is offered is not called similar
+    "no_match_else": (
+        "{summary} I haven't added anything, and nothing else here comes close. If another kind of food would do: "
+        "{lines}. Say a number, or tell me what you'd like instead.",
+        "{summary} Maine kuch add nahi kiya, aur yahan uske jaisa kuch aur bhi nahi hai. Kuch aur chalega to yeh hain: "
+        "{lines}. Number bolo, ya kuch aur batao.",
+    ),
+    # the note above a reply that says the rest: why, and that nothing was added
+    "nothing_added": ("No match for {dish}.", "{dish}: kuch nahi mila."),
 }  # fmt: skip

@@ -119,8 +119,13 @@ class Conversation:
     last_search: dict[str, Any] | None = None  # arguments of the search behind `options`
     # The rest of the request behind `options`: {"wishes", "kitchens", "implied": search arguments Genie
     # chose itself ("cheaper" becomes a price to stay under) and must never call the user's limit, "shown":
-    # kinds of dish already offered, "told": explanations already given}.
+    # kinds of dish already offered, "refused": kinds turned down, "told": explanations already given, "own":
+    # the wishes they put in words, "pick": Genie's suggestion, "focus"/"pair": the option(s) last talked
+    # about, "count": how many they want of the one they still have to name}.
     looking: dict[str, Any] = field(default_factory=dict)
+    # Lists shown before the one on screen, oldest first: {"options", "search", "looking"}. For "go back to
+    # the first ones" and "I'd rather have option 3". Emptied when a restriction or limit changes.
+    past: list[dict[str, Any]] = field(default_factory=list)
     authorised: list[str] = field(default_factory=list)  # dish ids the user picked or named
     seen_dishes: dict[str, dict[str, Any]] = field(default_factory=dict)  # id -> {name, price, restaurant_id}
     seen_restaurants: list[str] = field(default_factory=list)
@@ -274,7 +279,8 @@ class Conversation:
         if d.get("action"):
             d["action"] = PendingAction(**d["action"])
         d["transcript"] = [tuple(x) for x in d.get("transcript", [])]
-        return cls(**d)
+        # Fields that a newer version saved are left out: a rollback to this version keeps the conversation.
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
 
 class ConversationNotFound(KeyError):

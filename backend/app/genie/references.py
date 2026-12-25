@@ -110,6 +110,12 @@ def all_mentioned(text: str, phrase: str) -> bool:
 _VARIANT = re.compile(r"\s*\([^)]*\)\s*$")
 
 
+def variant(dish_name: str) -> str:
+    """What stands in brackets at the end: "Masala Dosa (Large)" -> "Large"."""
+    m = _VARIANT.search(dish_name)
+    return m.group(0).strip(" ()") if m else ""
+
+
 def base_name(dish_name: str) -> str:
     """The dish without a trailing variant in brackets: "Masala Dosa (Large)" -> "Masala Dosa"."""
     return _VARIANT.sub("", dish_name).strip()
@@ -133,7 +139,9 @@ _HINGLISH = {
     "tumhe", "aapko", "kaunsa",
     "kaunsi", "konsa", "kyun", "kyu", "sabse", "samajh", "pasand", "inme", "isse", "lagi", "alag",
     "halka", "meetha",
-    "raha", "rahi", "rahe", "ko", "ye", "yeh", "woh",
+    "raha", "rahi", "rahe", "ko", "ye", "yeh", "woh", "ruko", "rakho", "rakhna", "daal", "daalo", "bhejo",
+    "bhej", "pehla", "pehle", "pehli", "dusra", "dusri", "doosra", "teesra", "hoga", "hua", "milega", "wahi",
+    "wapas", "bas",
 }  # fmt: skip
 _STRONG_HINGLISH = _HINGLISH - {
     "se",

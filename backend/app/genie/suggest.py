@@ -5,6 +5,7 @@ Pure: no I/O, no model. Whatever is chosen here already fits the person: diet, a
 are the server's work. The menus hold no portions, calories, ingredients or sales figures, so nothing here
 speaks of them, and where a wish can't be looked up ("light") the reply says what Genie went by instead."""
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
@@ -37,6 +38,28 @@ _CALLED = {
     "Desserts": "desserts",
     "Biryani": "biryani",
 }
+
+
+# What people name, by the kind of kitchen that makes it, and which kinds come closest to that one. Used only
+# when a city has nothing of what was asked for and the model named no kitchen.
+_MADE_BY = {
+    "Biryani": r"biryanis?|biriyani|pulao",
+    "Seafood": r"sea ?food|fish|prawns?|shrimps?|crabs?|lobster|squid",
+    "Chinese": r"chinese|noodles?|manchurian|fried rice|momos?|dumplings?|chow ?mein|sushi|ramen|thai|asian",
+    "Street Food": r"street food|chaat|vada pav|puri|rolls?",
+}
+_CLOSEST = {
+    "Biryani": ("North Indian",),
+    "Seafood": ("South Indian", "North Indian"),
+    "Chinese": ("Street Food", "North Indian"),
+    "Street Food": ("South Indian", "North Indian"),
+}
+
+
+def near(wanted: str) -> tuple[str, ...]:
+    """The kitchens to look in for the closest thing to a dish or cuisine that can't be had."""
+    made = next((k for k, rx in _MADE_BY.items() if re.search(rf"\b(?:{rx})\b", wanted.casefold())), "")
+    return (made, *_CLOSEST[made]) if made else ()
 
 
 def food_of(kitchen: str) -> str:
