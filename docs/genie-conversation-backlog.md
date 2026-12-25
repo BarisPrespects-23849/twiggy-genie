@@ -1,5 +1,10 @@
 # Genie: conversation backlog
 
+> **State on 25 December 2026.** Phases 7A.1 and 7A.2 built items 1 to 4 and 6 to 10, locally and not yet deployed; results are in
+> [the report](../evals/results/2026-12-25-phase7a2-conversation.md). Of item 5, a price limit ends with the order; a time or spice limit
+> still stays until it is released. That is a deliberate rule of the server ([ARCHITECTURE.md](../ARCHITECTURE.md#constraint-releases-and-who-may-weaken-what-4d-hardening)), so changing it needs a decision.
+> The text below is the record of 23 December and stays as it was.
+
 What Genie does not yet do well in a conversation, for the phase after the web app's integration. **Nothing here has been
 changed.** Phase 5B connects the app; it leaves Genie's decisions as they are.
 

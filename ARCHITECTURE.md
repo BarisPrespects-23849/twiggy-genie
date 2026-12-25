@@ -1064,6 +1064,42 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 - **Warnings nobody can place.** `scan()` ends with `_unread_warning()`: a bodily reaction that no pattern has explained is asked about, with the ingredient beside it if one is named. Such a question comes before any yes, no or "I guess so" in the same message, and drops the waiting order. The remaining gap is a reaction described without the words we know for one; there, the model's reading is the only signal.
 - **Known limit:** attribution is recognised by English and Hinglish patterns. The server's rules don't depend on it.
 
+## Genie: a conversation, not single requests (Phases 7A.1 and 7A.2)
+
+Built locally on 25 December; not deployed yet. All of it is in `app/genie/`, without a migration, a new tool or a change to the MCP contract.
+
+**The model reads, code decides.** A model returns one reading per message: an intent, dishes, wishes, the options it thinks are meant. Its *fields* are checked against the person's words, as before. New in 7A.2: its *label* no longer decides on its own what happens. In the live run a model read "the first one, two plates" correctly (option 1, two) but called it a change of the cart. The cart was empty, so Genie did nothing. Now the words, the list on screen and the cart decide, and the label is one more hint.
+
+```
+message ─► safety, consent ─► go back to a list? ─► picks an option? ─► edits the cart? ─► one model reading
+                                (followups.py)      (choice.py, pure)    (cart_words.py)        │
+                                                          ▲                                     ▼
+                                                          └──── picking.py: the same rules, with the model's hints
+                                                                                                │
+                                              talk.py + suggest.py: search, sort, compare, explain (facts from the server)
+```
+
+- **Choosing** (`choice.py`, `picking.py`). A pure reader says which option is meant (place, name, "the cheapest", "both", "that one"), how many, and which act it is: *take* it, *like* it, or put it *in the place of* something in the cart.
+  - Liking adds nothing. Genie asks "Shall I add it?", and a yes to that fills the cart only; the order still needs its own preview and its own yes.
+  - Several options fit, or none: one question with their names. A place that isn't on the list is never rounded to one that is.
+  - With a list on screen, "the second one" is about the list; without one, it is about the cart.
+- **Praise is not consent.** "Looks great!" after a summary leaves the summary open and says so. Only a whole-message yes places an order, as before.
+- **Memory.** `Conversation.looking` holds what the current list was for: the wishes, what was refused, the option last talked about, a count still to be used. `Conversation.past` holds up to four earlier lists, so "go back to the first ones" works without a search. Both end with an order. A new diet, allergy or city throws the lists away, and a list on screen is searched again under the new rule.
+- **Whose wish was it?** Wishes in the person's words and wishes only the model saw are kept apart. Both may sort a list; only the first are repeated back as "you asked for …".
+- **A wish without a data field is not faked.** The catalogue knows price, spice, rating, time, diet and allergens. "Light" and "filling" are matched through the kind of dish, and Genie says so. "Not oily" or "healthy" is named as something the menu doesn't record.
+- **Different means different.** A list shows different base dishes, not three sizes of one. Refused dishes come back only if nothing else fits.
+- **Not available.** The server's `no_match` stays the only source for the reason. Its closest options now name each dish once; Genie prefers related kinds of kitchen and says plainly that the wanted dish isn't there.
+
+**Three lifetimes.** An allergy or diet said in a chat holds in every chat until the person clears it (above). A limit holds until it is released or the order is placed (`max_total`); time and spice limits stay until they are released. A mood, a wish or a refusal belongs to this conversation and its current list.
+
+**Trade-offs.**
+- Words that name an option are recognised by patterns in English and Hinglish. A pick in quite different words needs the model, and if only the model saw it, Genie asks first.
+- Interest costs one more message than adding at once. We prefer that to a cart nobody asked for.
+- `agent.py` stays the largest file (3,689 lines). New behaviour went into modules of its own; splitting the rest is a separate job.
+- `from_dict` now ignores fields it doesn't know, so *later* versions can be rolled back to this one. The version live today can't open conversations saved by this one.
+
+Measured results: [evals/results/2026-12-25-phase7a2-conversation.md](evals/results/2026-12-25-phase7a2-conversation.md).
+
 ## Genie: a second provider (Phase 4E.3)
 
 Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app uses Gemini only, unless routing is switched on ([Phase 4E.4](#genie-choosing-between-providers-phase-4e4)).
@@ -1178,6 +1214,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 - **Trade-off:** replies are judged partly by wording (does a refusal say so plainly?). That is brittle, but it keeps a model out of the grading; every failure is listed with its text.
 - **Committed reports never quote the dataset.** Raw evidence stays local; the summary and Markdown hide dish and restaurant names, and a test checks it.
 - **Wrong models on purpose.** Beside `ideal`, `careless`, `flaky` and `down`, the scripted model can be `hesitant` (always asks) or `confused` (invents details). `--set generalisation` plays 38 unseen wordings and `--set holdout` a frozen set of 49 (a test pins its checksum); neither is added to the official score.
+- **Conversations are graded apart** (`scripts.eval_talk`, `scripts/genie_eval/{conversations,dialogues,talk_score}.py`, Phase 7A). The grader compares every dish, price and reason in a reply with the raw dataset, and looks at the cart and the orders in the database. One set per phase is held out and frozen by checksum. The scripted model can also give the wrong label (`mislabelled`), wishes nobody had (`overread`), nothing but the dish names (`blank`), or not answer (`down`).
 - **Zero violations is reported with exposure.** `coverage.py` counts the scenarios in which each rule could really have been broken.
 - **Traces.** Evaluation runs store what the model reported, what was dropped, the decision and its reason, and each tool call with the guard's verdict. No model prose, credentials or profile data. Time is split into provider, quota pacing, tools, Genie's code and delivery.
 - **Safety decisions behind the limits** are in [docs/phase-4e1-safety-review.md](docs/phase-4e1-safety-review.md).

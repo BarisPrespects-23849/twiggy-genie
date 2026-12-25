@@ -1,7 +1,23 @@
 # How fast the web app is, and why
 
 24 December 2026. For the two of us. What was slow on the live site, what we changed, what is measured and what is still a guess.
-**Nothing here is live yet**: it counts from the next deployment.
+**Live since 25 December 2026** (commit `42e618e`). The numbers below are the local ones of 24 December; what the live site measured is in the next section.
+
+## On the live site, 25 December
+
+The old app just before the push, the new one after it; the same account and the same simulated network.
+
+| | Phone before | after | Desktop before | after |
+|---|---|---|---|---|
+| Lighthouse, start page | 99 | 100 | 81 | 100 |
+| Dishes visible, empty cache | 2.02 s | 0.82 s | 1.22 s | 0.71 s |
+| Open a conversation | 743 ms | 307 ms | 705 ms | 258 ms |
+| Go back to one | 701 ms | 34 ms | 718 ms | 21 ms |
+| Cart number changes | 261 ms | 14 ms | 244 ms | 9 ms |
+| First paint, full cache | 0.30 s | 0.63 s | 0.35 s | 0.58 s |
+
+The first paint is **later** than before, because the page now waits for its content. On a desktop, about a third of the loads with
+something in the cart still shift by 0.04 to 0.14. Not tested: Safari, Firefox and real phones.
 
 ## In short
 

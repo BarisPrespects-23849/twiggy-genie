@@ -1,11 +1,11 @@
 # Going live, step by step
 
-25 December 2026, seventh version. For the two of us. **Phases 1 to 5 are done** (24 December). Phase 5B is done up to step 4, and step 6 is the push that carries this version; phases 6 and 7 are open. Every phase marked 🔒 needs its own approval.
+25 December 2026, eighth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 and 7A.2) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
 
-- The API, the MCP server and the web app are live, without a language model (`GENIE_LLM_ENABLED=false`). No purchase was needed.
+- The API, the MCP server and the web app are live, with the language model switched on since 25 December, 06:12 UTC. No purchase was needed.
 - **You** do everything in the dashboards of Railway, Neon, Vercel, Google and Groq. **Claude** does the push, the CI check, the migration with its grants, all live checks and
   the test accounts, each after your approval.
 - **A push to `main` deploys the web app at once** (Vercel), and nothing on Railway, where automatic deployments are off.
@@ -33,15 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 25 December 2026, Phase 5B |
+| | 25 December 2026, after Phase 6 |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `06511a4` since 05:27 UTC, 13 tools, healthcheck `/startup`, model off |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`. Since the push of step 6 that is the new web app: the log-out fix and the faster pages |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `42e618e` since 06:12 UTC, 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `42e618e`, with the log-out fix and the faster pages |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for Railway | Nothing: `backend/` in `main` is the same as in `06511a4` |
+| Waiting for a push and for Railway | Phases 7A.1 and 7A.2, which change only the backend. No migration, no new variable, no new or changed tool, input or output field. One visible change on `/mcp`: the closest options of a search without a match no longer repeat one dish in several sizes. **After people have used the new version, don't roll Railway back to `42e618e`** without need: that code can't open conversations the new one has saved (accounts, carts and orders are not affected; a new conversation works) |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -233,6 +233,10 @@ is then not pushed. **If the web app misbehaves:** Vercel → Instant Rollback; 
    - reload during an answer: nothing missing, nothing twice, no second turn;
    - the page left open for two minutes still works; a stream longer than 60 seconds is not cut.
 5. One order from the first sentence to "delivered", one refusal for an allergy, one cancelled order, one Hinglish order.
+
+**Done on 25 December**, with 3 messages to the model: three conversations, two orders after an explicit yes, both cancelled again, no unsafe dish, no order without a yes; all 63 dishes shown agree with
+the dataset. Model messages took 2.9 to 3.5 s, others under 0.8 s, and a reload during an answer repeated nothing. The checks stopped there, because Groq's three requests could no longer be guaranteed.
+Not proven: an answer longer than 3.5 s through Vercel, and Groq stepping in on the live server.
 
 If streaming fails, the app still works: it reads the stored events again. Then decide about Railway for the web app.
 
