@@ -679,7 +679,7 @@ def diagnose(evaluated: list[Evaluated], policy: Policy, kind: str | None = None
     related_cuisines = {e.restaurant.cuisine for e in evaluated if policy.query_words and e.query_quality > 0}
     ordered, tiers = rank([_scored(e) for e in offerable], "recommended")
     position = {s.id: i for i, s in enumerate(ordered)}
-    closest = sorted(
+    nearest_first = sorted(
         offerable,
         key=lambda e: (
             len(e.failures),
@@ -687,7 +687,15 @@ def diagnose(evaluated: list[Evaluated], policy: Policy, kind: str | None = None
             e.restaurant.cuisine not in related_cuisines,
             position[e.dish.id],
         ),
-    )[:3]
+    )
+    # A substitute once, not in three sizes. The dish they named may come from several restaurants.
+    closest: list[Evaluated] = []
+    for e in nearest_first:
+        asked_for = policy.query_words and not any(f.code == "QUERY" for f in e.failures)
+        if asked_for or all(e.dish.base_name != x.dish.base_name for x in closest):
+            closest.append(e)
+        if len(closest) == 3:
+            break
     closest_views = tuple(
         replace(
             dish_view(

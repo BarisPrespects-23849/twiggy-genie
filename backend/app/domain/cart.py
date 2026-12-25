@@ -283,7 +283,7 @@ def spending_limit_problem(
     return Problem(
         "SPENDING_LIMIT_EXCEEDED",
         f"That would make the total ₹{new_total}, which breaks your limit ({limit.limit_text}). "
-        + (f"At most {fit} {what} fit." if fit else "No more of this dish fits."),
+        + (f"At most {fit} {what} fit{'s' if fit == 1 else ''}." if fit else "No more of this dish fits."),
         {
             "max_total": limit.max_total,
             "max_total_exclusive": limit.max_total_exclusive,
