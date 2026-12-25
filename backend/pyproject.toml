@@ -42,4 +42,8 @@ ignore = ["S101"]  # assert is fine in tests
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S311"]  # literal test passwords; seeded RNG for reproducible fuzzing
 "alembic/**" = ["E501"]
+"app/genie/followups.py" = ["E501"]  # tables of patterns, one idea per line
+"app/genie/phrases.py" = ["E501"]  # a table of sentences, one per line
+"scripts/genie_eval/conversations.py" = ["E501"]  # a table of cases, one message per line
+"scripts/genie_eval/live_messages.py" = ["E501"]  # a table of cases, one message per line
 "tests/test_genie_hardening.py" = ["F811"]  # pytest fixtures imported by name from test_genie_agent

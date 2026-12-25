@@ -298,7 +298,10 @@ class Player:
                 "trace": self.client.traces[-1] if self.client.traces else None,
                 "model_calls": self.client.of(f"{self.s.id}:{n}"),
                 "db": await asyncio.to_thread(database_view, self.engine, self.user_id),
-                "events": [{"type": e["type"], "data": compact(e["type"], e["data"])} for e in events],
+                "events": [
+                    {"type": e["type"], "summary": e["summary"], "data": compact(e["type"], e["data"])}
+                    for e in events
+                ],
             }
         )
         if self.first_prompt is None:
