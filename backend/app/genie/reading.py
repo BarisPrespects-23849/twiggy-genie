@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from difflib import get_close_matches
 
 from app.genie.evidence import corrected, digits, lower, own_words
+from app.genie.followups import WISHES
 from app.genie.references import dish_key
 
 Comparisons = tuple[str, ...]  # of "less_spicy", "cheaper", "faster": the server's strategies
@@ -113,7 +114,7 @@ _COMPARISON_FILLER = _set("""
     show me give find get a an any anything something some kuch koi ek one ones option options wala
     wali wale please pls hai dikhao batao do chahiye and aur also but bhi ho i want i'd like have
     you is there that thats that's thoda little bit even much now arrives comes delivered can de
-    bhai yaar instead the dish
+    bhai yaar instead the dish make it these them actually maybe kar ok okay toh zara isse than this inse
 """)
 
 
@@ -663,6 +664,34 @@ _NOT_A_DISH = _set("""
 _NOT_A_DISH |= {k for w in _NOT_A_DISH for k in dish_key(w)}  # also as dish_key leaves them ("arrive")
 
 
+# Pronouns, auxiliaries and subordinators: grammar, a closed class. They make a sentence, not the name of a
+# dish.
+_SENTENCE = _set("""
+    i i'm im i've i'd i'll you your it's its we they this these those what which who when after
+    before because so if
+    could would should can can't don't dont doesn't isn't am is are was were feel
+    feeling know need want actually maybe really honestly
+    main mujhe hum tum aap hai hain hoon raha rahi rahe
+""")
+
+
+def names_food(phrase: str) -> bool:
+    """Whether a phrase the model gave as a dish can be one. "Something lighter" and "your best
+    recommendation" are made only of wishes, comparisons and ordinary words, so they name nothing that could
+    be looked up."""
+    t = _norm(phrase)
+    for rx in (*WISHES.values(), *_COMPARE.values(), *_SOFT.values(), _UNSUPPORTED, _QUALITY):
+        t = rx.sub(" ", t)
+    known = any(_food(w) for w in dish_key(t))
+    describes = re.fullmatch(
+        r"(?:some|any)thing \S+", _norm(phrase)
+    )  # "something gentle": an adjective follows
+    if not known and (describes or _SENTENCE & set(_norm(phrase).split())):
+        return False
+    talk = _FILLER | _CONTEXT | _NOT_A_DISH
+    return known or any(w not in talk for w in dish_key(t))
+
+
 def dish_words(phrase: str) -> str:
     """The dish a phrase names once comparisons and filler are gone: "a less spicy dosa" -> "dosa"."""
     t = _norm(phrase)
@@ -726,6 +755,14 @@ def quantity_for(text: str, dish: str, nth: int = 0) -> int | None:
     return n if n is not None and after[0] not in ("a", "an", "the") else None
 
 
+_SERVED = re.compile(r"\b(\w+) (?:plates?|portions?|servings?|pieces?|bowls?)\b")
+
+
+def servings(text: str) -> int | None:
+    """The count in "do plate", "two portions of that", said without the name of a dish."""
+    return next((n for m in _SERVED.finditer(_norm(text)) if (n := number(m[1])) is not None), None)
+
+
 def says_number(text: str, n: int) -> bool:
     """The number is written somewhere. A bare "do" is usually "give", so it counts only before a verb."""
     t = _norm(text)
@@ -750,6 +787,17 @@ _FILLER = _set("""
 """)
 
 
+def food_words(text: str) -> str | None:
+    """The words that name food, for a message in which the model found nothing to act on: "umm dosa i
+    guess". Only words known to be food count. Whatever else is left of a message is talk, not the name of a
+    dish."""
+    t = _norm(text)
+    for rx in (*(rx for rx, _ in _MONEY), _MINUTES, *_DIETS.values(), _NONVEG, *_COMPARE.values(), _SPICY):
+        t = rx.sub(" ", t)
+    kept = [food for w in re.findall(r"[a-z']+", t) if (food := _food(w))]
+    return " ".join(kept) if 0 < len(kept) <= 4 else None
+
+
 def topic(text: str) -> str | None:
     """The words that could name food once everything understood elsewhere is removed, or None. Used only
     when the model found nothing to act on: the catalogue then says whether they mean something."""
@@ -767,6 +815,7 @@ _CONTEXT = _set("""
     evening morning night afternoon later soon fast hurry waiting starving craving favourite favorite love
     whatever whichever recommend recommended suggest suggestion they them she her him his our your what's
     where when who why does did has had been being same again time first last next other others another only
+    bohot bahut bohut
     enough bit little lot more most much many very too also then than let lets want wants wanted would should
     tell see look looking feel feeling think know sure thanks thank kindly quick ready big small large regular
     special combo plate plates portion bowl piece pieces dish dishes item items
@@ -785,6 +834,35 @@ _DISH_WORDS = _set("""
     chicken mutton veg vegetable vegetables burger pizza pasta sandwich lassi chai tea coffee juice dessert
     desserts south north indian chinese punjabi bengali street
 """)
+# Of those, the ones that name a dish or an ingredient, not a course or a cuisine.
+_NAMES_FOOD = {k for w in _DISH_WORDS for k in dish_key(w)} - _set("""
+    street south north indian punjabi bengali veg vegetable dessert curry
+""")
+# More of them. Kept apart from `_DISH_WORDS`, which also decides what can't be a sign of an allergy.
+_NAMES_FOOD |= {
+    k
+    for w in _set("""
+    egg anda fish prawn crab gulab jamun rasmalai rasgulla jalebi kheer halwa kulfi brownie cake custard cream
+    khichdi upma poha dabeli pakora paratha bhature kulcha tandoori sushi taco burrito fries falafel hummus
+    pancake waffle omelette omelet chowmein dimsum spaghetti lasagna steak milkshake smoothie
+""")
+    for k in dish_key(w)
+}
+
+
+def _food(word: str) -> str:
+    """The word if it names food, corrected if it is misspelt ("briyani", "panner", "nodles"); else "".
+    Ordinary words are never close enough."""
+    for k in dish_key(word):
+        if k in _NAMES_FOOD:
+            return word
+        if len(k) >= 5 and k not in _FILLER | _CONTEXT | _NOT_A_DISH | _SENTENCE:
+            near = get_close_matches(k, _NAMES_FOOD, n=3, cutoff=0.83)
+            if meant := next((x for x in near if x[0] == k[0] and x[-1] == k[-1]), None):
+                return meant
+    return ""
+
+
 _NON_LATIN = re.compile(r"[\u0370-\u1fff\u2e80-\uffef]")
 
 

@@ -129,8 +129,28 @@ _HINGLISH = {
     "andar", "bhai", "yaar", "dena", "dedo", "mangwa", "mangwao", "kitna", "kitne", "kya", "hai", "hain",
     "theek", "thik", "abhi", "jaldi", "khana", "aur", "bhi", "lekin", "agar", "matlab", "accha", "acha",
     "ek", "dono", "teen", "char", "kuch", "koi", "zyada", "kam", "bina", "se", "ke", "ki", "ka",
+    "thoda", "thodi", "zara", "dikhao", "dikha", "bohot", "bahut", "bhook", "mann",
+    "tumhe", "aapko", "kaunsa",
+    "kaunsi", "konsa", "kyun", "kyu", "sabse", "samajh", "pasand", "inme", "isse", "lagi", "alag",
+    "halka", "meetha",
+    "raha", "rahi", "rahe", "ko", "ye", "yeh", "woh",
 }  # fmt: skip
-_STRONG_HINGLISH = _HINGLISH - {"se", "ke", "ki", "ka", "ek", "hai", "aur", "bhi", "kam", "koi", "kuch"}
+_STRONG_HINGLISH = _HINGLISH - {
+    "se",
+    "ke",
+    "ki",
+    "ka",
+    "ek",
+    "hai",
+    "aur",
+    "bhi",
+    "kam",
+    "koi",
+    "kuch",
+    "ko",
+    "ye",
+    "inme",
+}
 
 
 def looks_hinglish(message: str) -> bool | None:
@@ -142,6 +162,21 @@ def looks_hinglish(message: str) -> bool | None:
     if any(w in _STRONG_HINGLISH for w in hits) or len(hits) >= 2:
         return True
     return False if len(words) >= 3 else None
+
+
+_ENGLISH = {
+    "the", "a", "an", "are", "was", "i", "you", "my", "it", "this", "that", "these", "what", "which",
+    "how", "can", "could", "would", "will", "show", "want", "need", "like", "with", "for", "of", "from",
+    "give", "get", "some", "any", "something", "anything", "and", "please", "under", "less", "more", "than",
+    "not", "don't", "without",
+}  # fmt: skip
+
+
+def plainly_english(message: str) -> bool:
+    """English grammar and no Hindi word: then a model that calls it Hinglish is not believed. "Mast sa khila
+    do" has neither, and there the model knows better than a list of words."""
+    words = re.findall(r"[a-z']+", message.lower())
+    return any(w in _ENGLISH for w in words) and not any(w in _HINGLISH for w in words)
 
 
 _ADDRESS = re.compile(
