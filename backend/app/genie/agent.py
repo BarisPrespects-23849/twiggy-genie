@@ -1606,7 +1606,7 @@ class Genie(Talk):
         """Sent only while a model is really being waited for."""
         await t.em.emit("activity", self._say(t.conv, "still_reading"), stage="waiting")
 
-    async def _model_trouble(self, t: _Turn, kind: str, model: str | None = None, **more: Any) -> None:
+    async def _model_trouble(self, t: _Turn, kind: str, model: str | None = None, /, **more: Any) -> None:
         """For the user: that a model did not help, never which one or what its provider said."""
         said = "The language model didn't give a usable answer."
         if kind in ("personal_limit", "daily_limit"):

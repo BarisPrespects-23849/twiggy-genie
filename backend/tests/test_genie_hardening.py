@@ -8,6 +8,7 @@ Dataset ids and names appear here as test data only (a guard test keeps them out
 """
 
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -747,6 +748,31 @@ async def test_an_uncertain_add_in_the_loop_is_read_back_not_retried_by_the_fall
         r = await genie.turn(chat.conv, wrapped, said)
         assert wrapped.calls == ["add_to_cart", "view_cart"] and "lost the connection" in r.reply
         assert brain.calls.count("assist:gemini-3.1-flash-lite") == 0
+
+
+@pytest.mark.parametrize("loop", [False, True])
+async def test_a_client_library_that_breaks_is_one_more_reason_to_fall_back(
+    server: SimpleNamespace, loop: bool
+) -> None:
+    """Not a ProviderError but any exception, in the reading or in the loop for open questions. The handler
+    itself used to fail on it, and the person got "Something went wrong" instead of the second model."""
+    asked: list[str] = []
+
+    def script(request: LLMRequest) -> LLMResponse | str:
+        asked.append(request.model)
+        if bool(request.tools) != loop:
+            return json.dumps(I(intent="question"))
+        if request.model == "gemini-3.5-flash-lite":
+            raise RuntimeError("private detail of a library")
+        return LLMResponse("m", text="I read menus.") if loop else json.dumps(I(intent="unclear"))
+
+    pacer = Pacer(Ledger(None, budget=None), max_wait_s=0.0)
+    llm = LLMClient(ScriptedProvider(script), pacer, Telemetry(), max_retries=0)
+    async with Chat(server, Genie(llm), token_for(server)) as chat:
+        r = await chat.say("how does this work?", allow=("MODEL_ERROR",))
+    assert asked[loop : loop + 2] == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert [e.data["code"] for e in events(r, "error")] == ["MODEL_ERROR"]
+    assert "went wrong" not in r.reply and "private" not in str([e.data for e in r.events])
 
 
 async def test_every_model_down_degrades_and_keeps_the_cart(server: SimpleNamespace) -> None:
