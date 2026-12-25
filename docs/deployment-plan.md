@@ -1,6 +1,6 @@
 # Going live, step by step
 
-25 December 2026, sixth version. For the two of us. **Phases 1 to 5 are done** (24 December). Of phase 5B, steps 1 and 2 are done; phases 6 and 7 are not. Every phase marked 🔒 needs its own approval.
+25 December 2026, seventh version. For the two of us. **Phases 1 to 5 are done** (24 December). Phase 5B is done up to step 4, and step 6 is the push that carries this version; phases 6 and 7 are open. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -33,16 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 25 December 2026, after steps 1 and 2 of Phase 5B |
+| | 25 December 2026, Phase 5B |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `851e782`, 13 tools, healthcheck `/startup`, model off |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, built from commit `06511a4`; the web app in it is unchanged since `851e782` |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `06511a4` since 05:27 UTC, 13 tools, healthcheck `/startup`, model off |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`. Since the push of step 6 that is the new web app: the log-out fix and the faster pages |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for Railway | The backend's waiting line, and whole transactions after a forced shutdown (GitHub's `main`, `06511a4`) |
-| Waiting for the second push | The log-out fix and the faster pages (local `main`) |
+| Waiting for Railway | Nothing: `backend/` in `main` is the same as in `06511a4` |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -209,7 +208,8 @@ They change four files of `backend/app` and two test files, and are merged into 
    **`06511a4`**, path `/startup`. The old build serves until the new one passes, and running replies get 30 seconds. Tell Claude when it is **Active**.
 4. **Claude**, only after that: the deployed commit, `/health`, `/startup` and `/ready` with four `ok`, the database role (`twiggy_app`), `scripts/interop.py` 18 of 18 with both clients,
    `scripts/live_checks.py`, one log-in, search, cart change and simulated order in the live web app. The temporary users of these checks are deleted afterwards, and only those. **No load test
-   and no forced cancellation on the live server:** the proof of both is local.
+   and no forced cancellation on the live server:** the proof of both is local. **Done on 25 December:** MCP 18 of 18 with both clients, live checks 19 of 19, 42 checks over the API and 15 in a
+   browser; every connection to Neon is `twiggy_app`; 45 temporary accounts made and deleted, every table as before.
 5. **You:** ten minutes later look for `503` and `500` in Railway's log. There should be none.
 6. **Claude**, only if all of that is right and you approve: `git push origin main`, the rest. Vercel puts the new web app live. Then the checks listed at the end of Phase 5. Railway must not
    deploy; it doesn't need to, because the backend is the same.
