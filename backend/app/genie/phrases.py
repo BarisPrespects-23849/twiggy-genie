@@ -1,0 +1,193 @@
+"""What Genie says when it suggests, compares and explains: (English, Hinglish).
+
+Written by us, never by a model: every number and name is filled in from tool results. A key ending in `_b` is a second
+wording, used on every other turn. Nothing here may claim what the menus don't record: portions, calories, what others
+order, or what Genie "likes".
+"""
+
+
+def rupees(amount: object) -> str:
+    """Whole rupees with Indian digit grouping: 2720 -> 2,720; 123456 -> 1,23,456."""
+    digits = str(int(amount))  # type: ignore[call-overload]
+    if len(digits) <= 3:
+        return digits
+    head, tail = digits[:-3], digits[-3:]
+    groups: list[str] = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return ",".join([head, *groups, tail] if head else [*groups, tail])
+
+
+PHRASES: dict[str, tuple[str, str]] = {
+    # ---- how a list of options opens; ": 1) ...; 2) ..." follows
+    "lead_light": ("On the lighter side", "Halke mein yeh hain"),
+    "lead_light_b": ("Lighter, going by the kitchen", "Kitchen ke hisaab se halke"),
+    "lead_filling": ("For a proper appetite", "Achhi bhook ke liye yeh dekho"),
+    "lead_filling_b": ("A full meal, then", "Pet bhar ke khana hai to yeh dekho"),
+    "lead_comfort": ("Familiar food, no thinking needed", "Ghar jaisa, bina zyada soche"),
+    "lead_comfort_b": ("Let's keep it easy and familiar", "Aaj kuch aasaan aur apna sa"),
+    "lead_healthy": ("From the kitchens listed as healthy", "Healthy category wale kitchens se"),
+    "lead_sweet": ("For the sweet tooth", "Meethe mein yeh hain"),
+    "lead_cheap": ("Easiest on the wallet", "Sabse kam daam mein yeh hain"),
+    "lead_quick": ("Quickest to reach you", "Sabse jaldi yeh aa sakte hain"),
+    "lead_top_rated": ("The best rated dishes that suit you", "Aapke liye sabse achhi rating wale"),
+    "lead_hidden_gem": (
+        "I can't see what other people order, so here's my version of underrated, dishes rated higher than the "
+        "restaurant they come from",
+        "Baaki log kya mangwate hain woh mujhe nahi dikhta, to mere hisaab se underrated yeh hain, jinki rating apne "
+        "restaurant se bhi upar hai",
+    ),
+    "lead_different": ("Here's a change of direction", "Kuch alag ke liye yeh dekho"),
+    "lead_surprise": ("Happy to choose", "Theek hai, main chunta hoon"),
+    "lead_surprise_b": ("Leave it to me", "Mujh par chhod do"),
+    "lead_spicy": ("These have some heat", "Teekhe mein yeh hain"),
+    "lead_mild": ("Easy on the spice", "Kam teekhe mein yeh hain"),
+    "lead_cuisine": ("For {food}, these suit you", "{food} mein yeh hain"),
+    "lead_limit": ("These are all {limit}", "Yeh sab {limit} mein hain"),
+    "lead_time": ("These should reach you within {n} minutes", "Yeh lagbhag {n} minute ke andar aa jayenge"),
+    "lead_better": ("{how} than those", "Unse {how}"),
+    "lead_more": ("Here are some more", "Yeh bhi dekho"),
+    "lead_more_b": ("A few others", "Kuch aur options"),
+    "lead_instead": ("No problem, something else then", "Koi baat nahi, phir yeh dekho"),
+    "lead_here": ("From {restaurant}, so it can join your order", "{restaurant} se hi, taaki aapke order mein jud jaye"),
+    "lead_place": ("From {restaurant}", "{restaurant} se"),
+    "and_limit": (", all {limit}", ", sab {limit}"),
+    "cannot_find": ("I can't find {what} here that fits you.", "{what} aisa nahi mila jo aapke hisaab se ho."),
+    "lead_options": ("Here are some options", "Yeh options hain"),
+    # ---- what Genie went by, where the menus record nothing
+    "basis": (
+        " Menus here don't say which dishes are '{word}', so I went by the kind of kitchen.",
+        " Menu mein yeh nahi likha ki kya '{word}' hai, isliye kitchen dekh kar chuna.",
+    ),
+    "basis_healthy": (
+        " 'Healthy' is the kitchen's category; menus here don't list calories.",
+        " 'Healthy' kitchen ki category hai; menu mein calories nahi likhi hoti.",
+    ),
+    "word_light": ("light", "halka"),
+    "word_filling": ("filling", "pet bharne wala"),
+    "word_comfort": ("comfort food", "ghar jaisa"),
+    "word_healthy": ("healthy", "healthy"),
+    # they named the cuisine or the restaurant as well: it stays, and nothing says which of its dishes are light
+    "not_judged": (
+        " Menus here don't say which of them are '{word}', so I can't tell you that part.",
+        " Menu mein yeh nahi likha ki inme se kaunsa '{word}' hai, isliye yeh main nahi bata sakta.",
+    ),
+    "lead_beyond": ("Looking beyond {left} for {what}", "{left} ke alawa, {what}"),
+    # ---- the recommendation and its reason
+    "pick": (" I'd go for number {i}: {why}.", " Mera suggestion number {i}: {why}."),
+    "why_rating": ("the best rated of these ({n})", "inme sabse achhi rating ({n})"),
+    "why_price": ("the cheapest", "sabse sasta"),
+    "why_eta_minutes": ("the first to arrive (about {n} min)", "sabse pehle aane wala (lagbhag {n} min)"),
+    "why_balance": (
+        "rated {rating}, ₹{price} and about {eta} min, so good on all three",
+        "rating {rating}, ₹{price} aur lagbhag {eta} min, yaani teeno mein theek",
+    ),
+    "ask_pick": (" Which one shall I add?", " Kaunsa add karun?"),
+    "ask_pick_hint": (
+        " Which one shall I add? Say its number, or 'cheaper', 'lighter' or 'something else'.",
+        " Kaunsa add karun? Number bolo, ya 'sasta', 'halka' ya 'kuch aur'.",
+    ),
+    "ask_single": (
+        " Say 1 to add it, or tell me what you'd rather have.",
+        " Add karne ke liye 1 bolo, ya batao kya chahiye.",
+    ),
+    # ---- nothing better, nothing left
+    "least_cheaper": ("₹{n} is already the lowest price I can find{what}.", "{what}₹{n} se sasta kuch nahi mila."),
+    "least_faster": ("About {n} minutes is already the quickest I can find{what}.", "{what}lagbhag {n} minute se jaldi kuch nahi mila."),
+    "least_less_spicy": ("Those are already the mildest I can find{what}.", "{what}unse kam teekha kuch nahi mila."),
+    "for_what": (" for {what}", "Aisi cheezon mein "),
+    "if_not": (" If that's not a must, there's this", " Agar woh zaroori nahi, to yeh hai"),
+    "still_there": (" The ones I showed still stand: say a number.", " Pehle wale options abhi bhi hain, number bolo."),
+    "all_shown": ("Those were my picks{what}. Beyond that", "{what}mere suggestions yahi the. Uske alawa"),
+    "all_better": ("Those were my {how} picks. Others{what}", "{how} mein mere suggestions yahi the. {what}baaki yeh hain"),
+    "all_shown_end": (
+        "I'm out of new ideas that fit you. Name a dish or a cuisine and I'll look for it.",
+        "Aapke hisaab se ab kuch naya nahi bacha. Koi dish ya cuisine batao, main dekhta hoon.",
+    ),
+    "not_recorded_one": (
+        "Menus here don't record '{word}', so I can't say. What I do know: ",
+        "Menu mein '{word}' nahi likha hota, isliye nahi bata sakta. Jo pata hai: ",
+    ),
+    "not_recorded": (
+        "Menus here don't record '{word}'. Going by what they do record: ",
+        "Menu mein '{word}' nahi likha hota. Jo likha hai uske hisaab se: ",
+    ),
+    # ---- questions about the options
+    "cmp_price": ("Option {i}, {name}, is the cheapest at ₹{n}.", "Option {i}, {name}, sabse sasta hai: ₹{n}."),
+    "cmp_eta_minutes": (
+        "Option {i}, {name}, should arrive first, in about {n} min.",
+        "Option {i}, {name}, sabse pehle aayega, lagbhag {n} min mein.",
+    ),
+    "cmp_rating": ("Option {i}, {name}, is rated highest: {n} out of 5.", "Option {i}, {name}, ki rating sabse achhi hai: 5 mein se {n}."),
+    "cmp_mild": ("Option {i}, {name}, is the mildest: spice {n} out of 5.", "Option {i}, {name}, sabse kam teekha hai: 5 mein se {n}."),
+    "cmp_spicy": ("Option {i}, {name}, is the spiciest: spice {n} out of 5.", "Option {i}, {name}, sabse teekha hai: 5 mein se {n}."),
+    "cmp_tie": ("{names} are level on that: {n}.", "{names} isme barabar hain: {n}."),
+    "cmp_rest": (" The others: {rest}.", " Baaki: {rest}."),
+    "cmp_pick": ("I'd go for option {i}, {name}: {why}.", "Mera suggestion option {i}, {name}: {why}."),
+    "cmp_value": (
+        "For the money I'd take option {i}, {name}: rated {rating} for ₹{price}.",
+        "Paise ke hisaab se option {i}, {name}: ₹{price} mein rating {rating}.",
+    ),
+    "cmp_other_rating": (" Option {i} is rated higher ({n}), for ₹{price}.", " Option {i} ki rating zyada hai ({n}), ₹{price} mein."),
+    "cmp_other_price": (" Option {i} costs less (₹{n}), rated {rating}.", " Option {i} sasta hai (₹{n}), rating {rating}."),
+    "cmp_other_eta_minutes": (" Option {i} gets here sooner (about {n} min).", " Option {i} jaldi aayega (lagbhag {n} min)."),
+    "cmp_line": (
+        "{i}) {name}: ₹{price}, rated {rating}, spice {spice} out of 5, about {eta} min.",
+        "{i}) {name}: ₹{price}, rating {rating}, teekhapan 5 mein se {spice}, lagbhag {eta} min.",
+    ),
+    "say_number": (" Say {i} and I'll add it.", " Chahiye to {i} bolo."),
+    "why_one": (
+        "You asked for {what}, and {name} fits: {facts}.",
+        "Aapne {what} maanga tha, aur {name} usme aata hai: {facts}.",
+    ),
+    "why_one_open": ("{name} fits your diet: {facts}.", "{name} aapki diet ke hisaab se hai: {facts}."),
+    "option_name": ("option {i}, {name},", "option {i}, {name},"),
+    "facts_rated": ("₹{price}, rated {rating}, spice {spice} out of 5, about {eta} min",
+              "₹{price}, rating {rating}, teekhapan 5 mein se {spice}, lagbhag {eta} min"),
+    "facts_unrated": ("₹{price}, spice {spice} out of 5, about {eta} min",
+                      "₹{price}, teekhapan 5 mein se {spice}, lagbhag {eta} min"),
+    "why_instead": (
+        "What you asked for isn't available to you here, and {name} is one of the nearest I found: {facts}.",
+        "Jo aapne maanga woh yahan nahi mila, aur {name} usse sabse milta-julta hai: {facts}.",
+    ),
+    "why_kitchen": (
+        " It comes from a {kitchen} kitchen, which is what I went by for '{word}'.",
+        " Yeh {kitchen} kitchen se hai, '{word}' ke liye maine wahi dekha.",
+    ),
+    "why_lead": (" It's {why}.", " Yeh {why} hai."),
+    "why_all": (
+        "I looked for {what} that fits what you told me, compared rating, price and delivery time, and kept the dishes "
+        "different so that you have a choice.",
+        "Aapne jo bataya uske hisaab se maine {what} dhoondha, phir rating, price aur time dekha, aur alag-alag dishes "
+        "rakhi taaki choice rahe.",
+    ),
+    # ---- the request in a few words
+    "what_any": ("dishes", "kuch"),
+    "what_spicy": ("something spicy", "kuch teekha"),
+    "what_mild": ("something mild", "kuch kam teekha"),
+    "what_light": ("something light", "kuch halka"),
+    "what_filling": ("something filling", "kuch pet bharne wala"),
+    "what_comfort": ("comfort food", "kuch ghar jaisa"),
+    "what_healthy": ("something healthy", "kuch healthy"),
+    "what_sweet": ("something sweet", "kuch meetha"),
+    "what_cheap": ("something cheap", "kuch sasta"),
+    "what_quick": ("something quick", "kuch jaldi aane wala"),
+    "what_top_rated": ("the best rated food", "sabse achhi rating wala khana"),
+    "what_hidden_gem": ("something underrated", "kuch underrated"),
+    "what_different": ("something different", "kuch alag"),
+    "what_surprise": ("my choice", "meri pasand ka kuch"),
+    "what_kitchen": ("{food}", "{food}"),
+    "what_within": ("within {n} minutes", "{n} minute ke andar"),
+    # ---- the rest
+    "you_are_welcome": ("Any time.", "Koi baat nahi."),
+    "welcome_options": (" Say a number if one of them sounds good.", " Koi pasand aaye to number bolo."),
+    "which_place": ("Which restaurant do you mean: {names}?", "Kaunsa restaurant: {names}?"),
+    "no_match_nearby": (
+        "{summary} I haven't added anything. The nearest I can suggest, from {kitchens} kitchens: {lines}. Say a number, "
+        "or tell me what you'd like instead.",
+        "{summary} Maine kuch add nahi kiya. Sabse milta-julta, {kitchens} kitchens se: {lines}. Number bolo, ya kuch "
+        "aur batao.",
+    ),
+    "nothing_added": ("No match for {dish}; nothing was added.", "{dish}: kuch nahi mila, kuch add nahi kiya."),
+}  # fmt: skip

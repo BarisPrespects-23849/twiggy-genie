@@ -1,0 +1,129 @@
+"""Choosing what to suggest, and saying why, from what the menus record: price, rating, time, spice,
+kitchen.
+
+Pure: no I/O, no model. Whatever is chosen here already fits the person: diet, allergies, city and limits
+are the server's work. The menus hold no portions, calories, ingredients or sales figures, so nothing here
+speaks of them, and where a wish can't be looked up ("light") the reply says what Genie went by instead."""
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+from app.genie.references import base_name
+
+KITCHENS = (
+    "North Indian",
+    "South Indian",
+    "Chinese",
+    "Biryani",
+    "Seafood",
+    "Street Food",
+    "Healthy",
+    "Desserts",
+)
+
+# Where to look for a wish when the model has not said which kitchens suit it. All of them are tried
+# together, so a city without one of them is no problem.
+SUITS: dict[str, tuple[str, ...]] = {
+    "light": ("Healthy", "South Indian"),
+    "healthy": ("Healthy",),
+    "filling": ("Biryani", "North Indian", "South Indian"),
+    "comfort": ("North Indian", "South Indian", "Biryani"),
+    "sweet": ("Desserts",),
+}
+_CALLED = {
+    "Healthy": "healthy food",
+    "Seafood": "seafood",
+    "Street Food": "street food",
+    "Desserts": "desserts",
+    "Biryani": "biryani",
+}
+
+
+def food_of(kitchen: str) -> str:
+    """A kind of kitchen as the food people ask for."""
+    return _CALLED.get(kitchen, f"{kitchen} food")
+
+
+SORT = {"cheap": "cheapest", "quick": "fastest", "top_rated": "top_rated", "hidden_gem": "top_rated"}
+BY_KITCHEN = frozenset({"light", "filling", "comfort", "healthy"})  # wishes no menu records
+
+
+@dataclass(frozen=True)
+class Dish:
+    """A dish the server has offered, with the facts its result gave."""
+
+    id: str
+    name: str
+    price: int
+    eta: int
+    spice: int
+    rating: float
+    kitchen: str
+    place: str  # restaurant id
+    place_rating: float
+    where: str = ""  # its name
+
+    @property
+    def kind(self) -> str:
+        return base_name(self.name)
+
+
+def choose(
+    found: Sequence[Dish],
+    wishes: Sequence[str] = (),
+    *,
+    skip: Iterable[str] = (),
+    avoid: Iterable[str] = (),
+    n: int = 3,
+    named: bool = False,
+) -> list[Dish]:
+    """Up to `n` dishes that differ from each other, best first: rather two different ones than the same dish
+    three times, unless that dish was asked for (`named`). `found` is in the server's order. `skip`:
+    kinds of dish shown before. `avoid`: kitchens to leave out while there is anything else."""
+    seen, away = set(skip), set(avoid)
+    pool = [d for d in found if d.kind not in seen]
+    if away and any(d.kitchen not in away for d in pool):
+        pool = [d for d in pool if d.kitchen not in away]
+    if "hidden_gem" in wishes:  # a dish rated above the restaurant it comes from
+        pool.sort(key=lambda d: (-(d.rating - d.place_rating) if d.rating >= 4 else 9, -d.rating, d.price))
+    if "sweet" not in wishes:  # asked for a meal or for nothing in particular: dessert is the last idea
+        pool.sort(key=lambda d: d.kitchen == "Desserts")
+    ranked = any(w in SORT for w in wishes)  # "the cheapest": then the order counts more than variety
+    rules: list[Callable[[Dish, list[Dish]], bool]] = [
+        lambda d, out: all(d.kind != x.kind and d.kitchen != x.kitchen and d.place != x.place for x in out),
+        lambda d, out: all(d.kind != x.kind and d.place != x.place for x in out),
+        lambda d, out: all(d.kind != x.kind for x in out),
+    ]
+    if named:
+        rules.append(lambda d, out: all(d.kind != x.kind or d.place != x.place for x in out))
+    out: list[Dish] = []
+    for fits in rules[2:] if ranked else rules:
+        for d in pool:
+            if len(out) < n and d not in out and fits(d, out):
+                out.append(d)
+    return out
+
+
+def winners(dishes: Sequence[Dish], on: str) -> list[int]:
+    """The places of the best ones: on price, eta_minutes, rating, mild or spicy."""
+    value: Callable[[Dish], float] = {
+        "price": lambda d: d.price, "eta_minutes": lambda d: d.eta, "rating": lambda d: -d.rating,
+        "mild": lambda d: d.spice, "spicy": lambda d: -d.spice,
+    }[on]  # fmt: skip
+    best = min(value(d) for d in dishes)
+    return [i for i, d in enumerate(dishes) if value(d) == best]
+
+
+def balance(dishes: Sequence[Dish], *, time: bool = True) -> int:
+    """The best all-rounder: for each of rating, price and time, count the others that beat a dish; fewest
+    wins. No weights. A tie goes to the higher rating, then the lower price."""
+    by: list[Callable[[Dish], float]] = [lambda d: -d.rating, lambda d: d.price]
+    if time:
+        by.append(lambda d: d.eta)
+    behind = [sum(v(x) < v(d) for v in by for x in dishes) for d in dishes]
+    return min(range(len(dishes)), key=lambda i: (behind[i], -dishes[i].rating, dishes[i].price, i))
+
+
+def strengths(dishes: Sequence[Dish], i: int) -> list[str]:
+    """What a dish alone leads on among these: rating, price, eta_minutes."""
+    return [on for on in ("rating", "price", "eta_minutes") if winners(dishes, on) == [i]]

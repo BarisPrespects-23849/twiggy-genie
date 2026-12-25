@@ -638,7 +638,7 @@ def test_genie_refuses_a_client_that_retries_on_its_own() -> None:
         Genie(_llm(Brain(), retries=2))
 
 
-Q = "what's good for a light dinner?"
+Q = "what goes well with rasam?"
 
 
 async def test_open_question_falls_back_to_the_second_model(server: SimpleNamespace) -> None:

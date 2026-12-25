@@ -117,6 +117,10 @@ class Conversation:
     requested: list[dict[str, Any]] = field(default_factory=list)  # [{dish, quantity}] in the user's words
     options: list[Option] = field(default_factory=list)
     last_search: dict[str, Any] | None = None  # arguments of the search behind `options`
+    # The rest of the request behind `options`: {"wishes", "kitchens", "implied": search arguments Genie
+    # chose itself ("cheaper" becomes a price to stay under) and must never call the user's limit, "shown":
+    # kinds of dish already offered, "told": explanations already given}.
+    looking: dict[str, Any] = field(default_factory=dict)
     authorised: list[str] = field(default_factory=list)  # dish ids the user picked or named
     seen_dishes: dict[str, dict[str, Any]] = field(default_factory=dict)  # id -> {name, price, restaurant_id}
     seen_restaurants: list[str] = field(default_factory=list)

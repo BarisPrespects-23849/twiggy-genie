@@ -114,12 +114,12 @@ async def test_a_question_is_answered_from_tool_results(server: SimpleNamespace)
         if body["messages"][-1]["role"] == "user":
             return ok(done(None, calls=[("search_restaurants", '{"query": "masala dosa"}')]))
         assert body["messages"][-1]["tool_call_id"] == body["messages"][-2]["tool_calls"][0]["id"]
-        return ok(done("Yes, people like it here."))
+        return ok(done("Yes, it is on the menu here."))
 
     genie, sent = groq_genie(question_then(step))
     async with Chat(server, genie, token_for(server)) as chat:
         r = await chat.say(QUESTION)
-        assert tools(r)[-1] == "search_restaurants" and "people like it" in r.reply
+        assert tools(r)[-1] == "search_restaurants" and "on the menu here" in r.reply
         assert {t["function"]["name"] for t in sent[-1]["tools"]} == {
             "search_restaurants", "get_menu", "view_cart", "add_to_cart",
         }  # fmt: skip

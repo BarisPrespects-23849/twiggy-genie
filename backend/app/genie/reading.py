@@ -798,16 +798,6 @@ def food_words(text: str) -> str | None:
     return " ".join(kept) if 0 < len(kept) <= 4 else None
 
 
-def topic(text: str) -> str | None:
-    """The words that could name food once everything understood elsewhere is removed, or None. Used only
-    when the model found nothing to act on: the catalogue then says whether they mean something."""
-    t = _norm(text)
-    for rx in (*(rx for rx, _ in _MONEY), _MINUTES, *_DIETS.values(), _NONVEG, *_COMPARE.values(), _SPICY):
-        t = rx.sub(" ", t)
-    rest = [w for w in re.findall(r"[a-z']+", t) if w not in _FILLER and len(w) > 2]
-    return " ".join(rest) if 0 < len(rest) <= 4 else None
-
-
 # The occasion, the company and ordinary talk: they explain themselves and hint at no restriction.
 _CONTEXT = _set("""
     office party team meeting home house friend friends family kid kids child children guest guests everyone
