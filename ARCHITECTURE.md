@@ -660,6 +660,20 @@ The fix makes every REST request take a **place** before it takes anything else 
 | Return the connection after every step | The threads would become the waiting line: chat and MCP would queue behind every burst, and each route would have to remember it |
 | Async SQLAlchemy | The real cure for the thread steps, but a rewrite of every service |
 
+<a id="a-request-that-is-cut-off"></a>
+**A request that is cut off** (`get_db` in `app/core/db.py`, tests in `tests/test_cancellation.py`).
+
+A visitor who disconnects cancels nothing: the server finishes the request. Only a shutdown whose grace period (20 s) is over cancels requests by force, and it doesn't wait for their worker threads.
+
+FastAPI then used to close the database session under the thread. That undid the first half of a transaction, and the thread could go on and commit the second. Tried at every statement of orders and cart changes, 39 points left half of the work: an order without the new cart version, or an idempotency key without its dish, so that a retry reported a success that never was. No case led to a second order.
+
+- After a forced cancellation the session now stays the thread's. Its own commit or rollback ends the transaction, so the work is done as a whole or not at all.
+- After a write the connection is back at once. A thread that had only read keeps its connection until Python collects the session, or until the process ends, which is what it is doing.
+- The shutdown takes no longer than before: it still doesn't wait for the threads.
+- MCP tools and chat turns were never affected, because each step opens and closes its own session on one thread. Tests now show that too.
+- A chat turn that is cut off while it is being opened or closed stays `running` until its lease ends (150 s), like after a crash.
+- The tests hold a request before every statement and every commit, cancel it there and compare every user table with an undisturbed run: 17 REST changes, 6 MCP tools and a chat order. Dropped connections and a real shutdown are tested on a real server.
+
 **Supply chain.**
 - Base images are pinned by digest, and dependencies come from `uv.lock`, all over HTTPS (pypi.org / files.pythonhosted.org).
 - CI actions are pinned to commit SHAs; gitleaks is verified by checksum; Node and the Inspector are pinned (Phase 3B).

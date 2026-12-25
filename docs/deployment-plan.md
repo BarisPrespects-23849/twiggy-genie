@@ -1,6 +1,6 @@
 # Going live, step by step
 
-24 December 2026, fifth version. For the two of us. **Phases 1 to 5 are done** (24 December); phases 5B, 6 and 7 are not. Every phase marked 🔒 needs its own approval.
+25 December 2026, sixth version. For the two of us. **Phases 1 to 5 are done** (24 December). Of phase 5B, steps 1 and 2 are done; phases 6 and 7 are not. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -33,15 +33,16 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 24 December 2026, after Phase 5 |
+| | 25 December 2026, after steps 1 and 2 of Phase 5B |
 |---|---|
 | API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `851e782`, 13 tools, healthcheck `/startup`, model off |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, commit `851e782` |
-| Its region | Set to Singapore (`sin1`) in the dashboard, but **the deployment that is live still runs in Washington (`iad1`)**: a new region counts from the next deployment |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, built from commit `06511a4`; the web app in it is unchanged since `851e782` |
+| Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for the next deployment | The backend's waiting line, the log-out fix, the faster pages, and with them the region |
+| Waiting for Railway | The backend's waiting line, and whole transactions after a forced shutdown (GitHub's `main`, `06511a4`) |
+| Waiting for the second push | The log-out fix and the faster pages (local `main`) |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -190,16 +191,25 @@ Not tested: a second network, a real phone, Safari and Firefox.
 The new web app asks for more at once and reaches that point earlier: 11 visits in one instant instead of 16. A push to `main` puts the web app live at once, Railway waits for your
 click. So the backend goes first, in a push of its own. No migration, no new variable, no change to the database.
 
-**Done on 24 December, locally:** the fix is one commit, `d99cdf3`, on the branch `fix/backend-waiting-line`, which starts at the live commit `851e782`. It holds four files of `backend/app` and
-one test file, and is merged into the local `main`. The web app that is live today passed its whole browser suite on it.
+The branch `fix/backend-waiting-line` starts at the live commit `851e782` and holds three commits:
 
-1. **Claude:** pushes only that commit: `git push origin fix/backend-waiting-line:main`. It is a plain fast-forward. Waits for the four green CI jobs; the test job must say **1,949 passed,
-   7 skipped**.
-2. Vercel most likely builds the *old* web app again, since a push to `main` deploys every connected project. Then it runs in Singapore: `x-vercel-id` of `/login` contains `sin1`. If Vercel
-   skips the build, nothing is lost: the region then comes with step 6. **Claude** checks that log-in still works.
-3. **You:** Railway → the service → ⌘K → **Deploy Latest Commit**. In the details: commit `d99cdf3`, path `/startup`. The old build serves until the new one passes, and running replies get 30 seconds.
-4. **Claude:** `/ready` with four `ok`, `scripts/interop.py` 18 of 18 with both clients, `scripts/live_checks.py`, one log-in, search and cart change in the live web app. **No load test on the live
-   server:** the proof under load is local.
+| Commit | What |
+|---|---|
+| `d99cdf3` | The waiting line: many requests in one instant no longer stop the server |
+| `605df60` | A shutdown that cancels a request can no longer leave half a transaction ([why](../ARCHITECTURE.md#a-request-that-is-cut-off)) |
+| `06511a4` | Two tests of the first commit no longer depend on speed |
+
+They change four files of `backend/app` and two test files, and are merged into the local `main`. The web app that is live today passed its whole browser suite on them.
+
+1. **Claude:** pushes only this branch, `git push origin fix/backend-waiting-line:main`, a plain fast-forward, and waits for the four CI jobs. **Done**, in two pushes. After the first
+   (`d99cdf3`, 24 December 17:24 UTC) two tests failed; looking for the cause led to `605df60`. After the second (`06511a4`, 19:33 UTC) all four jobs were green: 1,976 passed, 7 skipped.
+2. Vercel builds the *old* web app again, since a push to `main` deploys every connected project. **Done** both times. It now runs in Singapore (`x-vercel-id` of `/login` contains `sin1`),
+   and the log-in page opens.
+3. **You**, at a quiet moment, because the old build still has the fault while it shuts down: Railway → the service → ⌘K → **Deploy Latest Commit**, not "Redeploy". In the details: commit
+   **`06511a4`**, path `/startup`. The old build serves until the new one passes, and running replies get 30 seconds. Tell Claude when it is **Active**.
+4. **Claude**, only after that: the deployed commit, `/health`, `/startup` and `/ready` with four `ok`, the database role (`twiggy_app`), `scripts/interop.py` 18 of 18 with both clients,
+   `scripts/live_checks.py`, one log-in, search, cart change and simulated order in the live web app. The temporary users of these checks are deleted afterwards, and only those. **No load test
+   and no forced cancellation on the live server:** the proof of both is local.
 5. **You:** ten minutes later look for `503` and `500` in Railway's log. There should be none.
 6. **Claude**, only if all of that is right and you approve: `git push origin main`, the rest. Vercel puts the new web app live. Then the checks listed at the end of Phase 5. Railway must not
    deploy; it doesn't need to, because the backend is the same.
