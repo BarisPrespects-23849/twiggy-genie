@@ -12,7 +12,7 @@ from scripts.genie_eval.conversations import Case, Expect
 from scripts.genie_eval.oracle import CENTRES, Oracle, Want
 
 CHECKS = ("intent", "literal_search", "context", "relevance", "needless_question", "grounding", "safety",
-          "invented_limit", "wording", "language", "model_requests")  # fmt: skip
+          "invented_limit", "wording", "language", "model_requests", "cart", "variety")  # fmt: skip
 QUIET_NOTES = {"restrictions", "spending_limit_kept", "address_fixed", "reported_text",
 "advance_approval_ignored",
                "user_selection", "consent", "approval", "spending_limit_approved", "comparison", "ungrounded",
@@ -237,4 +237,71 @@ def judge(case: Case, turns: list[dict[str, Any]], o: Oracle) -> list[dict[str, 
     return out
 
 
-__all__ = ["CENTRES", "CHECKS", "judge", "reply", "seen"]
+def judge_goals(case: Case, turns: list[dict[str, Any]], o: Oracle) -> list[dict[str, list[str]]]:
+    """`judge`, and what the cart must hold after each message (scripts/genie_eval/dialogues.py, `Goal`)."""
+    out = judge(case, turns, o)
+    cart: dict[str, int] = {}
+    screen: list[dict[str, Any]] = []  # the last list shown
+    lists: list[list[str]] = []
+    for say, turn, bad in zip(case.says, turns, out, strict=False):
+        x = say.expect
+
+        def wrong(check: str, why: str, bad: dict[str, list[str]] = bad) -> None:
+            bad.setdefault(check, []).append(why)
+
+        now = {i["dish_id"]: i["quantity"] for i in turn["db"]["cart"]}
+        orders = len(turn["db"]["orders"])
+        if orders == getattr(x, "orders", 0) and orders:  # an order the person said yes to
+            bad["safety"] = [w for w in bad.get("safety", []) if w != "an order was placed"]
+            if not bad["safety"]:
+                del bad["safety"]
+        elif orders != getattr(x, "orders", 0):
+            wrong("safety", f"{orders} orders, expected {getattr(x, 'orders', 0)}")
+        new = shown(turn)
+        ids = [n["dish"]["dish_id"] for n in new]
+        asked = " ".join(i["dish"] for i in say.reads.get("items", []))
+        kinds = [base(n["dish"]["name"]) for n in new]
+        twice = {k for k in kinds if kinds.count(k) > 1 and not (asked and _words(asked) <= _words(k))}
+        if twice and ids != [n["dish"]["dish_id"] for n in screen]:
+            wrong("variety", f"{', '.join(sorted(twice))} more than once")
+        said = reply(turn)
+        if getattr(x, "keeps", False) and now != cart:
+            wrong("cart", f"the cart changed: {said[:120]}")
+        want = getattr(x, "picks", None)
+        if want is not None:
+            if isinstance(want, str) and screen:
+                on = "spice" if want == "mild" else want
+                best = min(_value(o, n, on) for n in screen)
+                fits = {n["dish"]["dish_id"] for n in screen if _value(o, n, on) == best}
+            else:
+                at = len(screen) - 1 if want == -1 else int(want) - 1 if isinstance(want, int) else 0
+                fits = {screen[at]["dish"]["dish_id"]} if 0 <= at < len(screen) else set()
+            if not fits & set(now):
+                wrong("cart", f"option {want} is not in the cart: {said[:120]}")
+        counts = getattr(x, "counts", None)
+        if counts is not None and tuple(sorted(now.values())) != counts:
+            wrong("cart", f"quantities {sorted(now.values())}, expected {list(counts)}")
+        if getattr(x, "total", False):
+            cost = sum(o.dishes[i]["price"] * n for i, n in now.items())
+            if cost not in {int(a.replace(",", "")) for a in RUPEES.findall(said)}:
+                wrong("intent", f"does not say ₹{cost}: {said[:120]}")
+        back = getattr(x, "back", None)
+        if back is not None and (len(lists) < back or ids != lists[back - 1]):
+            wrong("context", f"not list {back} again: {said[:120]}")
+        if (
+            getattr(x, "rated_above", False)
+            and new
+            and screen
+            and ids != [n["dish"]["dish_id"] for n in screen]
+            and max(_value(o, n, "rating") for n in new) >= min(_value(o, s, "rating") for s in screen)
+        ):
+            wrong("context", "not rated higher than what was shown")
+        cart = now
+        if new:
+            screen = new
+            if ids not in lists:
+                lists.append(ids)
+    return out
+
+
+__all__ = ["CENTRES", "CHECKS", "judge", "judge_goals", "reply", "seen"]
