@@ -4,7 +4,11 @@ hamesha khata hoon", "anything similar to my last order?", "something I haven't 
 Pure, and only the reading: which earlier order is meant, whether they want it now or only ask about it, and
 from which restaurant. As in app/genie/followups.py a message is taken only if every word in it is
 explained. What is left over goes to the model with the rest of the message; if the model then finds nothing
-but the earlier order in it (`mentions`), Genie shows that order and asks, and adds nothing by itself."""
+but the earlier order in it (`mentions`), Genie shows that order and asks, and adds nothing by itself.
+
+"Order my usual" asks for food. "My usual", "my last order" and "the usual place" only name something, and
+may as well be a question. So `wanted` needs a request in the words (`_requests`): what this file doesn't
+recognise as one costs a question, never a change to the cart."""
 
 import re
 from dataclasses import dataclass
@@ -22,9 +26,10 @@ What = Literal["usual", "last", "similar", "new"]
 @dataclass(frozen=True)
 class Recall:
     what: What
-    wanted: bool = False  # they want it now; else they ask about it, and nothing may be added
+    wanted: bool = False  # they ask for it in so many words; else it is shown, and nothing may be added
     place: str | None = None  # "my usual from ..."
     like: Literal["usual", "last"] = "last"  # for `similar`: similar to which one
+    at: bool = False  # they name the restaurant of that order, not what they had
 
 
 _MY = r"(?:(?:my|our|the|mera|meri|mere|apna|apni|hamara) )"
@@ -98,10 +103,23 @@ _ASKS_ABOUT = re.compile(
     r"dikha\w*|batao|bata|bataiye|yaad|kab|"
     r"kitne|pata|dekhna|dekho)\b"
 )
-_ORDERS = re.compile(
-    r"\b(?:order|repeat|reorder|re-order|get|give|send|bring|add|place|want|need|have|take|kar|karo|"
-    r"kardo|do|de|dedo|dena|chahiye|mangwa|"
-    r"mangwao|manga|mangao|bhejo|bhej|laga|lagao|daal|dal|lao|la)\b"
+# A place, not what they had there: "the usual place", "that restaurant again", "usi restaurant se".
+_SPOT = r"(?:restaurant|resto|place|spot|joint|kitchen|dukaan|dhaba|jagah)\b"
+_ANOTHER_TIME = r"(?:as (?:last time|before|usual)|again|once more|phir se|dobara)"
+_WHERE = re.compile(
+    rf"\b(?:(?:from|at|to) )?(?:(?:the|my|our|mera|meri|apna|apni) )*(?:(?P<usual>usual|regular) {_SPOT}|"
+    rf"(?:same|last|previous|wahi|wohi|vahi|usi|pichh?l[aei]) {_SPOT}|"
+    rf"(?:(?:that|us) {_SPOT}|(?<=from )there|(?<=from )that)(?: se)?(?= {_ANOTHER_TIME}))"
+    rf"(?: ?(?:{_ANOTHER_TIME}|se|wal[aei]))*"
+)
+# Words that ask for the same thing again. They are read as "order" (`_requests`).
+_REPEAT = re.compile(r"\b(?:repeat|re-?order)\b(?: order\b)?|(?<=\byou )place\b|(?<=\bplease )place\b")
+_VERB = re.compile(r"(?:repeat|re-?order|order (?:(?:it|that|this) )?again)\b")
+# "Get me my last order" and "pichla order do" may ask to see it. With a last order, the request has to say
+# that it is to be ordered, or that it is to be the same.
+_ANEW = re.compile(
+    r"\b(?:order|place|add|want|same|again|phir|dobara|chahiye|kar ?(?:do|de|dena|dijiye|lo)|karo|karna|"
+    r"kardo|karwa\w*|mangwa\w*|manga\w*|laga\w*|daal\w*|dal|bhej\w*)\b"
 )
 _WORDS = """
     what's what whats which when how much many know remember remind tell about kya kaunsa yaad pata kab
@@ -128,6 +146,23 @@ _SE = re.compile(
 )
 
 
+def _requests(text: str, t: str, what: What, rx: re.Pattern[str]) -> bool:
+    """They ask for it to be ordered: "order my usual", "can I get the usual", "wahi phir se mangwa do".
+
+    The name of the earlier order is taken out first. app/genie/stance.py leaves out sentences about the past,
+    and with "last order" in it, "I might repeat my last order" would be one."""
+    core = rx.search(t)
+    if core is None or re.search(r"\b(?:the|my|our|that|this) $", t[: core.start()]):  # "the order again"
+        return False
+    said = _REPEAT.sub("order", rx.sub(lambda m: "order it" if _VERB.match(m[0]) else " ", t))
+    if stance.hedges(said) or stance.only_talks(said) or _REFUSED.search(said):
+        return False
+    if text.rstrip().endswith("?") and not stance.polite(normalise(said)):  # "repeat my last order?"
+        return False
+    named = "same" in core[0].split() or bool(_VERB.match(core[0]))
+    return stance.asks(said) and (what == "usual" or named or bool(_ANEW.search(said)))
+
+
 def _core(t: str) -> tuple[What, re.Pattern[str]] | None:
     usual, last = _USUAL.search(t), _LAST.search(t)
     if (
@@ -151,6 +186,11 @@ def _read(text: str) -> tuple[Recall, str] | None:
     if _ABOUT_AN_ORDER.search(t):
         return None
     place, t = _place(t)
+    where = _WHERE.search(t)
+    if where and not _NEW.search(t) and not _NOT_THAT.search(t):
+        # Which dishes they want from there is open, however they ask.
+        rest = _LAST.sub(" ", f"{t[: where.start()]} {t[where.end() :]}")
+        return Recall("usual" if where["usual"] else "last", at=True), rest
     core = _core(t)
     if _NEW.search(t) or (core and _NOT_THAT.search(t)):
         rest = _NOT_THAT.sub(" ", _NEW.sub(" ", t))
@@ -164,8 +204,7 @@ def _read(text: str) -> tuple[Recall, str] | None:
     asks = bool(
         _ASKS_ABOUT.search(rest) or re.search(rf"\b(?:what|kya) (?:do|did)\b|\b{_NOW_AND_THEN} kya\b", t)
     )
-    held_back = stance.hedges(text) or stance.only_talks(text)
-    return Recall(what, wanted=not asks and not held_back, place=place), rest
+    return Recall(what, wanted=not asks and _requests(text, t, what, rx), place=place), rest
 
 
 def read(text: str) -> Recall | None:

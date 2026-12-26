@@ -71,6 +71,8 @@ class Again:
     async def _past_order(self: "Genie", t: "_Turn", r: usual.Recall) -> str | None:  # type: ignore[misc]
         """A message about an earlier order. None: nobody can look it up here."""
         conv = t.conv
+        if r.at and r.what == "last" and (conv.options or conv.cart_lines()):
+            return None  # "that restaurant again": one they have just talked about
         facts = await self._recall(t, r.place)
         if facts is None:
             return None
@@ -123,7 +125,11 @@ class Again:
         today: date | None = t.now.date() if t.now else None
         key = {0: "when_today", 1: "when_yesterday"}.get((today - day).days if today else -1, "when_on")
         when = self._say(t.conv, key, day=f"{day.day} {day:%B}")
-        return self._say(t.conv, "last_was", **self._named(t.conv, b), when=when)
+        said = self._say(t.conv, "last_was", **self._named(t.conv, b), when=when)
+        if b["status"] == "DELIVERED":
+            return said
+        status = b["status"].replace("_", " ").lower()
+        return f"{said} {self._say(t.conv, 'last_under_way', status=status)}"
 
     # ---------------------------------------------------------------- several at once
 

@@ -78,7 +78,7 @@ def had(
 # ================================================================ your usual
 
 
-@pytest.mark.parametrize("words", ["Order my usual", "Wahi jo main hamesha khata hoon"])
+@pytest.mark.parametrize("words", ["Order my usual", "Wahi jo main hamesha khata hoon mangwa do"])
 async def test_the_usual_is_added_with_its_reason_and_placed_only_after_a_yes(
     server: Server, clock: ManualClock, engine: Engine, words: str
 ) -> None:
@@ -199,7 +199,7 @@ async def test_a_new_price_is_said_and_charged(server: Server, clock: ManualCloc
     async with user(server) as u:
         had(server, clock, u, {DOSA: 1}, 2)
         with for_now(engine, "dishes", DOSA, "price", 399):
-            reply, ev = await Chat(u).say("same as last time")
+            reply, ev = await Chat(u).say("get me the same as last time")
             assert "₹399 now, not ₹343" in reply and last(ev, "checkout.preview")["total"] == 399
 
 

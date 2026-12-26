@@ -135,7 +135,9 @@ def for_genie(
     return {
         "any": bool(everything),
         "delivered": h.delivered,
-        "last": _shown(h.last, today).model_dump(mode="json") if h.last else None,
+        "last": {**_shown(h.last, today).model_dump(mode="json"), "status": h.last.status}
+        if h.last
+        else None,
         "usual": [said(r) for r in h.usual],
         "dish": [said(r) for r in h.dish],
         "kitchens": [list(k) for k in h.kitchens],

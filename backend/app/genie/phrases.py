@@ -299,6 +299,10 @@ PHRASES: dict[str, tuple[str, str]] = {
     "orders_one": ("one order", "ek order"),
     "orders_some": ("{n} orders", "{n} orders"),
     "last_was": ("Your last order was {what} from {where}, {when}.", "Aapka pichla order: {where} se {what}, {when}."),
+    "last_under_way": (
+        "It hasn't been delivered yet: {status}. Say 'track my order' to follow it.",
+        "Woh abhi deliver nahi hua: {status}. 'Track my order' bolo to dekh sakte ho.",
+    ),
     "when_today": ("today", "aaj"),
     "when_yesterday": ("yesterday", "kal"),
     "when_on": ("on {day}", "{day} ko"),
