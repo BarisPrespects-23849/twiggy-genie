@@ -5,7 +5,8 @@ import uuid
 
 from fastapi import APIRouter, Response
 
-from app.api.deps import DB, AppSettings, CurrentPrincipal, SessionPrincipal
+from app.api.deps import DB, AppSettings, CurrentPrincipal, Now, SessionPrincipal
+from app.schemas.habits import ForYouOut
 from app.schemas.user import (
     AddressIn,
     AddressOut,
@@ -17,6 +18,7 @@ from app.schemas.user import (
     TokenOut,
 )
 from app.services import auth as auth_service
+from app.services import habits as habits_service
 from app.services import profile as profile_service
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -30,6 +32,14 @@ def read_me(principal: CurrentPrincipal, db: DB) -> MeOut:
 @router.patch("/profile", response_model=MeOut)
 def patch_profile(body: ProfilePatch, principal: SessionPrincipal, db: DB) -> MeOut:
     return profile_service.update_profile(db, principal.user_id, body)
+
+
+@router.get("/for-you", response_model=ForYouOut)
+def for_you(principal: CurrentPrincipal, db: DB, settings: AppSettings, now: Now) -> ForYouOut:
+    """Your usual order, your last one, and a few ideas in the same direction, from your own orders only."""
+    return habits_service.for_you(
+        db, principal.user_id, now=now, enforce_hours=settings.enforce_opening_hours
+    )
 
 
 @router.get("/addresses", response_model=list[AddressOut])
