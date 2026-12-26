@@ -43,6 +43,7 @@ from app.genie.extraction import CartEdit, Context, ExtractionError, Intent, Ite
 from app.genie.fastpath import CartLine, FastPath, route
 from app.genie.gateway import ToolGateway, ToolResult
 from app.genie.guard import DIET_STRICTNESS, MODEL_TOOLS, GuardRejected, Origin, ToolGuard
+from app.genie.hindi import latin
 from app.genie.leaveout import Said
 from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
@@ -250,6 +251,12 @@ _T: dict[str, tuple[str, str]] = {
                    "Cart mein abhi hai: {lines}."),
     "inherited": ("You told me in another chat to {what}, so that applies here too.",
                   "Aapne doosri chat mein {what} ko kaha tha, woh yahan bhi lagu hai."),
+    "inherited_other": (
+        "In another chat you asked for no {terms}, for somebody who eats with you. That applies to this "
+        "order too.",
+        "Doosri chat mein aapne kisi aur ke liye {terms} na rakhne ko kaha tha. Woh is order par bhi "
+        "lagu hai.",
+    ),
     "inherited_avoid": ("avoid {terms}", "{terms} avoid karne"),
     "inherited_diet": ("keep to {diet} dishes", "sirf {diet} khane"),
     "resynced": ("You used another chat (or a message was interrupted) since I showed that order, so here "
@@ -536,6 +543,7 @@ _CUISINE_WORDS = {"desserts": ("sweet", "sweets", "meetha", "mitha", "mithai"), 
 
 _CONSENT_PHASES = ("awaiting_confirmation", "awaiting_approval", "awaiting_action")
 ApproveLimit = Callable[[int, bool], Awaitable[bool]]  # (amount, exclusive) -> the host recorded it
+ForOthers = Callable[[set[str]], Awaitable[None]]  # everything left out for somebody else, as it is now
 Past = Callable[[str | None], Awaitable[dict[str, Any]]]  # (restaurant) -> services/habits.for_genie
 Weather = Callable[[str], Awaitable[Sky | None]]  # (city) -> the weather there now, if it is known
 
@@ -558,7 +566,7 @@ class _Turn:
     conv: Conversation
     gw: ToolGateway
     em: Emitter
-    text: str  # the whole message; `said` is the part the rules read
+    text: str  # the whole message, Hindi script in Latin letters; `said` is the part the rules read
     in_reply_to: str | None = None
     tool_calls: int = 0
     model_calls: int = 0
@@ -594,6 +602,8 @@ class _Turn:
     shown: str | None = None  # the question the options shown in this turn stand under
     missing_here: str = ""  # the dish the cart's restaurant doesn't have: why another one is offered
     past: Past | None = None  # the person's own earlier orders, read only if the message needs them
+    for_others: ForOthers | None = None
+    shared: set[str] = field(default_factory=set)  # what the host was last told of that
     now: datetime | None = None  # in India; without it no suggestion depends on the hour
     taste: Taste | None = None  # what a suggestion leans on (app/genie/again.py)
     weather: Weather | None = None
@@ -606,6 +616,15 @@ class _Turn:
     trace: dict[str, Any] = field(default_factory=lambda: {"signals": [], "dropped": [], "calls": []})
     model_ms: float = 0.0
     tool_ms: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.written, self.text = self.text, latin(self.text)
+        self._read_as = self.text
+
+    @property
+    def to_model(self) -> str:
+        """The message as it was written, or what the turn goes on with instead (an earlier request)."""
+        return self.written if self.text == self._read_as else self.text
 
     @property
     def said(self) -> str:
@@ -665,11 +684,13 @@ class Genie(Talk, Picking, Again):
         past: Past | None = None,
         now: datetime | None = None,
         weather: Weather | None = None,
+        for_others: ForOthers | None = None,
     ) -> TurnResult:
         """`approve_limit`: how the host records the signed-in user's own yes to a new spending limit. No
         MCP tool can loosen one, so without it (an agent credential) the limit stays. `past`: how the host
         reads this user's own earlier orders; `now`: the time in India;
-        `weather`: how it looks up the weather in a city. None of them is needed."""
+        `weather`: how it looks up the weather in a city; `for_others`: how it learns what is left out for
+        somebody else, so that every other way to the cart is held to it. None of them is needed."""
         lock = self._locks.setdefault((conv.owner, conv.id), asyncio.Lock())
         async with lock:  # turns of one conversation never interleave
             em = Emitter(sink)
@@ -682,6 +703,7 @@ class Genie(Talk, Picking, Again):
             t = _Turn(
                 conv, gateway, em, text.strip(), in_reply_to,
                 approve_limit=approve_limit, past=past, now=now, weather=weather,
+                for_others=for_others, shared=conv.for_others(),
             )  # fmt: skip
             started = time.perf_counter()
             await em.emit("turn_started", "Working on it.", turn=conv.turn)
@@ -700,12 +722,13 @@ class Genie(Talk, Picking, Again):
                 reply = self._say(conv, "internal")
                 await em.emit("error", "Unexpected error.", code="INTERNAL", kind=type(exc).__name__)
             reply = await self._settle(t, reply, failed)
+            await self._share(t)
             if t.notes:
                 reply = " ".join([*t.notes, reply])
             reply = " ".join(_CODES.sub(" ", reply).split()).replace(" .", ".")
             reply = reply[:1].upper() + reply[1:]
             kept = t.hidden or " ".join(reply.replace(t.unsaid.strip(), "").split() if t.unsaid else [reply])
-            conv.transcript = [*conv.transcript, ("user", t.text[:300]), ("genie", kept[:300])][-8:]
+            conv.transcript = [*conv.transcript, ("user", t.to_model[:300]), ("genie", kept[:300])][-8:]
             if message_id is not None:
                 conv.processed[message_id] = reply
                 if len(conv.processed) > 20:
@@ -729,9 +752,9 @@ class Genie(Talk, Picking, Again):
         conv = t.conv
         if not t.text:
             return await self._ask(t, self._say(conv, "what"), "empty_message")
-        if len(t.text) > MAX_MESSAGE_CHARS:
+        if len(t.written) > MAX_MESSAGE_CHARS:
             return await self._ask(t, self._say(conv, "too_long"), "too_long")
-        hinglish = refs.looks_hinglish(t.text)
+        hinglish = refs.looks_hinglish(t.to_model)
         if hinglish is not None:
             conv.language = "hinglish" if hinglish else "en"
         t.asked_what = conv.phase == "clarifying" and conv.last_question in (
@@ -858,8 +881,8 @@ class Genie(Talk, Picking, Again):
         return self._and(conv, [x.replace("_", " ") for x in sorted(terms)])
 
     def _avoided_before(self, t: _Turn) -> set[str]:
-        settled = {x for x, yes in t.conv.theirs.items() if yes}
-        return {*self._profile_allergens(t.conv), *(set(t.conv.restrictions) - set(t.added)), *settled}
+        own = {*self._profile_allergens(t.conv), *(set(t.conv.restrictions) - set(t.added))}
+        return own | t.conv.for_others()
 
     def _avoid_question(self, conv: Conversation, terms: Iterable[str]) -> str:
         other = any(x in conv.theirs for x in terms)
@@ -941,8 +964,8 @@ class Genie(Talk, Picking, Again):
 
     async def _avoid_for_other(self, t: _Turn, terms: Iterable[str]) -> None:
         """Left out for somebody else who eats with them, until this order is placed. Every search and the
-        check before every summary use it. It is never saved, and never sent to the cart's own limits,
-        which would outlast the order."""
+        check before every summary use it. It is never saved for the user, and never sent to the cart's own
+        limits, which would outlast the order. `_share` tells the other chats, buttons and agents."""
         conv = t.conv
         new = sorted(set(terms) - {*conv.restrictions, *self._profile_allergens(conv)})
         if not new:
@@ -1059,6 +1082,18 @@ class Genie(Talk, Picking, Again):
             if conv.diet and f"diet:{conv.diet}" in inherited:
                 what.append(self._say(conv, "inherited_diet", diet=conv.diet))
             t.notes.append(self._say(conv, "inherited", what=self._and(conv, what)))
+            await self._restrictions_changed(t)
+        told, conv.told_elsewhere = conv.told_elsewhere, []
+        told = [x for x in told if x not in {*conv.restrictions, *self._profile_allergens(conv)}]
+        if told:
+            dropped = dropped or conv.phase in ("awaiting_confirmation", "awaiting_approval")
+            t.shared |= set(told)
+            conv.unconfirmed = sorted({*conv.unconfirmed, *told})
+            conv.theirs = {**conv.theirs, **dict.fromkeys(told, True)}
+            await t.em.emit("safety",
+                            f"Leaving out {self._terms(conv, told)} in this order, for somebody else.",
+                            check="restrictions", added=[], this_order=told)  # fmt: skip
+            t.notes.append(self._say(conv, "inherited_other", terms=self._terms(conv, told)))
             await self._restrictions_changed(t)
         if dropped and consent.read(t.text)[0] == "yes":  # a yes meant for an order this chat no longer shows
             if conv.cart_lines():
@@ -1566,7 +1601,7 @@ class Genie(Talk, Picking, Again):
         conv.cart = {"items": [], "total": 0}
         conv.requested, conv.authorised, conv.past, conv.looking = [], [], [], {}
         conv.left_out = {food: True for food, lasting in conv.left_out.items() if lasting}
-        done = {x for x, yes in conv.theirs.items() if yes}  # left out for somebody who ate with them
+        done = conv.for_others()  # left out for somebody who ate with them
         conv.unconfirmed = [x for x in conv.unconfirmed if x not in done]
         conv.theirs = {x: False for x in conv.theirs if x not in done}
         if conv.nameless_theirs:
@@ -1821,7 +1856,7 @@ class Genie(Talk, Picking, Again):
         assert self.router is not None
 
         def build(model: str) -> LLMRequest:
-            req = build_request(model, t.text, ctx, structured=spec_for(model).structured_output)
+            req = build_request(model, t.to_model, ctx, structured=spec_for(model).structured_output)
             return replace(req, user=t.conv.owner)
 
         reading: Reading[Intent] = await self.router.read(
@@ -1874,7 +1909,7 @@ class Genie(Talk, Picking, Again):
                 continue
             t.model_calls += 1
             try:
-                req = build_request(model, t.text, ctx, structured=spec_for(model).structured_output)
+                req = build_request(model, t.to_model, ctx, structured=spec_for(model).structured_output)
                 answer = (await self._generate(t, req, "genie:extract")).text
                 intent = parse(answer)
             except ProviderError as exc:
@@ -3377,7 +3412,7 @@ class Genie(Talk, Picking, Again):
             if spec_for(model).provider in rejected:
                 continue
             results: list[Any] = []
-            messages: list[Message] = [Message("user", f"{context}\n\nUser: {t.text}")]
+            messages: list[Message] = [Message("user", f"{context}\n\nUser: {t.to_model}")]
             for _ in range(self.max_assist_steps):
                 if t.model_calls >= self.max_model_calls or (ends is not None and time.monotonic() >= ends):
                     return self._say(conv, "no_answer")
@@ -3517,6 +3552,15 @@ class Genie(Talk, Picking, Again):
 
     # ---------------------------------------------------------------- tool calls
 
+    async def _share(self, t: _Turn) -> None:
+        """The host learns at once what is left out for somebody else, and what no longer is: the server
+        checks this turn's next call, and every button and agent, against what the host stored. What has
+        become the user's own allergy meanwhile stays there until that is saved, at the end of the turn."""
+        now = t.conv.for_others() | (t.shared & set(t.conv.restrictions))
+        if t.for_others is not None and now != t.shared:
+            await t.for_others(now)
+            t.shared = now
+
     async def _call(
         self,
         t: _Turn,
@@ -3549,6 +3593,7 @@ class Genie(Talk, Picking, Again):
             )
             t.trace["calls"].append({"tool": name, "origin": origin, "guard": exc.code, "args": redact(args)})
             return ToolResult(False, {"error": {"code": exc.code, "message": exc.reason}}, exc.code)
+        await self._share(t)
         places = ok.args.get("limit", 20)
         if t.conv.left_out and name == "search_restaurants":  # some of what comes back is taken out below
             ok = replace(ok, args={**ok.args, "limit": 20})

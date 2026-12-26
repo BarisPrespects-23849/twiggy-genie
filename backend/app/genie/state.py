@@ -159,7 +159,8 @@ class Conversation:
     # recorded as a restriction (never sent to the cart's limits or the user's other chats).
     unconfirmed: list[str] = field(default_factory=list)
     # Of `unconfirmed`: what is about somebody else. True: the user said yes, so it is left out until this
-    # order is placed. Never saved for the user: not in `restrictions`, not in the cart's limits.
+    # order is placed. Never saved for the user: not in `restrictions`, not in the cart's limits. The server
+    # reads what is true here for every other way to the cart (`load_shopper`).
     theirs: dict[str, bool] = field(default_factory=dict)
     nameless_theirs: bool = False  # the reaction nobody has named an ingredient for is somebody else's
     # The request that was interrupted by a safety question: {"text", "intent" | None}. It continues after
@@ -173,6 +174,7 @@ class Conversation:
     cart_moved: bool = False  # why: the cart itself, by a button or another client
     profile_change: str = ""  # "budget", or "rules": diet, allergens or address, so old options don't count
     inherited: list[str] = field(default_factory=list)
+    told_elsewhere: list[str] = field(default_factory=list)  # confirmed in another chat for somebody else
     transcript: list[tuple[str, str]] = field(default_factory=list)  # last few (role, text)
     processed: dict[str, str] = field(default_factory=dict)  # message_id -> reply (dedupe)
 
@@ -182,6 +184,10 @@ class Conversation:
     def avoiding(self) -> list[str]:
         """What Genie leaves out of its offers: the restrictions, and what it has asked about."""
         return sorted({*self.restrictions, *self.unconfirmed})
+
+    def for_others(self) -> set[str]:
+        """Confirmed: left out of this order for somebody who eats with them."""
+        return {x for x, yes in self.theirs.items() if yes}
 
     def open_terms(self) -> list[str]:
         """Asked about and not answered."""

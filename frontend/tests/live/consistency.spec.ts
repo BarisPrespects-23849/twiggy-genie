@@ -153,6 +153,24 @@ test("what was said about an allergy stays in sight", async ({ page }) => {
 });
 
 
+test("an allergy of somebody who eats with them, typed in Hindi: this order only, on every way to the cart", async ({ page }) => {
+  const p = await start(page, { diet: "nonveg", budget: 800 });
+  const nutty = one("select d.id from dishes d join restaurants r on r.id = d.restaurant_id where r.city = 'Bengaluru' and r.is_open and d.allergens = '{peanut}' order by d.id limit 1");
+  await tell(page, "मेरे बेटे को मूंगफली से एलर्जी है");
+  expect(db(`select 1 from chat_restrictions where user_id = '${p.id}' and allergens <> '{}'`)).toEqual([]);
+  await tell(page, "हाँ");
+  const refused = await ask(page, p, "POST", "cart/items", { dish_id: nutty, quantity: 1 });
+  expect(refused.body.error.code).toBe("ALLERGEN_CONFLICT");
+  expect(cart(p)).toEqual([]);
+  await page.goto("/preferences");
+  await expect(page.getByRole("heading", { name: /next order only, for somebody who eats with you/ })).toBeVisible();
+  expect(one(`select allergens from user_profiles where user_id = '${p.id}'`)).toBe("{}");
+  await page.getByRole("button", { name: "Stop avoiding peanut" }).click();
+  await expect(page.getByRole("heading", { name: /next order only/ })).toHaveCount(0);
+  await ask(page, p, "POST", "cart/items", { dish_id: nutty, quantity: 1 });
+  expect(cart(p)).toHaveLength(1);
+});
+
 test("words carried into a new conversation are sent once and do not stay in the box", async ({ page }) => {
   await start(page);
   await tell(page, "show me desserts");

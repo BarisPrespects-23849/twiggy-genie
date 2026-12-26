@@ -82,6 +82,23 @@ export function Preferences({
               </ul>
             </section>
           )}
+          {!!restrictions.this_order?.length && (
+            <section aria-labelledby="this-order" className="rounded-card bg-panel p-4">
+              <h2 id="this-order" className="text-small text-soft">
+                Left out of your next order only, for somebody who eats with you:
+              </h2>
+              <ul className="mt-1">
+                {restrictions.this_order.map((a) => (
+                  <li key={a} className="flex items-center justify-between gap-4">
+                    <span className="min-w-0 font-[620] [overflow-wrap:anywhere]">No {allergenName(a)}</span>
+                    <Button variant="text" size="bare" disabled={offline} onClick={() => onRelease({ allergen: a })}>
+                      Stop avoiding<span className="sr-only"> {allergenName(a)}</span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
 
         <div className="space-y-10">

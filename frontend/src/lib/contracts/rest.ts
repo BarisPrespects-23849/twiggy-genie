@@ -88,6 +88,8 @@ export interface Order {
 export interface ChatRestrictions {
   allergens: string[];
   diet: Diet | null;
+  /** Left out for somebody who eats with them, until the next order. A backend before 8A doesn't send it. */
+  this_order?: string[];
 }
 
 /** PATCH /api/me/profile */

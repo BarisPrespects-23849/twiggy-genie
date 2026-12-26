@@ -288,21 +288,6 @@ async def test_a_shared_meal_is_protected_and_ends_with_the_order(
 
 
 @pytest.mark.anyio
-async def test_a_second_conversation_and_an_agent_know_nothing_of_it(
-    server: Server, engine: Engine, switch: Switch
-) -> None:
-    switch.brain = brain()
-    async with user(server, diet="nonveg", default_budget=2000) as u:
-        chat = Chat(u)
-        await chat.say("Ravi is allergic to peanuts")
-        await chat.say("yes")
-        assert (await u.tool("get_profile"))["allergens"] == []
-        assert not (await u.tool("view_cart")).get("limits")
-        await Chat(u).say(RICE)
-        assert len(cart_rows(engine)) == 1 and saved(engine) == NOTHING
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "answer", ["it's mine", "no, it's my own allergy", "meri hai", "I'm allergic to peanuts"]
 )

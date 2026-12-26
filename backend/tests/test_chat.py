@@ -830,8 +830,10 @@ async def test_the_conversation_layer_costs_a_bounded_number_of_statements(
 
     def count(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
         s = statement.lower()
-        # Commerce's own shopper query, one per tool call as ever, joins what was said in chats.
-        if any(t in s for t in chat_tables) and "join chat_restrictions" not in s:
+        # Commerce's own shopper query, one per tool call as ever, joins what was said in chats. So does the
+        # claim's one look at the cart, the profile and the live preview (`_outside`), also one as ever.
+        shared = "join chat_restrictions" in s or "join checkout_previews" in s
+        if any(t in s for t in chat_tables) and not shared:
             counts["chat"] += 1
         elif "auth_tokens" in s:
             counts["token"] += 1

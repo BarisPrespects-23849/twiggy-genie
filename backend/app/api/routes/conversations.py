@@ -244,9 +244,12 @@ async def stream_events(
 @restrictions_router.get("/restrictions", response_model=RestrictionsOut)
 def read_restrictions(principal: SessionPrincipal, db: DB) -> RestrictionsOut:
     row = store.get_restrictions(db, principal.user_id)
+    others = store.for_others_of(db, principal.user_id)
     if row is None:
-        return RestrictionsOut(allergens=[], diet=None)
-    return RestrictionsOut(allergens=list(row.allergens), diet=row.diet, updated_at=row.updated_at)
+        return RestrictionsOut(allergens=[], diet=None, this_order=others)
+    return RestrictionsOut(
+        allergens=list(row.allergens), diet=row.diet, this_order=others, updated_at=row.updated_at
+    )
 
 
 @restrictions_router.delete("/restrictions", response_model=RestrictionsOut)
@@ -284,5 +287,8 @@ def release_restrictions(
         )
     row = store.get_restrictions(db, principal.user_id)
     return RestrictionsOut(
-        allergens=list(row.allergens) if row else [], diet=row.diet if row else None, updated_at=now
+        allergens=list(row.allergens) if row else [],
+        diet=row.diet if row else None,
+        this_order=store.for_others_of(db, principal.user_id),
+        updated_at=now,
     )

@@ -44,7 +44,7 @@ async def test_a_described_allergy_the_model_read_is_never_dropped(text: str, te
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("text", ["मुझे मूंगफली से एलर्जी है", "मूंगफली नहीं चाहिए"])
-async def test_an_allergy_in_devanagari_rests_on_the_model(text: str) -> None:
+async def test_an_allergy_in_devanagari_that_the_model_read_too_is_avoided(text: str) -> None:
     assert await w.model_allergen(text, "peanut") == "avoided"
 
 

@@ -206,7 +206,7 @@ async def model_allergen(text: str, term: str) -> str:
     conv.profile = {"diet": "nonveg", "allergens": []}
     turn = _Turn(conv, None, Emitter(None), text)  # type: ignore[arg-type]
     intent = await Genie(None)._check_intent(turn, Intent(intent="order_food", allergens_mentioned=[term]))
-    rules = scan(text)
+    rules = scan(turn.text)  # as the turn reads it: Hindi script in Latin letters
     if merge([], [], intent.allergens_mentioned, rules).session:
         return "avoided"
     return "asked" if turn.ask_terms or rules.ask else "dropped"

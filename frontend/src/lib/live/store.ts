@@ -286,7 +286,7 @@ export class LiveStore {
 
   private readRows(): void {
     const { me, restrictions } = this.state;
-    const wanted = JSON.stringify([me.profile, me.default_address, restrictions.allergens, restrictions.diet]);
+    const wanted = JSON.stringify([me.profile, me.default_address, restrictions.allergens, restrictions.diet, restrictions.this_order]);
     if (wanted === this.rowsFor) return;
     this.rowsFor = wanted;
     const wants = searches(me, restrictions);

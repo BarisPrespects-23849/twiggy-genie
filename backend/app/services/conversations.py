@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import bindparam, exists, func, or_, select, text, update
+from sqlalchemy import bindparam, cast, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
@@ -45,6 +45,7 @@ from app.models import (
     ConversationTurn,
     UserProfile,
 )
+from app.services.catalogue import for_others
 
 LEASE = timedelta(seconds=150)  # longer than Genie's 90 s turn limit, so a live turn never loses it
 MAX_CONVERSATIONS = 100
@@ -76,6 +77,8 @@ class Claim:
     address: str = ""  # a fingerprint of the delivery address as it is now
     inherited: list[str] = field(default_factory=list)
     restrictions: list[str] = field(default_factory=list)
+    # confirmed in the user's other chats for somebody else, in this order
+    told_elsewhere: list[str] = field(default_factory=list)
     diet: str | None = None
     received: ConversationEvent | None = None  # this turn's message.received, as committed
 
@@ -220,6 +223,7 @@ class _Outside:
     limited: bool  # a spending, time or spice limit waits in the cart
     profile: dict[str, Any]
     address: str
+    for_others: frozenset[str] = frozenset()  # left out for somebody else, in any conversation
     preview_version: int | None = None  # the cart version of the user's one live, unexpired preview
 
 
@@ -243,6 +247,7 @@ def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
             a.lat,
             a.lng,
             CheckoutPreview.cart_version.label("preview_version"),
+            for_others().label("for_others"),
         )
         .select_from(p)
         .outerjoin(Cart, Cart.user_id == p.user_id)
@@ -268,6 +273,7 @@ def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
             "default_budget": row.default_budget,
         },
         address=hashlib.sha256(where.encode()).hexdigest()[:16],
+        for_others=frozenset(row.for_others or ()),
         preview_version=row.preview_version,
     )
 
@@ -421,6 +427,7 @@ def claim(
     moved, change = _cart_moved(state, outside), _profile_change(state, outside)
     waiting = conv.phase in CONSENT_PHASES
     row = _restrictions(db, user_id)
+    told_elsewhere = sorted(outside.for_others - _confirmed(state))
     had = set(state.get("restrictions") or [])
     allergens = sorted(had | set(row.allergens if row else []))
     inherited = [a for a in allergens if a not in had]
@@ -475,6 +482,7 @@ def claim(
         address=outside.address,
         inherited=inherited,
         restrictions=allergens,
+        told_elsewhere=told_elsewhere,
         diet=diet,
         received=event,
     )
@@ -561,6 +569,60 @@ def _remember_restrictions(
     row.updated_at = now
 
 
+# ---------------------------------------------------------------- left out for somebody else, in this order
+#
+# "My son is allergic to peanuts", and a yes: no peanut in this order. It is nobody's saved allergy, so it is
+# in no profile, no chat restriction and no cart limit. It is in the state of the conversations (`theirs`,
+# true), and `load_shopper` reads it there, so another chat, a button and an agent are held to it as well.
+
+
+def _confirmed(state: dict[str, Any] | None) -> set[str]:
+    return {x for x, yes in ((state or {}).get("theirs") or {}).items() if yes is True}
+
+
+def _with_theirs(db: Session, user_id: uuid.UUID) -> list[Conversation]:
+    """Locked in one order, so two of these never wait for each other."""
+    q = select(Conversation).where(
+        Conversation.user_id == user_id, Conversation.state["theirs"].op("<>")(cast({}, JSONB))
+    )
+    return list(db.scalars(q.order_by(Conversation.id).with_for_update()))
+
+
+def _without(conv: Conversation, terms: set[str] | frozenset[str]) -> bool:
+    state = dict(conv.state or {})
+    gone = _confirmed(state) & terms
+    if gone:
+        state["theirs"] = {x: yes for x, yes in state["theirs"].items() if x not in gone}
+        state["unconfirmed"] = [x for x in state.get("unconfirmed") or [] if x not in gone]
+        conv.state = state  # reassigned: JSONB changes are tracked by identity
+    return bool(gone)
+
+
+def for_others_of(db: Session, user_id: uuid.UUID) -> list[str]:
+    return sorted(db.scalar(select(for_others()).where(UserProfile.user_id == user_id)) or ())
+
+
+def end_for_others(db: Session, user_id: uuid.UUID, terms: frozenset[str]) -> None:
+    """The order they were for is being placed. In the caller's transaction."""
+    for conv in _with_theirs(db, user_id):
+        _without(conv, terms)
+    db.flush()
+
+
+def keep_for_others(db: Session, user_id: uuid.UUID, conversation_id: uuid.UUID, terms: set[str]) -> None:
+    """What the user has confirmed by now, while the turn still runs: exactly `terms`, in every chat. Genie's
+    next call and every other way in are then checked against it, and what the user took back is free."""
+    for conv in _with_theirs(db, user_id):
+        _without(conv, _confirmed(conv.state) - terms)
+    if terms:
+        conv = _owned(db, user_id, conversation_id, lock=True)
+        state = dict(conv.state or {})
+        state["theirs"] = {**(state.get("theirs") or {}), **dict.fromkeys(sorted(terms), True)}
+        state["unconfirmed"] = sorted({*(state.get("unconfirmed") or []), *terms})
+        conv.state = state
+    db.commit()
+
+
 def get_restrictions(db: Session, user_id: uuid.UUID) -> ChatRestriction | None:
     return _restrictions(db, user_id)
 
@@ -575,7 +637,8 @@ def release_restrictions(
 ) -> tuple[list[str], bool]:
     """The signed-in user's explicit choice: stop applying these chat restrictions in every conversation.
     `terms` None means every chat allergen; a term matches its normalised forms too ("nuts" → peanut,
-    tree_nut). Each part is independent: an allergen leaves the diet and every limit alone. Refused while
+    tree_nut), also what is left out for somebody else in this order. Each part is independent: an allergen
+    leaves the diet and every limit alone. Refused while
     a turn runs, which would otherwise save them back. Returns (allergens removed, whether the diet was)."""
     busy = db.scalar(
         select(ConversationTurn.id).where(
@@ -609,6 +672,9 @@ def release_restrictions(
         had = list(state.get("restrictions") or [])
         kept = drop(had)
         removed |= set(had) - set(kept)
+        theirs = _confirmed(conv.state)
+        if _without(conv, theirs - set(drop(list(theirs)))):
+            state = dict(conv.state)
         if diet and state.get("diet") is not None:
             diet_removed = True
         if kept != had or (diet and state.get("diet") is not None):

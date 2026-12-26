@@ -27,7 +27,8 @@ Rules:
 
 Output terms are words the server's allergen normaliser accepts: its seven canonical allergens, or an
 extra name-matched term such as "fish". The server stays the only place that maps terms to dishes.
-Known limitation: the patterns don't read Devanagari. The model does, and `weigh` keeps what it reports.
+The patterns read Latin letters. A turn spells Devanagari in them first (`hindi.latin`). In any other script
+only the model reads an allergy, and `weigh` keeps what it reports.
 """
 
 import re

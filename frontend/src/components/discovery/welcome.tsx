@@ -35,7 +35,7 @@ export function Facts({ me, said, only, className }: { me: Me; said?: ChatRestri
   const { go } = useChatActions();
   const { allergens, extra_allergens, default_budget } = me.profile;
   const diet = said?.diet && STRICT.indexOf(said.diet) > STRICT.indexOf(me.profile.diet) ? said.diet : me.profile.diet;
-  const avoided = [...new Set([...allergens, ...extra_allergens, ...(said?.allergens ?? [])])].map(allergenName);
+  const avoided = [...new Set([...allergens, ...extra_allergens, ...(said?.allergens ?? []), ...(said?.this_order ?? [])])].map(allergenName);
   const fact = (Icon: LucideIcon, text: string, about: string, strong = false) => (
     <button
       type="button"

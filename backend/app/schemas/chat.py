@@ -354,4 +354,7 @@ class MessageIn(Model):
 class RestrictionsOut(Model):
     allergens: list[str]
     diet: str | None
+    this_order: list[str] = Field(
+        default_factory=list, description="Left out for somebody who eats with the user, until they order."
+    )
     updated_at: datetime | None = None

@@ -127,6 +127,8 @@ class Shopper:
     lat: float
     lng: float
     eta_basis: Literal["address", "city_centre"]
+    # Of the allergens above: said in a chat about somebody who eats with them, and only until they order.
+    for_others: frozenset[str] = frozenset()
 
 
 def with_restrictions(shopper: Shopper, diet: str | None, terms: Iterable[str]) -> Shopper:

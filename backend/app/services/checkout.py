@@ -68,6 +68,7 @@ from app.schemas.checkout import (
 )
 from app.services.cart import _constraints, _load_lines, _lock_cart
 from app.services.catalogue import load_shopper
+from app.services.conversations import end_for_others
 from app.services.orders import order_out
 
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
@@ -408,9 +409,12 @@ def place_order(
         cart.restaurant_id = None
         # Spending, delivery time and spice limits were stated for this order and end with it, in the same
         # transaction. Diet and allergens stay; the profile budget and the high-value gate never depended
-        # on them.
+        # on them. What was left out for somebody else at the table ends too: exactly what this order was
+        # checked for.
         cart.max_total, cart.max_total_exclusive = None, False
         cart.max_eta_minutes = cart.max_spice = None
+        if shopper.for_others:
+            end_for_others(db, user_id, shopper.for_others)
         cart.version += 1
         db.flush()
         out = order_out(db, order, now, message="Order placed.")

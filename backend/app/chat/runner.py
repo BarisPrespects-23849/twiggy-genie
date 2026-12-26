@@ -38,6 +38,7 @@ from app.genie import consent
 from app.genie.agent import Genie, TurnResult
 from app.genie.events import Event
 from app.genie.gateway import McpGateway, ToolGateway
+from app.genie.hindi import latin
 from app.genie.state import Conversation
 from app.models import ConversationEvent
 from app.schemas.chat import EVENT_VERSION
@@ -94,7 +95,7 @@ def limit_approved(claim: store.Claim, max_total: int, exclusive: bool) -> bool:
         and bool(asked.get("max_total_exclusive")) == exclusive
         and bool(prompt)
         and claim.turn.in_reply_to == prompt
-        and consent.answer(claim.turn.user_text, "")[0] == "yes"
+        and consent.answer(latin(claim.turn.user_text), "")[0] == "yes"
     )
 
 
@@ -169,6 +170,7 @@ class TurnRunner:
         conv = Conversation.from_record(str(user_id), str(cid), claim.state, claim.secrets)
         conv.restrictions, conv.diet = list(claim.restrictions), claim.diet
         conv.inherited, conv.resync = list(claim.inherited), claim.resync
+        conv.told_elsewhere = list(claim.told_elsewhere)
         conv.cart_moved, conv.profile_change = claim.cart_moved, claim.profile_change
         if claim.profile_change:
             conv.profile = None  # read again through MCP, like the first time
@@ -198,6 +200,9 @@ class TurnRunner:
                 )
             )
 
+        async def keep_for_others(terms: set[str]) -> None:
+            await self._db(lambda db: store.keep_for_others(db, user_id, cid, terms))
+
         try:
             raw, token_id = await self._db(lambda db: auth_svc.mint_genie_token(db, user_id))
             async with self.connect(raw) as gw:
@@ -211,6 +216,7 @@ class TurnRunner:
                     sink=sink,
                     approve_limit=approve_limit,
                     past=past,
+                    for_others=keep_for_others,
                     now=self.clock.now().astimezone(INDIA_TZ),
                     weather=self.weather.at if self.weather else None,
                 )

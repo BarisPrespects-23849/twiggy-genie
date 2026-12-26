@@ -15,7 +15,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, column, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -34,7 +35,7 @@ from app.domain.discovery import (
     similar_names,
 )
 from app.domain.policy import Criteria, Note, Policy, Shopper, build_policy, with_restrictions
-from app.models import Address, ChatRestriction, Dish, Restaurant, UserProfile
+from app.models import Address, ChatRestriction, Conversation, Dish, Restaurant, UserProfile
 
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
 
@@ -67,10 +68,29 @@ DISH_COLUMNS = (
 )
 
 
+def for_others():  # type: ignore[no-untyped-def]
+    """What the user confirmed in any chat for somebody who eats with them (`Conversation.theirs`, true). It
+    stays in the conversations: it is nobody's saved allergy, and it ends with the next order."""
+    entry = (
+        func.jsonb_each(Conversation.state["theirs"])
+        .table_valued("key", column("value", JSONB))
+        .alias("entry")
+    )
+    return (
+        select(func.array_agg(entry.c.key.distinct()))
+        .select_from(Conversation)
+        .join(entry, entry.c.value == literal(True, JSONB))
+        .where(Conversation.user_id == UserProfile.user_id)
+        .correlate(UserProfile)
+        .scalar_subquery()
+    )
+
+
 def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
     """Everything that decides about a dish starts here: search, menus, the cart, checkout and the MCP tools.
-    What the user said in a chat is therefore read here too. Genie also copies it onto the cart, but that copy
-    can be missing, and then a button or an agent would add the dish."""
+    What the user said in a chat is therefore read here too, about themselves and about whoever eats with
+    them. Genie also copies their own onto the cart, but that copy can be missing, and then a button or an
+    agent would add the dish."""
     row = db.execute(
         select(
             UserProfile.diet,
@@ -82,6 +102,7 @@ def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
             Address.lng,
             ChatRestriction.diet.label("said_diet"),
             ChatRestriction.allergens.label("said_allergens"),
+            for_others().label("for_others"),
         )
         .join(Address, and_(Address.user_id == UserProfile.user_id, Address.is_default))
         .outerjoin(ChatRestriction, ChatRestriction.user_id == UserProfile.user_id)
@@ -100,8 +121,10 @@ def load_shopper(db: Session, user_id: uuid.UUID) -> Shopper:
         lat=row.lat,
         lng=row.lng,
         eta_basis="city_centre" if at_centre else "address",
+        for_others=frozenset(row.for_others or ()),
     )
-    return with_restrictions(shopper, row.said_diet, row.said_allergens or ())
+    said = {*(row.said_allergens or ()), *shopper.for_others}
+    return with_restrictions(shopper, row.said_diet, sorted(said))
 
 
 def split_row(row, offset: int = 0) -> tuple[RestaurantRow, DishRow | None]:  # type: ignore[no-untyped-def]
