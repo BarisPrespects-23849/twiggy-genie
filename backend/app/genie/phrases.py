@@ -119,19 +119,71 @@ PHRASES: dict[str, tuple[str, str]] = {
         "Menus here don't record '{word}'. Going by what they do record: ",
         "Menu mein '{word}' nahi likha hota. Jo likha hai uske hisaab se: ",
     ),
+    # ---- foods they don't want (a dislike, not an allergy)
+    "left_out": (
+        "Leaving out {foods} for this order. Menus list dish names, not ingredients, so I go by the names.",
+        "Is order mein {foods} nahi dikhaunga. Menu mein sirf dish ke naam hote hain, ingredients nahi, isliye naam se dekh raha hoon.",
+    ),
+    "left_out_chat": (
+        "Leaving out {foods} in this chat. Menus list dish names, not ingredients, so I go by the names.",
+        "Is chat mein {foods} nahi dikhaunga. Menu mein sirf dish ke naam hote hain, ingredients nahi, isliye naam se dekh raha hoon.",
+    ),
+    "left_out_hidden": (
+        "Menus here don't say which dishes have {foods}, so I can't filter by that or promise it. Please check with "
+        "the restaurant.",
+        "Menu mein nahi likha ki kis dish mein {foods} hai, isliye main na filter kar sakta hoon na vaada. Restaurant se "
+        "pooch lena.",
+    ),
+    "back_in": (
+        "You'd asked me to leave out {foods}; you're asking for it now, so I'm including it again.",
+        "Aapne {foods} hatane ko kaha tha; ab aap maang rahe ho, isliye phir se dikha raha hoon.",
+    ),
+    "only_left_out": ("All I found for that shows {foods} in the name. Without it", "Jo mila sabke naam mein {foods} hai. Uske bina"),
+    "only_left_out_none": (
+        "All I found for that shows {foods} in the name, so I haven't added anything. What else would you like?",
+        "Jo mila sabke naam mein {foods} hai, isliye kuch add nahi kiya. Aur kya chahiye?",
+    ),
+    "cart_shows": (
+        "Your cart still has {items}. Say 'remove the {first}' if you want it out.",
+        "Cart mein abhi bhi {items} hai. Hatana ho to 'remove the {first}' bolo.",
+    ),
+    "swap_choice": ("These are {how} than your {name}: {lines}. Which one?", "{name} se {how}: {lines}. Kaunsa?"),
+    "swap_choice_none": (
+        "Leaving out {foods}, I found nothing {how} at {place} to replace your {name}. Your cart is unchanged.",
+        "{foods} chhod ke {place} mein {name} ki jagah kuch {how} nahi mila. Cart waisa hi hai.",
+    ),
+    "swap_choice_other": ("In place of your {name}: {lines}. Which one?", "{name} ki jagah: {lines}. Kaunsa?"),
     # ---- choosing from a list
     "which_option": ("Which one shall I add: {names}?", "Kaunsa add karun: {names}?"),
     "nothing_waiting": ("There's nothing waiting for a yes yet. ", "Abhi kisi haan ka intezaar nahi hai. "),
     "shall_i_add": ("Shall I add {what} from {where} (₹{price}) to your cart?", "{where} se {what} (₹{price}) cart mein daal doon?"),
+    "shall_i_swap": (
+        "Shall I put {what} from {where} (₹{price}) in place of what's in your cart?",
+        "Cart mein jo hai uski jagah {where} se {what} (₹{price}) kar doon?",
+    ),
+    "undecided": (
+        "you didn't sound sure, so I left it as it is.",
+        "aap sure nahi lage, isliye waisa hi rehne diya.",
+    ),
+    "no_hurry": ("No hurry, nothing is added yet. ", "Koi jaldi nahi, abhi kuch add nahi kiya. "),
     "two_kitchens": (
         "{names} come from different restaurants, and one order comes from one restaurant. Which one shall I start with?",
         "{names} alag-alag restaurants se hain, aur ek order ek hi restaurant se aata hai. Pehle kaunsa daalun?",
     ),
     "back_to": ("Back to the earlier ones: {lines}.", "Pehle wale options phir se: {lines}."),
     "only_list": (
-        "These are the only ones I've shown you so far: {lines}. Which one shall I add?",
-        "Abhi tak maine yahi dikhaye hain: {lines}. Kaunsa add karun?",
+        "I have no earlier list that still applies. The current ones: {lines}. Which one shall I add?",
+        "Pehle ki koi list ab lagu nahi hai. Abhi yeh hain: {lines}. Kaunsa add karun?",
     ),
+    "which_list": (
+        "Do you mean the very first ones ({first}) or the ones just before these ({last})?",
+        "Sabse pehle wale ({first}) ya inse just pehle wale ({last})?",
+    ),
+    "gone_now": (
+        " I checked again: {names} can't be ordered for you right now.",
+        " Dobara check kiya: {names} abhi aapke liye order nahi ho sakta.",
+    ),
+    "price_was": (" {name} is ₹{now} now, not ₹{was}.", " {name} ab ₹{now} ka hai, pehle ₹{was} tha."),
     "options_stay": (" The options are still there: say a number.", " Options abhi bhi hain, number bolo."),
     "no_size": (
         "I don't see a {size} {dish} at {place}: the others there are {others}. Your cart is unchanged.",
@@ -148,6 +200,10 @@ PHRASES: dict[str, tuple[str, str]] = {
         "Menu mein sirf '{size}' likha hota hai, plate mein kitna aayega yeh nahi.",
     ),
     # ---- an order that waits for a yes
+    "unclear_praise": ("Good to hear, but I need a clear yes for this.", "Badhiya, par iske liye saaf 'haan' chahiye."),
+    "unclear_mixed": ("That was both a yes and a no to me.", "Isme mujhe haan bhi laga aur nahi bhi."),
+    "unclear_elsewhere": ("That isn't what I asked about, so I've done nothing.", "Maine yeh nahi poocha tha, isliye kuch nahi kiya."),
+    "unclear_action": ("I need a clear yes for that.", "Iske liye mujhe saaf 'haan' chahiye."),
     "glad": ("Good to hear.", "Badhiya."),
     "not_changed": (
         "I'm not sure what you'd like to change, so I left it as it is.",

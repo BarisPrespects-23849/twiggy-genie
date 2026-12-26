@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.genie.earlier import goes_back as goes_back  # the lists shown before
 from app.genie.evidence import own_words
 from app.genie.fastpath import normalise
 
@@ -234,42 +235,6 @@ def better(text: str) -> bool:
     return bool(_BETTER.search(normalise(own_words(text))))
 
 
-_LISTS = r"(?:lists?|options?|ones|suggestions?|picks|choices|set|dishes|wal[ei])"
-_FIRST_LIST = re.compile(
-    rf"\b(?:(?:very )?first|original|initial|shuru|pehl[ei]) (?:wal[ei] )?(?:few )?{_LISTS}\b"
-)
-_LAST_LIST = re.compile(
-    rf"\b(?:earlier|previous|old|last|before|pi(?:ch|chh|cch)l[ei]) (?:wal[ei] )?{_LISTS}\b"
-)
-_RETURNING = re.compile(
-    r"\b(?:go(?:ing)? back|back to|bring back|wapas|wapis|again|phir se|dobara|return to|show (?:me )?(?:the|those))\b"
-)
-
-
-# "The earlier ones looked nicer": the past tense is about a list that is no longer on screen.
-_WERE_BETTER = re.compile(
-    r"\b(?:ones|options|those|dishes) (?:were|looked|sounded|seemed) (?:\w+ )?(?:better|nicer|good|nice|fine)\b|"
-    r"\bwal[ei] (?:hi )?(?:zyada )?(?:better|behtar|acch?e|theek|sahi) the\b"
-)
-
-
-def goes_back(text: str) -> int | None:
-    """ "back to the first list" (0), "show me the earlier list again" (-1), or None. "Pehle wala" is one
-    dish, not a list, so a list must be named or the message must say that it returns to something."""
-    t = normalise(own_words(text))
-    if not _RETURNING.search(t) and not _WERE_BETTER.search(t) and not re.search(r"\bdikha\w*\b", t):
-        return None
-    if _WERE_BETTER.search(t):
-        return -1
-    if _FIRST_LIST.search(t):
-        return 0
-    if _LAST_LIST.search(t) or re.search(
-        r"\b(?:go back|show (?:me )?(?:those|them|that|these) again|wapas dikha\w*)\b", t
-    ):
-        return -1
-    return None
-
-
 _ASKING = re.compile(
     r"\b(?:what|what's|whats|which|why|how|when|where|who|is|are|does|did|kya|kaun\w*|konsa|kyun?|kyon|kitn\w*|kais\w*|kab)\b"
 )
@@ -325,7 +290,7 @@ def thanks(text: str) -> bool:
 
 _SAME_PLACE = re.compile(
     r"\b(?:(?:the )?same (?:restaurant|place|kitchen|shop|outlet)|(?:from|at) (?:there|that (?:place|restaurant))|"
-    r"(?:usi|isi|wahi|wahin|yahin)(?: se)?(?: (?:restaurant|jagah|dukaan))?(?: se)?)\b"
+    r"(?:usi|isi|wahi) (?:se|restaurant|jagah|dukaan|kitchen)|(?:wahin|yahin)(?: se)?|(?:wahan|yahan) se)\b"  # "wahi" alone: "that one"
 )
 
 

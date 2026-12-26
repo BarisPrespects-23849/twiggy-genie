@@ -14,12 +14,13 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from app.genie import followups as fu
+from app.genie import leaveout, suggest
 from app.genie import reading as rd
 from app.genie import references as refs
-from app.genie import suggest
 from app.genie.extraction import Intent
 from app.genie.gateway import ToolResult
 from app.genie.phrases import PHRASES, rupees
+from app.genie.safety import foods_named
 from app.genie.state import Conversation, Option
 from app.genie.suggest import Dish
 
@@ -125,6 +126,45 @@ class Talk:
         if wishes or (intent.kitchens and not self._bare(t.said)):
             return await self._discover(t, intent)
         return None
+
+    async def _turned_down(self: "Genie", t: "_Turn", taken: set[str]) -> str | None:  # type: ignore[misc]
+        """Foods this message turns down, or asks for after all (app/genie/leaveout.py). Both are said, so
+        nothing is left out or let back in silently. `taken`: allergies, which are not dislikes. A reply only
+        if the message says nothing else."""
+        conv, held = t.conv, dict(t.conv.left_out)
+        t.turned_down = said = leaveout.read(t.said, lambda food: not foods_named(food) & taken)
+        if not fu.asks(t.said) or rd.browsing(t.said):
+            back = [f for f in leaveout.asked_again(said.rest, held) if f not in said.foods]
+            if back:
+                conv.left_out = {f: v for f, v in held.items() if f not in back}
+                t.notes.append(self._say(conv, "back_in", foods=self._and(conv, back)))
+        new = {f: lasting for f, lasting in said.foods.items() if lasting > held.get(f, -1)}
+        conv.left_out = {**conv.left_out, **new}
+        for lasting in (False, True):
+            foods = [f for f, v in new.items() if v == lasting and not leaveout.hidden(f)]
+            if foods:
+                key = "left_out_chat" if lasting else "left_out"
+                t.notes.append(self._say(conv, key, foods=self._and(conv, foods)))
+        unseen = [f for f in new if leaveout.hidden(f)]
+        if unseen:
+            t.notes.append(self._say(conv, "left_out_hidden", foods=self._and(conv, unseen)))
+        if not said.only:
+            return None
+        self._decide(t, "leave_out")
+        if conv.cart_lines():
+            t.held = None
+            return await self._preview(t)
+        look = conv.looking
+        if conv.phase != "choosing" or not conv.options:
+            return await self._suggest(t, {})
+        if not any(leaveout.shows(o.name, said.foods) for o in conv.options):
+            await self._show(t, conv.options, same=True)
+            return self._say(conv, "options_stay").strip()
+        args = dict(conv.last_search or {})
+        if leaveout.shows(args.get("query") or "", said.foods):
+            args.pop("query")
+        kept = {"wishes": look.get("wishes") or [], "kitchens": look.get("kitchens") or []}
+        return await self._suggest(t, args, **kept, goes_on=True)
 
     @staticmethod
     def _bare(text: str) -> bool:
@@ -568,6 +608,7 @@ class Talk:
             "wishes": list(wishes), "kitchens": list(kitchens), "implied": implied, "told": told,
             "shown": sorted(shown | {d.kind for d in picked}), "facts": conv.looking.get("facts") or {},
             "own": [w for w in wishes if w in own], "refused": look.get("refused") or [],
+            "since": conv.turn,
             **({"pick": best} if why else {}),
         }  # fmt: skip
         return f"{lead}: {lines}.{self._basis(conv, basis)}{aside}{over}{why}{self._say(conv, ask)}"

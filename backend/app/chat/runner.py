@@ -91,7 +91,7 @@ def limit_approved(claim: store.Claim, max_total: int, exclusive: bool) -> bool:
         and bool(asked.get("max_total_exclusive")) == exclusive
         and bool(prompt)
         and claim.turn.in_reply_to == prompt
-        and consent.read(claim.turn.user_text)[0] == "yes"
+        and consent.answer(claim.turn.user_text, "")[0] == "yes"
     )
 
 

@@ -121,11 +121,15 @@ class Conversation:
     # chose itself ("cheaper" becomes a price to stay under) and must never call the user's limit, "shown":
     # kinds of dish already offered, "refused": kinds turned down, "told": explanations already given, "own":
     # the wishes they put in words, "pick": Genie's suggestion, "focus"/"pair": the option(s) last talked
-    # about, "count": how many they want of the one they still have to name}.
+    # about, "count": how many they want of the one they still have to name, "since": the turn this list was
+    # first shown, "which_list": the turn Genie asked which earlier list they mean}.
     looking: dict[str, Any] = field(default_factory=dict)
     # Lists shown before the one on screen, oldest first: {"options", "search", "looking"}. For "go back to
     # the first ones" and "I'd rather have option 3". Emptied when a restriction or limit changes.
     past: list[dict[str, Any]] = field(default_factory=list)
+    # Foods they don't want, by name: {"paneer": False (this order), "mushroom": True (this conversation)}. No
+    # allergy and no diet: nothing on the server knows them (app/genie/leaveout.py).
+    left_out: dict[str, bool] = field(default_factory=dict)
     authorised: list[str] = field(default_factory=list)  # dish ids the user picked or named
     seen_dishes: dict[str, dict[str, Any]] = field(default_factory=dict)  # id -> {name, price, restaurant_id}
     seen_restaurants: list[str] = field(default_factory=list)

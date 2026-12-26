@@ -31,7 +31,7 @@ from typing import Any
 import anyio
 
 from app.genie import cart_words as cw
-from app.genie import consent, suggest
+from app.genie import consent, earlier, leaveout, stance, suggest
 from app.genie import followups as fu
 from app.genie import reading as rd
 from app.genie import references as refs
@@ -42,6 +42,7 @@ from app.genie.extraction import CartEdit, Context, ExtractionError, Intent, Ite
 from app.genie.fastpath import CartLine, FastPath, route
 from app.genie.gateway import ToolGateway, ToolResult
 from app.genie.guard import DIET_STRICTNESS, MODEL_TOOLS, GuardRejected, Origin, ToolGuard
+from app.genie.leaveout import Said
 from app.genie.llm import LLMRequest, Message, ProviderError
 from app.genie.models import spec_for
 from app.genie.phrases import PHRASES
@@ -66,6 +67,9 @@ APPROVAL_CODES = ("OVER_BUDGET_CONFIRMATION_REQUIRED", "HIGH_VALUE_CONFIRMATION_
 STALE_CODES = (
     "CONFIRMATION_STALE", "CONFIRMATION_EXPIRED", "CONFIRMATION_NOT_FOUND", "CONFIRMATION_SUPERSEDED",
 )  # fmt: skip
+CART_CHANGES = frozenset({"add_to_cart", "update_cart_item", "replace_cart_item", "clear_cart"})
+# Their results can name dishes the person hasn't seen.
+OFFERS = frozenset({"search_restaurants", "get_menu", "add_to_cart", "replace_cart_item"})
 # These change something on the server. After one, a message is never read by two models at once.
 MUTATIONS = frozenset({
     "add_to_cart", "update_cart_item", "replace_cart_item", "clear_cart", "set_cart_limits", "preview_order",
@@ -551,6 +555,8 @@ class _Turn:
     approve_limit: ApproveLimit | None = None
     unsure: set[str] = field(default_factory=set)  # dishes only partly in the user's words: never added
     ask_terms: list[str] = field(default_factory=list)  # allergens the model may have read: ask first
+    turned_down: Said = field(default_factory=Said)  # foods this message says it doesn't want
+    withheld: bool = False  # everything a search found shows a food they don't want
     freed: bool = False  # this message cleared something Genie had asked about
     noted: str = ""  # the sentence that says so
     asked_what: bool = False  # this message answers "what would you like to order?"
@@ -738,6 +744,8 @@ class Genie(Talk, Picking):
             if conv.unconfirmed:  # a yes to which question? ask it again rather than guess
                 question = self._say(conv, "ask_avoid", terms=self._terms(conv, conv.unconfirmed))
                 return await self._ask_about(t, conv.unconfirmed, question)
+            if reading == "yes" and "place" in consent.deeds(t.text) and conv.cart_lines():
+                return await self._preview(t)  # "place the order", and no summary is open: show it first
             return self._say(conv, "nothing_pending")
         if reading == "no" and not warned:
             conv.phase = "idle"
@@ -777,6 +785,9 @@ class Genie(Talk, Picking):
             if self._apply_diet(t, None, []):
                 await self._restrictions_changed(t)
             return await self._after_restriction(t)
+        reply = await self._turned_down(t, {*rules.exclude, *rules.ask, *t.added, *conv.restrictions})
+        if reply is not None:
+            return reply
 
         # 2. deterministic turns
         reply = await self._deterministic(t)
@@ -1137,7 +1148,7 @@ class Genie(Talk, Picking):
         conv, p = t.conv, t.conv.preview
         if conv.phase != "awaiting_confirmation" or p is None:
             return None
-        reading, why, rest = consent.read(t.text)
+        reading, why, rest = consent.answer(t.text, "place")
         if reading == "yes":
             if self._stale(t):
                 return await self._stale_reply(t, self._reask(conv, p))
@@ -1152,7 +1163,7 @@ class Genie(Talk, Picking):
         if reading == "no":
             self._clear_consent(conv)
             return self._say(conv, "declined")
-        if reading == "unclear":
+        if reading == "unclear" and why != "praise":  # "perfect!" is no yes: the order goes on waiting
             await t.em.emit("safety", "That reply is not a clear yes.", check="consent_unclear", reason=why)
             self._new_prompt(conv)
             await t.em.emit("confirmation_request", "Waiting for an explicit yes.", total=p.total)
@@ -1182,7 +1193,7 @@ class Genie(Talk, Picking):
         conv, a, p = t.conv, t.conv.approval, t.conv.preview
         if conv.phase != "awaiting_approval" or a is None or p is None:
             return None
-        reading, why, rest = consent.read(t.text)
+        reading, why, rest = consent.answer(t.text, "place")
         if reading == "yes":
             if self._stale(t):
                 return await self._stale_reply(t, await self._ask_approval(t))
@@ -1212,14 +1223,15 @@ class Genie(Talk, Picking):
         conv, a = t.conv, t.conv.action
         if conv.phase != "awaiting_action" or a is None:
             return None
-        reading, why, rest = consent.read(t.text)
+        deed: consent.Deed = {"cancel_order": "cancel", "raise_limit": ""}.get(a.kind, "add")  # type: ignore[assignment]
+        reading, why, rest = consent.answer(t.text, deed)
         question = a.data.get("question", "")
         if reading == "yes" and self._stale(t):
             return await self._stale_reply(t, self._say(conv, "reask", question=question))
         if reading == "unclear":
             await t.em.emit("safety", "That reply is not a clear yes.", check="consent_unclear", reason=why)
             self._new_prompt(conv)
-            return f"{self._say(conv, 'unclear_hedged')} {self._say(conv, 'reask', question=question)}"
+            return f"{self._say(conv, 'unclear_action')} {self._say(conv, 'reask', question=question)}"
         if reading not in ("yes", "no"):
             conv.action, conv.phase = None, "choosing" if conv.options else "idle"
             await t.em.emit("notice", "The pending question was dropped.", check="action_dropped")
@@ -1239,6 +1251,8 @@ class Genie(Talk, Picking):
             if a.kind == "switch_restaurant":
                 return await self._switch(t, a)
             if a.kind == "partial_order" and "option" in a.data:  # "the third looks good" - "shall I add it?"
+                if a.data.get("swap"):
+                    return await self._put_in_place(t, Option(**a.data["option"]), None)
                 return await self._select(t, Option(**a.data["option"]), a.data["count"])
             if a.kind == "partial_order":
                 return await self._add_lines(t, a.data["lines"])
@@ -1353,6 +1367,10 @@ class Genie(Talk, Picking):
                 parts.append(self._say(conv, "stranded_next"))
             return " ".join(x for x in parts if x)
         d = r.data
+        unwanted = [i["name"] for i in d["items"] if leaveout.shows(i["name"], conv.left_out)]
+        if unwanted:
+            first = refs.base_name(unwanted[0]).lower()
+            t.notes.append(self._say(conv, "cart_shows", items=self._and(conv, unwanted), first=first))
         conv.preview = PendingPreview(
             confirmation_id=d["confirmation_id"],
             total=d["total"],
@@ -1459,6 +1477,7 @@ class Genie(Talk, Picking):
         self._clear_consent(conv)
         conv.cart = {"items": [], "total": 0}
         conv.requested, conv.authorised, conv.past, conv.looking = [], [], [], {}
+        conv.left_out = {food: True for food, lasting in conv.left_out.items() if lasting}
         conv.limits.max_total, conv.limits.max_total_exclusive = None, False  # it was for this order
         await t.em.emit("order_status", f"Order {d['status']}.", source="placed", **self._order_view(d))
         at = _ist(d.get("estimated_delivery_at"))
@@ -1486,9 +1505,13 @@ class Genie(Talk, Picking):
 
     async def _deterministic(self, t: _Turn) -> str | None:
         conv = t.conv
-        back = fu.goes_back(t.said)
-        if back is not None and (conv.past or conv.options) and not self._states_more(t.said):
+        asked = conv.looking.pop("which_list", None) == conv.turn - 1  # "the first list, or the last one?"
+        back = earlier.which(t.said) if asked else None
+        if back is not None:
             return await self._again(t, back)
+        back = earlier.goes_back(t.text)
+        if back is not None and not self._states_more(t.said):
+            return await self._again(t, back, unsure=earlier.either(t.text))
         if conv.phase == "choosing" and conv.options:
             reply = await self._pointed_at(t)
             if reply is not None:
@@ -1543,7 +1566,8 @@ class Genie(Talk, Picking):
             t.said
         ):  # with a list on screen, "how much is it" is about the list
             return await self._preview(t)
-        if t.held is not None and fu.likes(t.said):  # not a yes: the order goes on waiting for one
+        # praise is no yes: the order goes on waiting for one
+        if t.held is not None and (fu.likes(t.said) or consent.read(t.text)[1] == "praise"):
             self._decide(t, "small_talk", "praise")
             return self._say(conv, "glad")
         reply = await self._count_step(t)
@@ -1616,7 +1640,7 @@ class Genie(Talk, Picking):
             # A new list answers a new request: no threshold or wish of the last one may outlive it. What this
             # one rests on, `_offer` notes.
             kept = {k: v for k, v in conv.looking.items() if k in ("told", "shown", "refused")}
-            conv.looking = {**kept, "facts": self._facts_kept(t, conv.options)}
+            conv.looking = {**kept, "facts": self._facts_kept(t, conv.options), "since": conv.turn}
         else:
             alternative = any(o.alternative for o in conv.options)
         conv.phase = "choosing"
@@ -1796,6 +1820,9 @@ class Genie(Talk, Picking):
             if not rd.names_food(i.dish):  # "something lighter": a wish, not the name of a dish
                 t.trace.setdefault("not_food", []).append(i.dish)
                 continue
+            if leaveout.shows(i.dish, t.turned_down.foods):  # "without paneer" is no request for paneer
+                dropped.append(f"dish '{i.dish}'")
+                continue
             if not refs.mentioned_in(heard.refers, i.dish):
                 dropped.append(f"dish '{i.dish}'")
                 continue
@@ -1815,7 +1842,8 @@ class Genie(Talk, Picking):
         rules = scan(text)
         places = [x for x in (intent.restaurant_name, intent.cuisine) if x and refs.mentioned_in(text, x)]
         evidence = [f.evidence for f in rules.findings]
-        t.left = rd.unexplained(text, [*names, *places, *evidence])
+        wants = t.turned_down.rest if t.turned_down.foods else text  # without the foods they don't want
+        t.left = rd.unexplained(wants, [*names, *places, *evidence])
 
         limits = rd.money_limits(text)
         if limits:
@@ -1847,7 +1875,7 @@ class Genie(Talk, Picking):
             if value and not refs.mentioned_in(text, " ".join((value, *also))):
                 upd[key] = None
                 dropped.append(key.replace("_", " "))
-                vague = rd.food_words(text) and not (items or intent.kitchens or fu.asks(t.text))
+                vague = rd.food_words(wants) and not (items or intent.kitchens or fu.asks(t.text))
                 if key == "cuisine" and vague:
                     hinted = [value]  # "idli or dosa, that sort of thing": where to look, not what they said
         cuisine = upd.get("cuisine", intent.cuisine)
@@ -1857,7 +1885,7 @@ class Genie(Talk, Picking):
             upd["cuisine"] = None  # benchmark run 2: "spicy" put in the cuisine field
 
         weighed = weigh(
-            text, intent.allergens_mentioned, rules, dishes=names, unexplained=t.left,
+            wants, intent.allergens_mentioned, rules, dishes=names, unexplained=t.left,
             in_force={*self._profile_allergens(t.conv), *t.conv.restrictions, *t.conv.unconfirmed},
         )  # fmt: skip
         upd["allergens_mentioned"] = list(weighed.accept)
@@ -1886,9 +1914,12 @@ class Genie(Talk, Picking):
         return intent
 
     def _kind(self, t: _Turn, intent: Intent, items: list[Item]) -> str:
-        """What the message is, when its own words settle it. Asking to see food never adds it; a swap is
-        a swap; an order or a cancellation is never read into a message that mentions neither."""
+        """What the message is, when its own words settle it. Asking to see food never adds it, and neither
+        does liking it; a swap is a swap; an order or a cancellation is never read into a message that
+        mentions neither."""
         kind, text, conv = intent.intent, t.said, t.conv
+        if kind in ("order_food", "modify_cart") and stance.only_talks(text, [i.dish for i in items]):
+            return "browse" if items or rd.food_words(text) else "unclear"  # interest fills no cart
         if kind in ("track_order", "cancel_order") and not _ORDER_WORDS.search(text):
             kind = "unclear"
         if self._swap_said(t) is not None or self._edit_said(t, intent) is not None:
@@ -2060,7 +2091,7 @@ class Genie(Talk, Picking):
             if quality and rd.outside(t.said, [n for n in names if n], quality):
                 t.notes.append(self._say(conv, "not_filtered", word=quality))
             return await self._discover(t, intent)
-        topic = rd.food_words(t.said)
+        topic = rd.food_words(t.turned_down.rest if t.turned_down.foods else t.said)
         if topic:  # it names food, and the model missed it
             guess = intent.model_copy(update={"items": [Item(dish=topic)], "intent": "browse"})
             t.unsure.add(topic)
@@ -2746,6 +2777,12 @@ class Genie(Talk, Picking):
         """No safe match for what the user asked: say so, offer alternatives, add nothing."""
         conv = t.conv
         nm = d.get("no_match") or {}
+        if t.withheld and not nm and not self._options(d):  # there was something, but not without that food
+            foods = self._and(conv, list(conv.left_out))
+            _, picked = await self._look(t, {}, {}, (), ())
+            if not picked:
+                return await self._ask(t, self._say(conv, "only_left_out_none", foods=foods), "left_out")
+            return await self._offer(t, picked, {}, {}, (), (), self._say(conv, "only_left_out", foods=foods))
         cap, eta = conv.limits.per_dish_cap(1), conv.limits.max_eta_minutes
         fits = [
             x
@@ -3048,6 +3085,8 @@ class Genie(Talk, Picking):
             return await self._ask(t, question, "swap_for_what")
         if conv.unknown_allergy:  # the server would choose the dish
             return await self._no_pick(t)
+        if conv.left_out:  # the server doesn't know what they don't want, so it can't choose either
+            return await self._swap_choice(t, line, comps)
         self._decide(t, "swap", ",".join(comps) or "similar")
         args: dict[str, Any] = {"dish_id": line["dish_id"], "strategy": (comps or ("similar",))[0]}
         if comps[1:]:
@@ -3180,7 +3219,8 @@ class Genie(Talk, Picking):
         avoid = ", ".join(sorted({*self._profile_allergens(conv), *conv.avoiding()}))
         context = (
             f"Profile: diet={conv.diet or p.get('diet')}; avoid={avoid or 'none'}; "
-            f"city={p.get('city')}. Cart: {', '.join(ln['name'] for ln in conv.cart_lines()) or 'empty'}."
+            f"leave out={', '.join(conv.left_out) or 'nothing'}; city={p.get('city')}. "
+            f"Cart: {', '.join(ln['name'] for ln in conv.cart_lines()) or 'empty'}."
         )
         if conv.phase == "choosing" and conv.options:
             context += f" Options on screen: {'; '.join(self._fmt(o) for o in conv.options)}."
@@ -3351,6 +3391,8 @@ class Genie(Talk, Picking):
         assert self._guard is not None
         try:
             ok = self._guard.check(name, args, origin, t.conv)
+            if name in CART_CHANGES and not self._asked_for(t, origin):
+                raise GuardRejected("NOT_REQUESTED", self._say(t.conv, "undecided"))
         except GuardRejected as exc:
             await t.em.emit(
                 "safety",
@@ -3362,6 +3404,9 @@ class Genie(Talk, Picking):
             )
             t.trace["calls"].append({"tool": name, "origin": origin, "guard": exc.code, "args": redact(args)})
             return ToolResult(False, {"error": {"code": exc.code, "message": exc.reason}}, exc.code)
+        places = ok.args.get("limit", 20)
+        if t.conv.left_out and name == "search_restaurants":  # some of what comes back is taken out below
+            ok = replace(ok, args={**ok.args, "limit": 20})
         t.tool_calls += 1
         t.mutated = t.mutated or name in MUTATIONS  # also if its outcome turns out to be unknown
         await t.em.emit(
@@ -3380,6 +3425,10 @@ class Genie(Talk, Picking):
             {"tool": name, "origin": origin, "guard": "ok", "args": redact(ok.args),
              "tightened": list(ok.changed), "result": "ok" if r.ok else r.code}
         )  # fmt: skip
+        if t.conv.left_out and name in OFFERS:
+            kept = leaveout.without(r.data, t.conv.left_out, places)
+            t.withheld = t.withheld or leaveout.emptied(r.data, kept)
+            r = replace(r, data=kept)
         if r.ok and keep is not None:
             r = replace(r, data=keep(r.data))
         self._learn(t.conv, r.data if r.ok else r.error)
@@ -3401,6 +3450,18 @@ class Genie(Talk, Picking):
             result=_trim(seen, items=30),  # a whole menu (25 dishes) for the frontend's cards
         )
         return r
+
+    @staticmethod
+    def _asked_for(t: _Turn, origin: Origin) -> bool:
+        """The last check before the cart changes, whatever led here: the person's yes to a question about it,
+        or words that ask for something. Praise and "I might" never do. A model that wants to add a dish on
+        its own (an open question) needs a request in so many words."""
+        a = t.conv.action
+        if a is not None and a.confirmed_turn == t.conv.turn:
+            return True
+        if origin == "model":
+            return stance.asks(t.said) or rd.buying(t.said)
+        return not stance.only_talks(t.said)
 
     # ---------------------------------------------------------------- learning ids from results
 

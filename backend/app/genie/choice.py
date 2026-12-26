@@ -5,8 +5,10 @@ the person's words and the names on screen, never at how a model labelled the me
 option and count and still call the message something else.
 
 Three things are kept apart:
-- `take`: they choose it ("the second, two plates", "woh dedo");
-- `like`: they praise it ("the third looks good"). That chooses nothing, so Genie asks;
+- `take`: they choose it ("the second, two plates", "woh dedo"). Either the words ask for it
+  (app/genie/stance.py), or they do nothing but point at it ("the second one");
+- `like`: they talk about it: praise, a maybe, or a remark nobody foresaw ("the third looks good", "I might go
+  with that", "the first reminds me of home"). That chooses nothing, so Genie asks;
 - `instead`: they want it in place of what is in the cart.
 None of them orders anything. That takes a yes to a summary (app/genie/consent.py).
 
@@ -19,6 +21,7 @@ from typing import Literal
 
 from app.genie import followups as fu
 from app.genie import reading as rd
+from app.genie import stance
 from app.genie.evidence import own_words
 from app.genie.fastpath import normalise
 from app.genie.references import base_name, dish_key
@@ -38,6 +41,7 @@ class Choice:
     explicit: bool = False  # "option 2", "number 2": can only be a place in a list
     bare: bool = False  # only a count ("make it two"): with something in the cart it is about that
     whole: bool = True  # every word was understood, so no model needs to read the message
+    swap: bool = False  # `like`, and in place of what is in the cart ("maybe the third instead")
 
 
 _N = r"(?:\d{1,2}|a couple|couple|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|ch?aa?r|pan?a?nch|chhe|saat|aath|nau|das)"
@@ -110,25 +114,41 @@ _IT = re.compile(
     r"\b(?:(?:that|this) (?:one|dish)|that|this|it|those|these|them|(?:wah|woh|wh|yah|yeh)i(?: wal[aei])?|"
     r"(?:woh|wo|yeh|ye) wal[aei]|us(?:ko|e|i)|is(?:ko|e|i)|the same(?: one)?)\b"
 )
+_PUT_ONE = re.compile(
+    r"\b(?:add|get|put|throw|pop|have|take|give) (?:me |us )?(?P<n>one)(?: in)?(?: please| then)?$"
+)
 _TAKING = re.compile(
     r"\b(?:add|take|have|want|get|gimme|give|send|bring|order|pick|choose|try|go(?:ing)? (?:for|with)|i'll|i'd like|book|"
     rf"{_GIVE} (?:do|de|dena|dijiye|dijiyega|lo|na)|(?:kar|de|bhej|daal|la|le)(?:do|dena|dijiye|lo|na)|karo|chahiye|"
     r"chaiye|chalega|chalegi|lunga|lungi|lenge|dedo|kardo|mangwa(?:o|do)|manga(?:o|do)|final|done|lock)\b"
 )
+_VERY = r"(?:(?:really|quite|so|very|rather|pretty|too|absolutely|just|do|also|a|bit|bahut|bohot|kaafi) )*"
+_GOOD = (
+    r"(?:good|nice|great|lovely|tempting|interesting|cool|fine|perfect|amazing|awesome|delicious|yummy|tasty|gorgeous|"
+    r"brilliant|wonderful|fantastic|acch?[aei]|achh?[aei]|mast|badhiya|sahi|theek|mazedaar|zabardast|kamaal)"
+)
 _LIKING = re.compile(
-    r"\b(?:(?:look|sound|seem)(?:s|ed|ing)? (?!(?:at|for|into|up)\b)\w+|(?:is|are|seems) (?:nice|good|great|tempting|interesting|cool)|tempting|"
-    r"interesting|i (?:really )?(?:like|love|fancy)|(?:acch?[aei]|achh?[aei]|mast|badhiya|sahi|theek|tasty|yummy) lag\w*(?: (?:raha|rahi|rahe))?|"
-    r"maybe|perhaps|shayad|thinking (?:of|about)|not bad)\b"
+    rf"\b(?:(?:look|sound|seem)(?:s|ed|ing)? (?!(?:at|for|into|up)\b){_VERY}{_GOOD}|(?:look|sound|seem)(?:s|ed|ing)?(?! (?:at|for|into|up)\b)|"
+    rf"(?:is|are|that's|it's) {_VERY}{_GOOD}|(?:i|we)(?:'d)? {_VERY}(?:like|love|fancy|enjoy|adore|prefer)|"
+    rf"{_GOOD} (?:lag\w*|dikh\w*|rahega|rahegi|hoga|hai)(?: (?:raha|rahi|rahe))?(?: hai)?|pasand (?:hai|aay\w*)|not bad|tempting|interesting|"
+    r"maybe|perhaps|shayad|thinking (?:of|about)|(?:i )?(?:might|could)(?: be| go (?:for|with)| have| try| get| take)?|tempted by|"
+    r"would be|leaning towards?)\b"
+)
+# Who it is for and how soon change nothing about what is asked.
+_ASIDE = re.compile(
+    r"\b(?:for (?:me|us|him|her|them|(?:my|our) \w+|today|tonight|lunch|dinner|breakfast|now)|(?:mere|meri|hamare) \w+ ke liye|"
+    r"asap|quickly|fast|jaldi|right away)\b"
+)
+_AGAINST = re.compile(  # "looks too oily", "the first is boring": nobody wants to be asked whether to add that
+    r"\btoo (?!$)\w+|\b(?:boring|bland|awful|gross|bad|meh|dull|disgusting|bekaa?r|bakwas|worse|worst|nah)\b"
 )
 _INSTEAD = re.compile(
-    r"\b(?:instead(?: of (?:that|it|this))?|rather(?: have| take| get)?|(?:[iu]s)?ki jagah|ke badle|swap\w*|replac\w*|"
+    r"\b(?:instead(?: of (?:that|it|this))?|(?:(?<='d )|(?<=would ))rather(?: have| take| get| go (?:for|with))?|"
+    rf"rather (?:have|take|get|(?:the )?(?={_NTH}\b|{_LISTED}\b|\d))|(?:[iu]s)?ki jagah|ke badle|swap\w*|replac\w*|"
     r"exchange|switch|chang(?:e|ing)|bad(?:al|l)\w*)\b"
 )
 _LOOKING = re.compile(
     r"\b(?:show\w*|see|dikh\w*|bata\w*|tell|compare|difference|more about|about|options|others?|else|alag|similar|like)\b"
-)
-_POLITE = re.compile(
-    r"^(?:(?:can|could|may|shall|should) (?:i|we|you) (?:please )?(?:have|get|take|order|add|try|do|send|give)\b)"
 )
 _ASKS = re.compile(
     r"\b(?:what|what's|which|why|how|when|where|who|is|are|does|do you|did|kya|kaun\w*|kon\w*|kyun?|kyon|kitn\w*|kais\w*|kab)\b"
@@ -164,12 +184,17 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
         return None
     asking = raw.rstrip().endswith("?")
     t = _OPENING.sub("", t + " ").strip()
+    if _AGAINST.search(t):
+        return None
     plain = _UNASKED.sub(" ", t)
     unasked, t = plain != t, _WHICHEVER.sub("the", plain)
     instead = bool(_INSTEAD.search(t))
     if not instead and fu.excepts(t):  # "anything but the first one", "not the second"
         return None
-    if not _POLITE.search(t) and (asking or _ASKS.search(_TOLD.sub(" ", _LIKING.sub(" ", t)))):
+    polite = stance.polite(t) and stance.asks(
+        text
+    )  # "could you add the second?" asks for something to be done
+    if not polite and (asking or _ASKS.search(_TOLD.sub(" ", _LIKING.sub(" ", t)))):
         return None  # a question about an option is answered, not acted on
     if instead:
         t = re.sub(
@@ -178,7 +203,8 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             t,
         )
 
-    count, rest, bare = None, f"{t} ", False
+    asks, unsettled = stance.asks(text), stance.hedges(text)
+    count, rest, bare, one = None, f"{t} ", False, _PUT_ONE.search(t)
     for rx in _COUNTS:
         m = rx.search(rest.strip())
         if m:
@@ -256,6 +282,8 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             places, rest, bare_digits = [d - 1 for d in digits], _DIGIT.sub(" ", rest), True
         elif _IT.search(rest):
             that, rest = True, _IT.sub(" ", rest)
+        elif one:  # "go on, put one in"
+            that, count, rest = True, 1, rest.replace(one.group(0), " ")
         elif count is not None:
             that = bare = True
         else:
@@ -267,8 +295,9 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
     takes = bool(_TAKING.search(rest))
     if _LOOKING.search(rest):
         return None
+    unsettled = unsettled or likes and not asks
     left = [w for w in _INSTEAD.sub(" ", _AMONG.sub(" ", _TAKING.sub(" ", rest))).split() if w not in _SMALL]
-    if that and not takes and count is None and not likes:
+    if that and not takes and count is None and not likes and not unsettled:
         whole = bool(
             re.fullmatch(r"\s*(?:that one|this one|wahi(?: wal[aei])?|(?:woh|wo|yeh|ye) wal[aei])\s*", t)
         )
@@ -276,7 +305,12 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             return None  # "that", "it is raining": points at nothing on the list
     if left and bare_digits:  # "3 baje": a number, but not of an option
         return None
-    act: Act = "instead" if instead else "like" if likes and not takes else "take"
+    # A request, or nothing but pointing. What is left over may be anything, so it is no request.
+    stray = bool(left) and any(
+        w not in _SMALL for w in _ASIDE.sub(" ", " ".join(rest.split())).split() if w in left
+    )
+    settled = asks or unasked or not (unsettled or stray) or (count is not None and not unsettled)
+    act: Act = "like" if unsettled and not asks else "instead" if instead else "take" if settled else "like"
     return Choice(
         act,
         tuple(dict.fromkeys(places)),
@@ -288,4 +322,5 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
         listed,
         bare and that,
         whole=not left and not unasked,
+        swap=instead and act == "like",
     )
