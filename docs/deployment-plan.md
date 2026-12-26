@@ -247,21 +247,25 @@ details.
 
 Everything since `42e618e` goes out together: one push, then Railway at once. Not in parts, because the parts were only tested together.
 
-**Why the web app may go first.** The new web app was tested with the live backend, and the live web app with the new backend: no wrong order, cart change or crash
-([both states](phase-7c-report.md#before-a-deployment)). In between, the personal parts are missing and "Order it again" isn't understood yet. So keep that time short.
+**Both at the same time, without changing a setting.** The last builds took about 25 seconds on Vercel and 35 to 40 on Railway. Started together, new and old meet for less than a minute.
+Both mixed states were tested without a wrong order, cart change or crash ([both states](phase-7c-report.md#before-a-deployment)); with the old backend the personal parts are missing.
 
-1. **You:** be ready in Railway before the push. Nothing to change there: no variable, no path, no migration.
-2. **Claude:** secret scan over all commits, note Neon's row counts, then the local `main` as a **branch with a pull request**, so that the four CI jobs run before anything is live. Vercel
-   may build a preview of it, which nobody needs.
-3. **Claude**, when CI is green: `git push origin main`, a plain fast-forward to the commit CI has tested. Vercel puts the web app live in about two minutes.
-4. **You**, right after: Railway → the service → ⌘K → **Deploy Latest Commit**, not "Redeploy". Look at the commit and the path `/startup`. Tell Claude when it is **Active**.
+Vercel can hold a build back ("Auto-assign Custom Production Domains" off, then Promote). We don't need it: its documentation speaks of custom domains and doesn't say
+whether an address like ours, ending in `vercel.app`, waits too, and it would be one more setting to remember.
+
+1. **Claude:** the four CI jobs are green on the release branch `release/7a-7c` ([pull request 2](https://github.com/BarisPrespects-23849/twiggy-genie/pull/2)). Secret scan, Neon's row counts.
+2. **You:** open Railway → the service, and press ⌘K, so that **Deploy Latest Commit** is one click away. No variable, no path, no migration.
+3. **Claude:** `git push origin release/7a-7c:main`, a plain fast-forward to the commit CI has tested; the pull request closes by itself. Not the merge button on GitHub: it makes a new
+   commit that CI hasn't seen. Claude says when the push is through. Vercel starts by itself.
+4. **You**, at once: **Deploy Latest Commit**, not "Redeploy". Look at the commit and the path `/startup`. Tell Claude when it is **Active**.
 5. **Claude:** `/ready` with four `ok`, the role `twiggy_app`, MCP 18 of 18 with both clients, live checks 19 of 19, then in the browser: sign up, order by button, follow the order to its end
    without a reload, "Order again", cancel one, log out, log in as somebody else. All that needs no model. Its temporary accounts are deleted afterwards, and only those.
 6. **Separately approved:** a few messages to the real model. The conversations of 7A.4 and everything of 7B and 7C have never met one.
 7. **You:** ten minutes later look for `500` and `503` in Railway's log.
 
 **If the new backend misbehaves:** Railway → the deployment before (`42e618e`) → Rollback. The database didn't change, saved conversations open in both versions, and the web app may stay. Railway
-keeps the old image for 24 hours; later, Redeploy on that deployment builds it again. **If the web app misbehaves:** Vercel → Instant Rollback. Never go below `06511a4` with the backend.
+keeps the old image for 24 hours; later, Redeploy on that deployment builds it again. **If the web app misbehaves:** Vercel → Instant Rollback; afterwards Vercel puts no new push live until somebody
+promotes a build. Never go below `06511a4` with the backend.
 
 ## Phase 7: test logins and hand-in 🔒
 

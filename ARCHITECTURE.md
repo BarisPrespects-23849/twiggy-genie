@@ -1126,7 +1126,9 @@ Three is a decision, not a finding: once is a memory, twice can be chance, and p
 
 ### Ordering it again
 
-`genie/usual.py` (pure) reads which order is meant: *the usual*, *the last one*, *something like it*, *something new*; whether the person wants it or asks about it; and from which restaurant. As everywhere in Genie, every word has to be explained, else the message goes the normal way. "I usually eat at 9" is no order.
+`genie/usual.py` (pure) reads which order is meant: *the usual*, *the last one*, *something like it*, *something new*; whether the person asks for it to be ordered or only names it; and from which restaurant. As everywhere in Genie, every word has to be explained, else the message goes the normal way. "I usually eat at 9" is no order.
+
+**Named is not ordered.** "Order my usual", "repeat my last order" and "same again please" ask for food. "My usual", "my last order", "last time wala", "the usual place" and "that restaurant again" only name something, and may be a question. For these Genie shows the order, with its status if it is still on its way, and asks "Shall I add it?". The rule recognises requests, not questions: a wording it doesn't know costs one question and never changes a cart. That yes adds and nothing more. Replacing the cart of another restaurant, placing the order, and approving an amount are each a question of their own.
 
 `genie/again.py` then takes the same road as any other order: it reads the dishes from today's menu over MCP, names what is gone and why, says a changed price, and adds. A cart from another restaurant is asked about first; the budget, the ₹2,000 step, the preview and the yes are the usual ones. Asking "what do I normally order?" adds nothing.
 
@@ -1138,7 +1140,7 @@ It only sorts, and only in an open request ("something for dinner"). Dishes of t
 
 ### An order on its way
 
-The brief asks for tracking that is pushed into the chat "(SSE)". What the person sees is that: the step appears in the bar, in the conversation and as a short message, without a reload. **How it travels is different, on purpose.** An order's steps are derived from a schedule, and every answer says when the next one comes (`next_update_at`). So the page asks at that moment: one request a step.
+The brief asks for "live order tracking pushed into the chat (SSE or WebSocket)". We meet that only in part. What the person sees is that: the step appears in the bar, in the conversation and as a short message, without a reload. **How it travels is different, on purpose.** An order's steps are derived from a schedule, and every answer says when the next one comes (`next_update_at`). So the page asks at that moment: one request a step.
 
 | | A stream per page | Ask when the server said (chosen) |
 |---|---|---|

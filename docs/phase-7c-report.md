@@ -33,6 +33,9 @@ Every button only says a sentence to Genie. What follows is the normal way: toda
   delivered orders of 90 days. Below that Genie says so and doesn't guess. Two equally frequent ones: it asks which.
 - **An old order is only a list of dishes.** Price, opening, city, diet, allergies and limits are today's. A dish that fails is named with its
   reason and never swapped silently. A cart from another restaurant is replaced only after a yes.
+- **Named is not ordered** (corrected on 26 December, after the first version of this report). "Order my usual" and "repeat my last order" ask for
+  food. "My usual", "my last order", "last time wala", "the usual place" don't: Genie shows the order, with its status if it is on its way, and asks.
+  The first version put the dishes into the cart. That yes only adds; replacing a cart and placing the order are questions of their own.
 - **History only sorts**, and only in an open request. What was eaten lately and what costs more than usual goes last; one dish of the favourite
   kitchen leads; the rest is something else. Any dish, cuisine or limit in the message switches this off.
 - **The hour** sorts kitchens (breakfast, lunch, snack, dinner). It is our own guess: the menu has no meal times.
@@ -44,7 +47,8 @@ Played with the real server and a scripted model. Whoever is asking had 4 delive
 | The person | Genie (shortened) |
 |---|---|
 | Order my usual | "Your usual is … from …: 3 of your last 4 delivered orders. Added to your cart", then the preview and the question |
-| Wahi jo main hamesha khata hoon | "Aapka usual hai …: pichle 4 delivered orders mein se 3", then the same way |
+| Wahi jo main hamesha khata hoon | "Aapka usual hai …: pichle 4 delivered orders mein se 3", then the question whether to add it |
+| My last order | What it was, when, and its status if it is on its way; then the question whether to add it |
 | What do I normally order? | The answer with the count. Nothing goes into the cart |
 | Pichli baar wala order kar do (another cart is open) | Asks before it replaces the cart |
 | Order my usual under 300 | It costs more, so it isn't added; the closest things under ₹300 |
@@ -66,7 +70,7 @@ Played with the real server and a scripted model. Whoever is asking had 4 delive
 
 | What | Result |
 |---|---|
-| Whole backend suite, real local Postgres and MCP server | 2,560 of 2,560 passed; 91 are new |
+| Whole backend suite, real local Postgres and MCP server | 2,613 of 2,613 passed; 144 are new, 53 of them with the correction |
 | Web app: unit tests, types, lint, production build without sample data | 120 of 120 passed, all clean |
 | Browser tests on the real backend, with accessibility checks | 134 passed, 0 failed, 11 skipped: cases written for the other screen size |
 | Browser tests of the prototype, nine sizes | 311 passed, 0 failed, 157 skipped for the same reason |
@@ -76,9 +80,10 @@ Played with the real server and a scripted model. Whoever is asking had 4 delive
 | Secret scan, all commits | clean |
 
 **The two extra failures, left as they are.** "The usual vibes" now gets "you haven't ordered yet, so I don't know your usual" plus suggestions,
-where the set expects a question. And one check calls ₹368 a price that isn't on the menu: it is the correct total of an order Genie proposed,
-which differs because the hour now changes the order of the dishes. So these sets depend a little on the time of day. We changed neither the sets
-nor the checks.
+where the set expects a question. And one check calls ₹368 a price that isn't on the menu. It is the correct total of 2 × ₹184, which Genie
+quotes because the server refused it for a limit under ₹200; nothing was added. (An earlier version of this report wrongly called it an order Genie
+proposed.) It appears only now because the hour changes the order of the dishes, so these sets depend a little on the time of day. Neither case
+changed a cart. We changed neither the sets nor the checks.
 
 **These are scripted runs. They say nothing about how a real model does.**
 
