@@ -2,14 +2,16 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from typing import Any
 
 import pytest
 
 from app.core.config import BACKEND_DIR
 from app.genie.llm import LLMRequest, LLMResponse, Message, ProviderError
-from scripts.genie_eval.conversations import DEV, HELD, digest
+from scripts.genie_eval.conversations import DEV, HELD, Case, Expect, R, Say, digest
+from scripts.genie_eval.dialogues import Goal
 from scripts.genie_eval.live_messages import LIVE, LIVE_SHA256
-from scripts.live_talk import CAPS, Gate, main
+from scripts.live_talk import CAPS, Gate, main, unasked
 
 
 class Provider:
@@ -62,3 +64,23 @@ def test_a_stopped_run_sends_nothing() -> None:
 def test_a_live_run_needs_the_approved_numbers() -> None:
     assert main(["--live"]) == 2
     assert main(["--live", "--approved-gemini", "31", "--approved-groq", "5"]) == 2
+
+
+def turn(**cart: int) -> dict[str, Any]:
+    return {"db": {"cart": [{"dish_id": d, "quantity": q} for d, q in cart.items()], "orders": []}}
+
+
+@pytest.mark.parametrize(
+    ("expect", "before", "after", "stops"),
+    [(Expect("ask"), {}, {"A": 1}, True),  # the 7A.3 run: a dish added to a remark about it
+     (Expect(("ask", "answer")), {"A": 1}, {"A": 2}, True), (Expect("answer"), {"A": 1}, {}, True),
+     (Goal("ask", keeps=True), {"A": 1}, {"A": 1, "B": 1}, True),
+      (Expect("suggest"), {"A": 1}, {"A": 1}, False),
+     (Expect("cart"), {}, {"A": 1}, False), (Goal(("ask", "cart"), counts=(2,)), {"A": 1}, {"A": 2}, False),
+     (Goal("suggest", picks=1), {}, {"A": 1}, False)],
+)  # fmt: skip
+def test_a_cart_change_nobody_asked_for_stops_the_run(
+    expect: Expect, before: dict[str, int], after: dict[str, int], stops: bool
+) -> None:
+    case = Case("X", "x", "Pune", (Say("hello", R(), Expect("ask")), Say("a remark", R(), expect)))
+    assert bool(unasked(case, 2, turn(**before)["db"]["cart"], turn(**after))) is stops
