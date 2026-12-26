@@ -16,7 +16,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | MCP server | `https://twiggy-genie-production-163af0d8.up.railway.app/mcp` ([get a token](#get-a-test-token-for-graders-and-mcp-clients), [connect a client](#connect-an-mcp-client)) |
 | Running version | `bea19cb` on both hosts since 26 December (Phases 7A to 7C.4), with the language model on since 25 December |
 
-**Not live yet:** order tracking over SSE, voice and weather (Phases 7D.1 to 7D.3), on the local branch `release/7d`. What Genie still gets wrong: [known limitations](#known-limitations-of-genie).
+**Not live yet:** order tracking over SSE, voice and weather (Phases 7D.1 to 7D.3) and the corrections of the [final audit](docs/phase-8a-report.md) (Phase 8A), on the local branch `release/7d`. What Genie still gets wrong: [known limitations](#known-limitations-of-genie).
 
 ## Feature status
 
@@ -717,11 +717,11 @@ Run them: `cd backend && uv run python -m scripts.eval_talk --set dev2 --mode mi
 
 As of 26 December, with Phase 7C.4 and the [correction of whose allergy it is](docs/phase-8a-open-issues.md). The server's own checks (diet, allergens, budget, confirmation id) don't depend on any of this.
 
-- **A companion's allergy holds in one conversation, for one order.** "Ravi gets hives from cashews" is asked about, kept out of this order after a yes, and never saved as yours. Another conversation or an agent over MCP doesn't know it. If a sentence leaves out whose allergy it is ("Ravi here, allergic to peanuts"), Genie can still take it as yours, and says so.
+- **A companion's allergy holds for one order.** "Ravi gets hives from cashews" is asked about. After a yes it stays out of this order in every chat, for the buttons and for an agent over MCP, and is never saved as yours. Until you answer, only that conversation leaves it out. If a sentence leaves out whose allergy it is ("Ravi here, allergic to peanuts"), Genie can still take it as yours, and says so.
 - **Some Hinglish descriptions of an option** aren't understood as a choice: "jo sabse pehle pahunch jaaye uski do plate bhijwa do" brings a new list.
 - **A comparison that also asks for the drawback** ("first or third, and what would I miss?") lists drawbacks and names no choice. New in 7C.4.
 - **Sometimes one question too many:** "same order as last time, except four vada pav" shows the right order and asks before adding it.
-- **Hindi typed in Devanagari is read by the model alone.** Genie's own rules for allergies and for yes and no know English and Hinglish in Latin letters. Speech is written in those letters for that reason; a person who types मूंगफली relies on the model ([open issue](docs/phase-8a-open-issues.md)).
+- **Other Indian scripts are read by the model alone.** Genie's own rules for allergies and for yes and no know English, Hinglish and Hindi in Devanagari. An allergy typed in Tamil or Bengali relies on the model.
 - **Little reserve if Gemini is down.** Groq's free plan reads about 2 new messages a minute and 75 a day, for everybody together. After that Genie works by its rules alone and says so.
 
 ### End-to-end, live run 1 (2026-12-22): the unmodified baseline
@@ -927,7 +927,7 @@ Known limits:
 - A server can't enforce a limit that an agent never passes on.
 - An eval-token user has no log-in, so they can't raise a stated limit until an order is placed.
 - A described allergy could be lost; fixed in Phase 4E.2D.
-- Dish names in Devanagari are not recognised, and new requests need at least one working model.
+- Dish names in Devanagari are not recognised (they are since Phase 8A), and new requests need at least one working model.
 
 ### End-to-end harness, Phase 4E.1 (2026-12-22): dry run, not AI performance
 
@@ -1049,6 +1049,7 @@ We use Claude Code (Claude Opus 5.5 and 5.6) as a pair-programmer. We record wha
 | 2026-12-26 | 7C.3 and 7C.4: ten live messages, and four corrections | Wrote ten new messages, played them with real models against the released code (5 of 10), and looked for the causes. Then corrected counts, allergies told in two sentences, repeated orders with changes, and options that are described, offline. Froze 50 new messages before playing them and played the old code with the same messages. | The team asked why correct model readings were overruled, and wanted the cause corrected, not the sentences. |
 | 2026-12-26 | 7C.5 and 7C.6: a last live check, and the release | Froze ten new messages before Genie's code saw them, tested each stop rule with a wrong expectation, and played them once with Gemini (7 of 10). Replayed the answers through the live version and switched one account between both versions five times. | The team set the stop rules, among them any wrong saved allergy, froze the features after the result, and had the open safety issue written down instead of corrected in a hurry. |
 | 2026-12-26 | Before the release: whose allergy it is | Turned the rule round: the writer has to be recognisable, instead of a list of everybody else. Compared the reading of every message in the tests and scripts before and after, wrote 140 tests that read the saved rows, and played the older message sets with both versions at the same hour. | The team held the release back for this one correction, listed the cases, and ruled out saving somebody else's allergy as well as ignoring it. |
+| 2026-12-26 | 8A: the final audit | Closed the two known safety gaps and found three more faults by trying about 150 sentences of its own and reading the code again: allergy words the profile didn't know, sentences the rules missed, and personal text in error logs. Compared how 4,294 texts are read before and after. | The team froze the features, named the two gaps to close first, and ruled out a migration without a separate decision. |
 | 2026-12-26 | 7D.2 and 7D.3: voice and weather | Built both without a package, a key, a table or a change to the MCP tools. Found that spoken Hindi in Devanagari would have passed by the allergy rules, so it is written in Latin letters, checked against the server's rules with one shared list. Read the weather service's terms before choosing it, and assessed group orders without building them. | The team asked for both with their limits: nothing sent by itself, no sound to our server, weather only in open requests and never before a diet or a limit, and no claim about real microphones from simulated ones. |
 | 2026-12-26 | 7C.4 live, and 7D.1: tracking over SSE | Checked the release in production with temporary accounts, then built the stream, the browser's side of it and the fallback, with tests for log-out, isolation, lost connections and the number of queries. | The team deployed on Railway and checked the commit there. It asked for a real stream instead of our argument against one, with asking kept as the fallback and no new infrastructure. |
 
@@ -1224,6 +1225,11 @@ Mistakes the AI made during Phases 7C.5 and 7C.6:
 
 - Its check for the comparison passed an answer that names no choice. Reading the replies by hand showed it.
 - It first reported that 7C.4 hadn't changed the mistake with other people's allergies. Trying more sentences showed two that had become worse.
+
+Mistakes the AI made and corrected during Phase 8A:
+
+- Until this audit it had called a companion's allergy in one conversation a trade-off, because the cart's own limits outlast an order. The terms were in the database all along, and one query reads them.
+- It had taught the chat "kaju" and "moongphali" on 21 December and never checked whether the profile knows them too.
 
 Mistakes the AI made and corrected during Phases 7D.2 and 7D.3:
 

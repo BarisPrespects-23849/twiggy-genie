@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, thirteenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C.4 are live since 26 December; phase 7 is open. **Next: [the release of Phase 7D](#the-release-of-phase-7d--15-minutes)**, both sides. Every phase marked 🔒 needs its own approval.
+26 December 2026, fourteenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C.4 are live since 26 December; phase 7 is open. **Next: [the release of Phase 7D](#the-release-of-phase-7d--15-minutes)**, both sides. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -245,8 +245,9 @@ details.
 
 ## The release of Phase 7D 🔒 (15 minutes)
 
-Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice) and 7D.3 (weather). The same steps as for 7C.4 below, and five things of its own:
+Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice), 7D.3 (weather) and the corrections of [Phase 8A](phase-8a-report.md). No migration and no new variable. The same steps as for 7C.4 below, and six things of its own:
 
+- **One allergy on three ways in**, without a model: "my son is allergic to peanuts", "yes", then a peanut dish by button and over MCP. Both refuse it, and Preferences shows it under "next order only".
 - **Any order of the two builds is fine.** A new page with the old backend gets a 404 for the stream and asks as before. An old page never uses the stream. A rollback of either side is harmless for the same reason.
 - **Look at Vercel's build.** `maxDuration` of `/bff` is now 300 s (150 before). The Hobby plan allows that with Fluid compute; without it the build fails, and the old version stays online.
 - **Watch one order live to its end**, longer than four minutes. That is what no local test can show: whether Vercel keeps a stream open that long. If it cuts it earlier, the page connects again and asks meanwhile, so the person sees the steps either way.

@@ -108,4 +108,4 @@ Someone else's allergy is ignored only when the user says the food is for them a
 
 - **Needless questions.** If a model invents an allergy, Genie may ask about it. That is deliberate: an unneeded question costs less than a missed allergy.
 - **Word lists.** The rules cover English and Hinglish patterns that people wrote down. New wordings rely on the model, and with no model on the rules alone.
-- **Devanagari** is read only by the model. A reported allergen is accepted if the text has an allergy word or an exclusion, and asked about otherwise.
+- **Devanagari** is read by the same rules, in Latin letters (`hindi.py`, Phase 8A). **Any other script** is read only by the model: a reported allergen is asked about.

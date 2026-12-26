@@ -67,7 +67,7 @@ data: {"v":1,"type":"stream.end","data":{"reason":"nothing_on_the_way"}}
 | `DELETE /api/conversations/{id}` | Deletes it, with any pending confirmation | `204` |
 | `POST /api/conversations/{id}/messages` | Sends a message; the response **is** the turn's event stream | `200` SSE, header `X-Turn-Id` |
 | `GET /api/conversations/{id}/events?after=<seq>` | Events after `seq` (or `Last-Event-ID`), then live until the running turn ends | `200` SSE |
-| `GET /api/chat/restrictions` | Allergens and diet stated in any chat | `200` |
+| `GET /api/chat/restrictions` | Allergens and diet stated in any chat. `this_order`: what is left out for somebody who eats with the person, until they order (since 8A). `DELETE` ends it too, by the same `allergen` | `200` |
 | `DELETE /api/chat/restrictions?allergen=…&diet=true&all=true` | Ends the named ones in every conversation and in the cart. Each part is independent; spending, delivery-time and spice limits are never touched. Name at least one (`422 NOTHING_TO_RELEASE`) | `200` `{allergens, diet}` (what remains) |
 
 `ConversationOut`:

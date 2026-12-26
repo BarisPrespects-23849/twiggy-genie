@@ -719,7 +719,7 @@ Phase 4B built the parts that the Phase 4C orchestrator (next section) drives. A
   - **Quoted text is never acted on, only asked about.** Hedges ("might be allergic"), concern ("careful with nuts"), ingredient questions ("does it have egg?"), an allergy with no ingredient, and conflicts all produce exactly one clarifying question. Where an ingredient is named, it is also kept as a restriction.
   - **`merge()`** is a union of profile, earlier session restrictions, the model's terms and the rules' terms. Nothing in force is ever dropped. Terms not in the profile go to `search_restaurants.exclude_allergens`.
   - **The server stays authoritative:** output terms are words the server's normaliser accepts, and a test checks every vocabulary entry against `app.domain.normalize`. Enforcement stays in the MCP services; this module only decides what Genie passes on.
-  - **Limitation:** Devanagari script is not recognised; the model's extraction covers it.
+  - **Devanagari** is read in Latin letters since Phase 8A ([how](#whose-allergy-it-is)). Other scripts are read by the model alone.
 - **Thought signatures:** Gemini 3 rejects a function call in the history without the signature returned by the model's own response (measured: HTTP 400 in benchmark run 2). The registry marks these models, and `validate()` refuses such a request before it is sent. Gemma is not marked, because this is not documented for it.
 
 **Run 1 of the benchmark (2026-12-21)** spent 22 of its 30 requests on Google's 503 and 504 capacity errors. Retrying the overloaded model was the wrong response when the request budget is shared. **The Phase 4C policy should therefore fail over** to the alternative model, or degrade gracefully, on `unavailable`, and retry the same model at most once. Results and root causes are in `evals/results/2026-12-21-model-bench-phase4b-run1.md`. Run 2 used no retries; all 15 requests were answered, and 13 of the 15 planned cases were scored and passed, but the Lemon Rice tool case (T1) is unmeasured because of the signature defect above (`…-run2.md`).
@@ -897,7 +897,7 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 - **Reply ids are optional** in the engine unless `strict_replies=True`. The web chat API (4D) always runs strict.
 - **Server summaries are English and sometimes technical** ("Relaxing one preference would help: maximum price (15 match)…"), also inside Hinglish replies.
 - **With every model down**, only the deterministic actions work; a new dish request cannot be understood.
-- Devanagari is not recognised by the deterministic safety layer.
+- Devanagari is recognised since Phase 8A; other Indian scripts are not.
 - "no egg fried rice" may over-tighten (egg becomes a restriction), which is the safe direction.
 - An explicit "cancel my order" runs directly (the server allows it only before preparation); a cancellation inferred by the model asks first.
 - Conversations persist in Postgres since Phase 4D (below), with secrets stored apart.
@@ -1136,13 +1136,22 @@ Now the **writer** has to be recognisable (`whose.py`, pure): "I", "my throat", 
 | | Kept out of searches and the summary | Saved for the person |
 |---|---|---|
 | Their own allergy | yes | yes: every conversation, the cart, `/mcp` |
-| Somebody else's, or unclear | yes, and one question | no |
-| … after a yes | yes, until this order is placed | no |
+| Somebody else's, or unclear | yes, in this conversation, and one question | no |
+| … after a yes | yes, on every way to the cart, until the order is placed | no |
 | Somebody who isn't eating | no, and Genie says so | no |
 
 `Conversation.theirs` marks which held foods are about somebody else. They also stay in `unconfirmed`, which older versions read, so a rollback still leaves them out.
 
-**Trade-off.** A companion's allergy is Genie's to watch, in this conversation. The server's cart doesn't know it, because its limits outlast an order and only the signed-in person may lift them. Every order placed in this conversation is checked. A dish the person orders in *another* conversation, or an agent over `/mcp`, is not. For an allergy that must hold everywhere the person adds it in the preferences. An own allergy in unusual words costs one question.
+**How it binds the whole server (Phase 8A).** `load_shopper()` also reads what is confirmed (`theirs`, true) in any of the person's conversations, in the same query. So search, menus, the cart, the preview, the order and `/mcp` refuse the dish, whoever asks. The parts:
+
+- **Within a turn:** Genie tells its host before every tool call what is left out now (`_share` in `agent.py`, `keep_for_others` in `services/conversations.py`). A "peanuts are fine after all, one lemon rice" works in one message.
+- **Other chats** take it over at their next message and say so once.
+- **It ends** in the transaction of the next `place_order`, from any client: exactly the terms this order was checked for. Or the person takes it back in the chat or in Preferences (`DELETE /api/chat/restrictions?allergen=…`).
+- **Never the person's own:** it is in no profile, no `chat_restrictions` and no cart limit, and `get_profile` doesn't show it.
+
+**Trade-offs.** A column on the cart would be the textbook place. It needs a migration, and the terms were already stored. Deleting the only conversation that knows a term ends it. A question nobody answered binds only its own conversation. An own allergy in unusual words costs one question.
+
+**Hindi script (Phase 8A).** A turn begins by writing Devanagari in Latin letters (`hindi.py`): "मुझे मूंगफली से एलर्जी है" is read as "mujhe moongphali se allergy hai". All rules (allergies, yes and no, limits, counts) stay as they are, and the model gets the message as it was written. The web app does the same for speech; a test compares the tables of both sides.
 
 ## What a person ordered before, and an order on its way (Phase 7C)
 
@@ -1237,7 +1246,7 @@ Genie's reply → spoken.ts (what may be said, and how) → speak.ts → a voice
 - **Nothing is sent by itself.** While the microphone is open Send is off and Enter only ends the recording. A spoken "yes" is a word in a box. It answers the question that was on screen when the microphone was pressed; if another one came since, the message is held back once, like a typed one.
 - **What is heard is not the draft yet.** It stands behind it. Stop, or typing, keeps it; Cancel, Escape, another conversation or the log-out drops it, and the draft is as it was.
 - **One recording is one closure** (`listen.ts`). When it is over, whatever the browser still reports for it reaches nobody. It ends after a pause, after 10 seconds without a word, after a minute, or when the tab is hidden.
-- **Hindi is written in Latin letters** (`roman.ts`). Browsers return Devanagari, which Genie's rules for allergies and consent don't read: "मुझे मूंगफली से एलर्जी है" would have depended on the model alone. It becomes "mujhe moongphali se allergy hai", visible and correctable. One list of sentences (`tests/fixtures/spoken_hindi.json`) is checked on both sides: the web app writes them so, and the server's rules find the allergen, the yes and the no.
+- **Hindi is written in Latin letters** (`roman.ts`). Browsers return Devanagari, which Genie's rules for allergies and consent didn't read at the time (they do since Phase 8A). "मुझे मूंगफली से एलर्जी है" becomes "mujhe moongphali se allergy hai", visible and correctable. One list of sentences (`tests/fixtures/spoken_hindi.json`) is checked on both sides: the web app writes them so, and the server's rules find the allergen, the yes and the no.
 - **What is read aloud** is the reply, with prices, amounts and times as words. Steps, links, ids and the street of the address are left out: others may be listening. Never by itself, and the microphone silences it first.
 - **Only voices of the device** are used for reading, because others send the text to a server. For recognition there is no such choice: the browser may use its maker's service. The message box says so before the first use, and only then asks for the microphone.
 
@@ -1245,7 +1254,7 @@ Genie's reply → spoken.ts (what may be said, and how) → speak.ts → a voice
 |---|---|
 | A speech API of our own (Whisper, Google) | a key, costs, and sound on our server |
 | Sending after a pause | a misheard "yes" could place an order |
-| Teaching the server's rules Devanagari | the better answer for typed Hindi too, but a change to the safety layer the day before the deadline ([open issue](docs/phase-8a-open-issues.md)) |
+| Teaching the server's rules Devanagari | left for the audit, and done there ([how](#whose-allergy-it-is)). Speech is still written in Latin letters, because the person sees it before sending |
 
 **Limits.** Firefox has no recogniser: there the button doesn't appear. Browsers other than Chrome, Edge and Safari may show it without a service behind it; then the box says so. Our tests use a stand-in for the recogniser. They prove what the app does with its events, not what a browser understands.
 

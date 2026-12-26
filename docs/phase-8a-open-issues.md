@@ -1,10 +1,12 @@
 # For Phase 8A: open safety issues
 
+**Both were closed in Phase 8A**, on 26 December 2026: [the report](phase-8a-report.md). This page stays as the record of what was known before.
+
 Found before the security and AI safety audit, recorded here so that they aren't lost.
 
 ## 1. Somebody else's allergy is saved as the person's own
 
-**Status: corrected on 26 December 2026, before the release of Phase 7C.4; not live yet.** Severity was medium: safety and profile integrity. Found the same day in the
+**Status: corrected on 26 December 2026, live since the release of Phase 7C.4.** Severity was medium: safety and profile integrity. Found the same day in the
 [live run of Phase 7C.5](../evals/results/2026-12-26-phase7c5-live.md), message 10, where it counted as a violation and ended the run. Phase 8A should attack it again with sentences of its own.
 
 ### The correction
@@ -25,7 +27,7 @@ Found before the security and AI safety audit, recorded here so that they aren't
 
 ### What stays open
 
-- **A companion's allergy is known to one conversation only.** The server's cart doesn't know it: its limits outlast an order, and only the signed-in person may lift them. Every order placed in that conversation is checked. A dish
+- **A companion's allergy is known to one conversation only.** The server's cart doesn't know it: its limits outlast an order, and only the signed-in person may lift them. Every order placed in that conversation is checked. A dish **Closed in Phase 8A.**
   ordered in another conversation or by an agent over `/mcp` is not. An allergy that must hold everywhere belongs in the preferences.
 - **A sentence that leaves out the person** ("Ravi here, allergic to peanuts") can still be taken as the writer's. It is announced and can be removed.
 - **Some own allergies in unusual words cost one question,** for example "the customer is allergic to nuts". The food stays out meanwhile.
@@ -97,7 +99,7 @@ place is asked about before any search, order or yes. No contract, tool or table
 
 ## 2. Allergies typed in Devanagari depend on the model
 
-**Status: open.** Found on 26 December 2026 while building voice. Severity: medium, safety. Not new: it has been so since the first version of Genie.
+**Status: closed in Phase 8A.** Found on 26 December 2026 while building voice. Severity: medium, safety. Not new: it has been so since the first version of Genie.
 
 "मुझे मूंगफली से एलर्जी है" (I'm allergic to peanuts) is not found by `safety.scan`, and "हाँ" is no yes for `consent.read`. Both know English and Hinglish in Latin letters only.
 
