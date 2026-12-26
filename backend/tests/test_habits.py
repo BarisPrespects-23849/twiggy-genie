@@ -200,6 +200,14 @@ def test_a_refusal_is_no_mention() -> None:
     assert usual.mentions("don't order my usual") is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["the same place, but without onions", "same restaurant, but a dessert", "usi jagah se kuch meetha"],
+)
+def test_the_same_place_with_a_wish_is_the_one_they_talk_about(text: str) -> None:
+    assert usual.read(text) is None and usual.mentions(text) is None
+
+
 def test_the_words_are_no_dish() -> None:
     assert all(usual.named(x) for x in ("usual", "my usual", "last order", "the usual order"))
     assert not any(usual.named(x) for x in ("masala dosa", "regular dosa", "biryani"))

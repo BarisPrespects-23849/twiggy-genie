@@ -245,3 +245,19 @@ async def test_an_approval_for_the_amount_is_not_given_by_a_yes_to_something_els
         for words, placed in (("checkout", 3), ("yes", 3), ("yes", 4)):  # summary and amount, asked again
             await chat.say(words)
             assert len(order_rows(engine)) == placed
+
+
+@pytest.mark.parametrize("words", ["that restaurant again", "the same place, but a dessert"])
+async def test_that_restaurant_is_the_one_just_shown_and_not_the_last_order(
+    server: Server, clock: ManualClock, switch: Switch, engine: Engine, words: str
+) -> None:
+    async with user(server, default_budget=2000) as u:
+        had(server, clock, u, USUAL, 9, 7, 5)
+        shown = I(intent="browse", restaurant_name="Chaat House 49")
+        switch.brain = Brain({"what does Chaat House 49 have": shown, words: I(intent="browse")})
+        chat = Chat(u)
+        await chat.say("what does Chaat House 49 have")
+        reply, ev = await chat.say(words)
+        assert "last order" not in reply.lower() and "your usual" not in reply.lower()
+        assert "add_to_cart" not in tools(ev)
+        assert cart_rows(engine) == {} and len(order_rows(engine)) == 3

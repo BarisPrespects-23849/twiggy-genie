@@ -223,7 +223,9 @@ def mentions(text: str) -> Recall | None:
     found = _read(text)
     if found is None or found[0].what == "new" or _REFUSED.search(normalise(text)):
         return None
-    return Recall(found[0].what, False, found[0].place, found[0].like)
+    if found[0].at and found[0].what == "last":  # "same place, but no onions": the place they talk about
+        return None
+    return Recall(found[0].what, False, found[0].place, found[0].like, found[0].at)
 
 
 def named(dish: str) -> bool:
