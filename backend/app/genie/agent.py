@@ -577,6 +577,10 @@ class _Turn:
     # how to choose the dish again, once, if the cart turns out to have moved
     again: Callable[[], Awaitable[str]] | None = None
     chose_again: bool = False
+    looked_up: dict[str | None, Any] = field(default_factory=dict)  # those orders, by restaurant asked for
+    but: str = ""  # the message in which an earlier order is to be different (usual.changes reads it)
+    same: str = ""  # that message without the changes
+    changed: list[str] = field(default_factory=list)  # the dishes they are about
     facts: dict[str, Dish] = field(default_factory=dict)  # every dish a search returned in this turn
     kitchens: list[str] = field(default_factory=list)  # where the model would look for something similar
     capped: bool = False  # this message set or tightened the spending limit
@@ -808,6 +812,9 @@ class Genie(Talk, Picking, Again):
             if self._apply_diet(t, None, []):
                 await self._restrictions_changed(t)
             return await self._after_restriction(t)
+        reply = await self._same_but(t, [f.evidence for f in rules.findings])
+        if reply is not None:
+            return reply
         reply = await self._turned_down(t, {*rules.exclude, *rules.ask, *t.added, *conv.restrictions})
         if reply is not None:
             return reply
@@ -1261,6 +1268,8 @@ class Genie(Talk, Picking, Again):
             await t.em.emit("notice", "The pending question was dropped.", check="action_dropped")
             if reading == "amend":
                 t.text = rest
+            if a.kind == "partial_order" and "lines" in a.data:
+                return await self._lines_but(t, a.data["lines"], agreed=reading == "amend")
             return None
         if reading == "no":
             conv.action, conv.phase = None, "idle"
@@ -2101,8 +2110,10 @@ class Genie(Talk, Picking, Again):
         ):
             return await self._after_restriction(t)  # "actually I'm Jain": show what it means for the cart
 
-        said = usual.mentions(t.said) if t.past is not None else None
-        if said is not None and all(usual.named(i.dish) for i in intent.items):
+        said = usual.mentions(t.same or t.said) if t.past is not None else None
+        if said is not None and all(
+            usual.named(i.dish) or any(refs.mentioned_in(i.dish, n) for n in t.changed) for i in intent.items
+        ):
             reply = await self._past_order(t, said)  # shown, and asked about: never added from half a reading
             if reply is not None:
                 return reply

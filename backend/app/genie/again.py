@@ -10,7 +10,8 @@ limits, the question before another cart is replaced, the summary, the approvals
 Nothing said here is kept for a model: `_Turn.hidden` replaces these sentences in what later prompts may
 quote."""
 
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ from app.genie import leaveout, suggest, usual
 from app.genie import references as refs
 from app.genie.extraction import Intent
 from app.genie.phrases import rupees
+from app.genie.safety import foods_named
 from app.genie.state import Conversation, Option
 from app.genie.suggest import Dish
 
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
     from app.genie.agent import Genie, _Turn
 
 IST = timezone(timedelta(hours=5, minutes=30))
+MOST = 20  # of one dish, as the cart allows
 OFTEN = 3  # as in domain/habits.py; only said here, never counted
 Basket = dict[str, Any]
 
@@ -58,15 +61,73 @@ class Again:
         """The facts, or None: this host keeps no orders, or they could not be read."""
         if t.past is None:
             return None
+        if place in t.looked_up:
+            return t.looked_up[place]  # type: ignore[no-any-return]
         try:
             facts = await t.past(place)
         except Exception:  # noqa: BLE001 - suggestions work without them, and an order says so itself
             return None
+        t.looked_up[place] = facts
         n = facts["delivered"]
         if facts["last"] is not None:
             what = "Looked at your past orders." if n else "Looked at your last order."
             await t.em.emit("notice", what, check="past_orders", delivered=n)
         return facts
+
+    async def _same_but(self: "Genie", t: "_Turn", restricted: list[str]) -> str | None:  # type: ignore[misc]
+        """ "Repeat my last order, but without the rice": an earlier order with something different. The names
+        of its dishes say which words are changes, so it is looked up before the message is read. None: it
+        asks for no change, or for more than that. `restricted`: words the safety rules have dealt with."""
+        said = t.said
+        for words in restricted:
+            said = re.sub(re.escape(words), " ", said, flags=re.IGNORECASE)
+        about = usual.which(said) if usual.altered(t.said) else None
+        if about is None or about.what not in ("last", "usual") or about.at:
+            return None
+        facts = await self._recall(t, about.place)
+        if facts is None or facts["last"] is None:
+            return None
+        meant = (
+            [facts["last"]] if about.what == "last" else facts["usual"] or facts["dish"] or [facts["last"]]
+        )
+        names = list(dict.fromkeys(x["name"] for b in meant for x in b["items"]))
+        found = usual.changes(said, names, self._unwanted(t))
+        read = usual.read(found.rest) if found or restricted else None
+        if found:
+            t.but, t.same = said, found.rest
+            t.changed = [refs.base_name(n) for n in names if found.touches(n)]
+        if read is None or read.what not in ("last", "usual") or read.at:
+            return None  # it says more than that: the model reads it, and the order is only shown
+        return await self._past_order(t, read)
+
+    @staticmethod
+    def _unwanted(t: "_Turn") -> Callable[[str], bool]:
+        """Whether a word names a food whose absence from an order can be told from the names of its dishes."""  # noqa: E501
+        safe = {*t.conv.restrictions, *t.conv.unconfirmed, *t.added}
+
+        def known(word: str) -> bool:
+            food = leaveout.food(word)
+            return bool(food) and not leaveout.hidden(food) and not foods_named(food) & safe
+
+        return known
+
+    async def _lines_but(self: "Genie", t: "_Turn", lines: list[Any], agreed: bool) -> str | None:  # type: ignore[misc]
+        """The answer to "shall I add these?" is another number, or one dish less. With a yes in it they are
+        added like that; without one the question is asked again."""
+        names = [x[2] for x in lines]
+        found = usual.changes(t.said, names, self._unwanted(t))
+        if not found or found.unknown or t.text.rstrip().endswith("?") or not usual.only_changes(found.rest):
+            return None
+        left = [[d, n, name, p] for d, q, name, p in lines if (n := found.quantity(name, q))]
+        if not left or any(x[1] > MOST for x in left):
+            return None
+        self._decide(t, "lines_changed")
+        rid = self._home_of(t.conv, left)
+        if agreed:
+            return await self._order_lines(t, left, rid)
+        what, total = self._lines_text(t.conv, left), rupees(sum(q * p for _, q, _, p in left))
+        question = self._say(t.conv, "add_these", what=what, price=total)
+        return await self._ask_action(t, "partial_order", {"lines": left}, question)
 
     async def _past_order(self: "Genie", t: "_Turn", r: usual.Recall) -> str | None:  # type: ignore[misc]
         """A message about an earlier order. None: nobody can look it up here."""
@@ -139,7 +200,7 @@ class Again:
         lines = "; ".join(
             self._say(conv, "past_line", i=i, **self._named(conv, b)) for i, b in enumerate(baskets, 1)
         )
-        conv.usuals = {"baskets": baskets, "wanted": wanted, "turn": conv.turn}
+        conv.usuals = {"baskets": baskets, "wanted": wanted, "turn": conv.turn, "but": t.but}
         reply = await self._ask(
             t, self._say(conv, "which_usual", times=baskets[0]["times"], lines=lines), "which_usual"
         )
@@ -164,6 +225,7 @@ class Again:
         if i is None:
             return None
         t.hidden = "(about an earlier order)"
+        t.but = asked.get("but", "")
         return await self._offer_again(t, baskets[i], "", asked["wanted"])
 
     # ---------------------------------------------------------------- one earlier order, as of today
@@ -173,6 +235,24 @@ class Again:
         left out in silence."""
         conv = t.conv
         items, rid = b["items"], b["restaurant_id"]
+        changed: list[str] = []
+        if t.but:
+            found = usual.changes(t.but, [x["name"] for x in items], self._unwanted(t))
+            if found.unknown:
+                changed.append(self._say(conv, "past_not_in_it", names=self._and(conv, found.unknown)))
+            off = [x["name"] for x in items if not found.quantity(x["name"], x["quantity"])]
+            if off and len(off) == len(items):  # nothing of it is left: that is no order
+                t.notes += [intro] if intro else []
+                return await self._ask(t, self._say(conv, "past_all_off"), "nothing_left")
+            if off and not all(leaveout.shows(n, t.turned_down.foods) for n in off):  # else: said already
+                changed.append(self._say(conv, "past_left_out", names=self._and(conv, off)))
+            items = [{**x, "quantity": found.quantity(x["name"], x["quantity"])} for x in items]
+            items = [x for x in items if x["quantity"]]
+            much = [x["name"] for x in items if x["quantity"] > MOST]
+            if much:
+                return await self._ask(
+                    t, self._say(conv, "past_too_many", names=self._and(conv, much), most=MOST), "too_many"
+                )
         self._seen_restaurant(conv, rid)  # their own order named it: its menu may be read
         then = [
             Option(i, x["dish_id"], x["name"], x["price_then"], rid, b["restaurant_name"], None, 0)
@@ -190,7 +270,7 @@ class Again:
             for x in items
             if x["dish_id"] in price
         ]
-        said = [intro] if intro else []
+        said = [*([intro] if intro else []), *changed]
         without = [
             x["name"] for x in items if x["dish_id"] not in price and leaveout.shows(x["name"], conv.left_out)
         ]

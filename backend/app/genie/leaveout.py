@@ -117,6 +117,11 @@ def _one(word: str) -> str:
     return _CALLED.get(known, known) if known else ""
 
 
+def food(word: str) -> str:
+    """The food this word names, or ""."""
+    return _one(word)
+
+
 def _foods_from(text: str) -> tuple[list[str], int]:
     """The foods at the start of `text` ("paneer tikka, rice or noodles please"), and where they end."""
     out: list[str] = []

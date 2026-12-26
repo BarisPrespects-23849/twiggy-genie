@@ -344,6 +344,16 @@ PHRASES: dict[str, tuple[str, str]] = {
     "past_gone": ("I can't order {names} for you now. {why}", "{names} abhi order nahi ho sakta. {why}"),
     "past_gone_limit": ("It's over the limits you set.", "Yeh aapki limit se bahar hai."),
     "past_left_out": ("Without {names}, as you asked.", "{names} ke bina, jaisa aapne kaha."),
+    "past_not_in_it": ("There was no {names} in it anyway.", "Usme {names} tha hi nahi."),
+    "past_all_off": (
+        "Without that, nothing of this order is left. What would you like instead?",
+        "Uske bina is order mein kuch nahi bachta. Uski jagah kya chahiye?",
+    ),
+    "past_too_many": (
+        "I can add at most {most} of one dish. How many {names} would you like?",
+        "Ek dish ke zyada se zyada {most} daal sakta hoon. {names} kitne chahiye?",
+    ),
+    "add_these": ("Then {what} (₹{price}). Shall I add that to your cart?", "Toh {what} (₹{price}). Cart mein daal doon?"),
     "past_near": ("The closest I found", "Sabse milta-julta"),
     "past_rest": ("Shall I add the rest, {what} (₹{price}), to your cart?", "Baaki, {what} (₹{price}), cart mein daal doon?"),
     "past_same_price": ("Prices are the same as then.", "Daam wahi hain."),
