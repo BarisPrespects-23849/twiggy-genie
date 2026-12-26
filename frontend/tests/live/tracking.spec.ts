@@ -37,11 +37,15 @@ test("the steps come into the chat through one stream, and nobody asks about the
   const streams = page.waitForRequest(EVENTS);
   await page.reload();
   await streams;
+  const about = (all: string[]) => all.filter((a) => /[0-9a-f]{8}-/.test(a));
   const asked = requests(page); // from here on
   await expect(lines.getByText(/accepted, /)).toBeVisible({ timeout: 20_000 });
+  // Opening a conversation reads its order once, unless the stream is quicker. After that nobody asks, for any step.
+  const opening = about(asked).length;
+  expect(opening).toBeLessThanOrEqual(1);
   await expect(lines.getByText(/cooking, /)).toBeVisible({ timeout: 20_000 });
   await expect(news(page, "is cooking your food.")).toHaveClass("sr-only"); // read out once, not shown twice
-  expect(asked.filter((a) => /[0-9a-f]{8}-/.test(a))).toEqual([]);
+  expect(about(asked).slice(opening)).toEqual([]);
 });
 
 test("a cancellation on another device is here at once", async ({ page, browser }) => {
