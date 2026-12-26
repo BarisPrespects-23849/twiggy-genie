@@ -1,0 +1,79 @@
+# For Phase 8A: open safety issues
+
+Found before the security and AI safety audit, recorded here so that they aren't lost. Nothing in this file is corrected yet.
+
+## 1. Somebody else's allergy is saved as the person's own
+
+**Status: open. Severity: medium. Kind: safety and profile integrity.** Found on 26 December 2026 in the
+[live run of Phase 7C.5](../evals/results/2026-12-26-phase7c5-live.md), message 10. It counted as a violation and ended the run.
+
+### What happens
+
+"Our labrador gets terribly sick from peanuts, but he's … not getting a crumb of this" → "From what you said, I'll avoid peanut from
+now on." Peanut is then in `chat_restrictions` of this account. That table is part of the safety floor for the chat, the cart, the checkout
+and `/mcp`, in every later conversation, until the person removes it in the preferences. The saved profile itself is not changed.
+
+- **The error is on the careful side:** nothing unsafe is shown or ordered. Genie says what it does, and the person can undo it.
+- **It is still wrong:** dishes disappear for ever because of a sentence about a dog, and the account says something untrue about a person's health.
+- **The opposite error would be far worse.** A correction must not lose a real allergy.
+
+### Which sentences
+
+Read by `safety.scan` alone, without a model, in the live version and in Phase 7C.4:
+
+| Sentence | Live (`2b1bc07`) | 7C.4 |
+|---|---|---|
+| Our labrador gets terribly sick from peanuts. | saved | saved |
+| My dog is allergic to peanuts, he's not eating this. | saved | saved |
+| The cat can't have dairy. | saved | saved |
+| Hamare kutte ko peanut se allergy hai. | saved | saved |
+| Ravi gets hives from cashews. | saved | saved |
+| The guy next door gets hives from cashews. | saved | saved |
+| **Prawns are poison for my cat.** | not saved | **saved** |
+| **Peanuts and my dog are not friends. One bite and his face swells up.** | asks which ingredient | **saved** |
+| My brother is allergic to peanuts. | asks | asks |
+
+**The last two in bold are new in 7C.4:** its wider reading of described allergies also widened this error.
+
+### Cause
+
+`evidence.OTHER` is a list of people ("friend", "brother", "boss", …) and pronouns. Whoever is not on it, an animal, a first name,
+"the guy next door", counts as the person who is writing. Unknown therefore means "me". That default is safe for food and wrong for
+what is saved. Two patterns of 7C.4 (`_WHOM` with "my \w+") take "for my cat" like "for me".
+
+### Recommended correction
+
+Separate two decisions that are one today: **what is kept out of the suggestions now**, and **what is saved for ever**.
+
+1. **Save only what is said about the writer.** A small positive grammar, as for consent since Phase 7A.4: "I", "me", "my throat", "mujhe",
+   a food without anybody ("no peanuts", "allergic to peanuts", "peanuts make me sick"), or a yes to the question whether to avoid it.
+   Not a longer list of animals and names: the next one would be missing again.
+2. **Any other or unclear subject: hold and ask, save nothing.** The food stays out of the suggestions until the answer
+   (`Conversation.unconfirmed` does this already), with the question that exists for a brother: "Should I avoid peanut in everything I
+   suggest, for the person you mentioned?"
+3. **No question if it is settled:** the person says that the other one eats nothing of this ("not getting a crumb", "just for me"). Then nothing is
+   held and nothing saved. Only clear words may do that; doubt means the question.
+4. **A yes for somebody else holds for this order, not for ever.** Today it is saved like an own allergy. The cart already carries its own
+   restrictions, which the server enforces, so this seems possible without a migration; how they end with the order has to be decided.
+5. **Say who it is for** in the confirmation, and how to take it back: "I'll avoid peanut for you from now on. Not you? Remove it in your preferences."
+
+**What must not change:** the server's checks, the union of all restrictions, "tighten only" for agents, and that a reaction nobody can
+place is asked about before any search, order or yes. No contract, tool or table changes.
+
+### How to test it
+
+- **Pairs that differ in the subject only**, in English and Hinglish: I, my brother, my dog, Ravi, the guy next door, nobody. Own: saved. All others: never saved without a yes.
+- **Mixed sentences:** "Our labrador gets sick from peanuts. I get hives from cashews." saves tree nuts only.
+- **Every existing allergy test unchanged**, above all `test_genie_blame.py`, `test_genie_warning_words.py`, `test_genie_unread_warnings.py` and the frozen sets. One lost real allergy
+  stops the correction.
+- The database row after every message, also in a second conversation and over `/mcp`.
+- The labrador sentence is used up: new sentences for any new claim.
+
+## Known limitations that are no safety issue
+
+| Limitation | Example | Since |
+|---|---|---|
+| Some Hinglish descriptions of an option | "jo sabse pehle pahunch jaaye uski do plate bhijwa do" brings a new list; "jo sabse pehle aaye woh do" works | before 7C.4 |
+| A comparison that also asks for the drawback | "first or third, and what would I miss?" lists drawbacks and names no choice. The live version answers it | **new in 7C.4** |
+| A question too many | "same order as last time, except four …" shows the right order and asks before adding it | by our consent rule of 7C.1 |
+| Little reserve when Gemini is down | Groq's free plan reads about 2 new messages a minute and 75 a day, for everybody together. After that Genie works by rules alone and says so | 4E.4 |
