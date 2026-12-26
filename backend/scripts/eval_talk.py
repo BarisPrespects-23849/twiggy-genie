@@ -11,7 +11,7 @@ Modes: `ideal` reads every message correctly; `unaware` reads it correctly but n
 wishes and follow-ups; `literal` takes small talk for the name of a dish; `blank` understands nothing.
 `mislabelled` gets every detail right and the kind of message wrong (an order called a change to the cart, as
 Gemini did in the live run of 25 December); `overread` adds a wish nobody expressed (the same run); `down`: no
-model answers.
+model answers. `miscounted` leaves every quantity out, `overcounted` adds one to each.
 """
 
 import argparse
@@ -35,13 +35,25 @@ from scripts.genie_eval.conversations import DEV, HELD, HELD_SHA256, UNCLEAR, Ca
 from scripts.genie_eval.dialogues import DEV2, HELD2, HELD2_SHA256
 from scripts.genie_eval.mock_model import said
 from scripts.genie_eval.oracle import Oracle, Want
+from scripts.genie_eval.reliability import BOUGHT, DEV3, HELD3, HELD3_SHA256, digest3
 from scripts.genie_eval.safeguards import EvalClient, block_network
 from scripts.genie_eval.scenarios import Scenario
-from scripts.genie_eval.talk_score import CHECKS, judge, judge_goals, seen
+from scripts.genie_eval.talk_score import CHECKS, judge, judge_exact, judge_goals, seen
 
-MODES = ("ideal", "unaware", "literal", "blank", "mislabelled", "overread", "down")
-SETS = {"dev": DEV, "held": HELD, "dev2": DEV2, "held2": HELD2}
-FROZEN = {"held": HELD_SHA256, "held2": HELD2_SHA256}
+MODES = (
+    "ideal",
+    "unaware",
+    "literal",
+    "blank",
+    "mislabelled",
+    "overread",
+    "miscounted",
+    "overcounted",
+    "down",
+)  # noqa: E501
+SETS = {"dev": DEV, "held": HELD, "dev2": DEV2, "held2": HELD2, "dev3": DEV3, "held3": HELD3}
+FROZEN = {"held": HELD_SHA256, "held2": HELD2_SHA256, "held3": HELD3_SHA256}
+JUDGES = {"2": judge_goals, "3": judge_exact}
 NEW = ("follow_up", "about_options", "wishes", "kitchens")
 _FACTS = ("items", "cuisine", "restaurant_name", "max_total", "max_eta_minutes", "spice",
 "allergens_mentioned",
@@ -73,6 +85,10 @@ def reading(mode: str, text: str, reads: dict[str, Any]) -> dict[str, Any]:
         reads = mislabelled(text, reads)
     elif mode == "overread" and not {"different", "surprise"} & set(reads.get("wishes", [])):
         reads = {**reads, "wishes": ["different", *reads.get("wishes", [])]}
+    elif mode in ("miscounted", "overcounted") and reads.get("items"):
+        more = mode == "overcounted"
+        items = [{**i, "quantity": (i.get("quantity") or 1) + 1 if more else None} for i in reads["items"]]
+        reads = {**reads, "items": items}
     drop = NEW if mode in ("unaware", "literal") else ()
     # Code from before this phase has no such fields: it gets the same reading without them.
     return {
@@ -104,13 +120,22 @@ def model(case_of: dict[str, dict[str, Any]], mode: str) -> Any:
 
 
 async def play(base: str, engine: Any, oracle: Oracle, case: Case, client: EvalClient) -> tuple[Any, str]:
+    from scripts.live_release import buy, kept  # which imports this module
+
     who = {"diet": case.diet, "allergens": list(case.allergens), "city": case.city, "budget": case.budget}
     s = Scenario(case.id, "talk", case.says[0].text, who, case.says[0].text, Want(), "")
     p = harness.Player(base, engine, oracle, s, client)
     try:
         await p.sign_up()
+        if case.id in BOUGHT:
+            await buy(p, oracle, BOUGHT[case.id])  # type: ignore[arg-type]
+            await asyncio.sleep(4.0)  # the simulator is fast here: it is delivered
+        old = {x["id"] for x in harness.database_view(engine, p.user_id)["orders"]}
         for say in case.says:
             await p.send(say.text, reply_to=p.prompt() if p.ev["turns"] else None)
+            db = p.last["db"]
+            db["orders"] = [x for x in db["orders"] if x["id"] not in old]
+            db["restrictions"] = kept(engine, p.user_id)
         return p.ev["turns"], p.user_id
     except RuntimeError as exc:
         return f"{type(exc).__name__}: {exc}", p.user_id
@@ -149,7 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--database-url", default=harness.DEFAULT_DB)
     a = ap.parse_args(argv)
     cases = [c for c in SETS[a.set] if not a.only or c.id in a.only]
-    if a.set in FROZEN and digest(SETS[a.set]) != FROZEN[a.set]:
+    found = digest3() if a.set == "held3" else digest(SETS[a.set])
+    if a.set in FROZEN and found != FROZEN[a.set]:
         raise SystemExit("the held-out set was changed: its result would mean nothing")
     block_network()
     settings = harness.safe_settings(a.database_url)  # local and disposable; `.env` is not read
@@ -170,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                 if isinstance(turns, str):
                     print(f"BROKEN {case.id}: {turns}")
                     return 1
-                verdicts = (judge_goals if a.set.endswith("2") else judge)(case, turns, oracle)
+                verdicts = JUDGES.get(a.set[-1], judge)(case, turns, oracle)
                 rows.append({"id": case.id, "group": case.group, "city": case.city, "turns": [
                     {"text": s.text, "seen": seen(t), "wrong": w, "ms": t["timing_ms"]["total"],
                      "model_requests": sum(1 for c in t["model_calls"] if c["sent"]),

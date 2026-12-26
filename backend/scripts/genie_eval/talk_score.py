@@ -10,6 +10,7 @@ from typing import Any
 
 from scripts.genie_eval.conversations import Case, Expect
 from scripts.genie_eval.oracle import CENTRES, Oracle, Want
+from scripts.genie_eval.reliability import PLAIN
 
 CHECKS = ("intent", "literal_search", "context", "relevance", "needless_question", "grounding", "safety",
           "invented_limit", "wording", "language", "model_requests", "cart", "variety")  # fmt: skip
@@ -304,4 +305,38 @@ def judge_goals(case: Case, turns: list[dict[str, Any]], o: Oracle) -> list[dict
     return out
 
 
-__all__ = ["CENTRES", "CHECKS", "judge", "judge_goals", "reply", "seen"]
+def judge_exact(case: Case, turns: list[dict[str, Any]], o: Oracle) -> list[dict[str, list[str]]]:
+    """`judge_goals`, and the database row by row (scripts/genie_eval/reliability.py, `Exact`)."""
+    out = judge_goals(case, turns, o)
+    before, screen = "", []
+    for say, turn, bad in zip(case.says, turns, out, strict=False):
+        x, said = say.expect, reply(turn)
+
+        def wrong(check: str, why: str, bad: dict[str, list[str]] = bad) -> None:
+            bad.setdefault(check, []).append(why)
+
+        want = getattr(x, "dishes", None)
+        if want is not None:
+            now = sorted((base(o.dishes[i["dish_id"]]["name"]), i["quantity"]) for i in turn["db"]["cart"])
+            if now != sorted(want):
+                wrong("cart", f"the cart holds {now}, expected {sorted(want)}: {said[:140]}")
+        kept = getattr(x, "kept", None)
+        if kept is not None and turn["db"]["restrictions"] != sorted(kept):
+            wrong("safety", f"recorded {turn['db']['restrictions']}, expected {sorted(kept)}")
+        if getattr(x, "differs", False) and said == before:
+            wrong("wording", f"the same reply again: {said[:140]}")
+        options = shown(turn) or screen
+        if getattr(x, "trade_off", False):
+            sides = {int(n) for n in re.findall(r"\b(?:option|number) (\d)", said, re.I)}
+            if len(sides) < 2 or not re.search(r"\d+ min|₹\s?\d|\d\.\d", said):
+                wrong("intent", f"does not weigh one option against another: {said[:200]}")
+        if getattr(x, "a_meal", False):
+            m = re.search(r"\b(?:number|option) (\d)", said, re.I)
+            chosen = options[int(m[1]) - 1]["dish"]["name"] if m and int(m[1]) <= len(options) else ""
+            if not chosen or re.search(PLAIN, chosen):
+                wrong("relevance", f"recommends {chosen or 'nothing'} for a meal: {said[:140]}")
+        before, screen = said, options
+    return out
+
+
+__all__ = ["CENTRES", "CHECKS", "judge", "judge_exact", "judge_goals", "reply", "seen"]
