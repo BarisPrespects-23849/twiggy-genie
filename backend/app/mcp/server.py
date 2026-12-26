@@ -62,7 +62,7 @@ CartRef = Annotated[
 
 
 class Limits(ConstraintsIn):
-    """Limits the user stated; they only tighten. max_total ends when an order is placed."""
+    """Limits the user stated; they only tighten. Total, time and spice limits end when an order is placed."""
 
 
 def _legacy_reset(value: Any) -> Any:
@@ -415,9 +415,9 @@ def build_mcp_server(state: Any) -> MCPServer:
         ],
     ) -> views.CartView:
         """Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery
-        time or a spice cap) without adding a dish. Limits only tighten; the profile is not changed. A total
-        ends when an order is placed. Items that no longer fit stay in the cart and block checkout until
-        changed, and any earlier preview stops being valid."""
+        time or a spice cap) without adding a dish. Limits only tighten; the profile is not changed. Total,
+        time and spice limits end when an order is placed. Items that no longer fit stay in the cart and
+        block checkout until changed, and any earlier preview stops being valid."""
         return run(
             lambda db, uid: cart_svc.tighten_constraints(db, uid, limits, enforce_hours=hours),
             views.cart_view,

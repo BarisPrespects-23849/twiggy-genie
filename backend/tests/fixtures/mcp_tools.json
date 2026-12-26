@@ -644,7 +644,7 @@
    "$defs": {
     "Limits": {
      "additionalProperties": false,
-     "description": "Limits the user stated; they only tighten. max_total ends when an order is placed.",
+     "description": "Limits the user stated; they only tighten. Total, time and spice limits end when an order is placed.",
      "properties": {
       "diet": {
        "anyOf": [
@@ -1800,12 +1800,12 @@
  {
   "name": "set_cart_limits",
   "title": "Tighten cart limits",
-  "description": "Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery time or a spice cap) without adding a dish. Limits only tighten; the profile is not changed. A total ends when an order is placed. Items that no longer fit stay in the cart and block checkout until changed, and any earlier preview stops being valid.",
+  "description": "Record a restriction or limit the user stated (an allergy, a stricter diet, a total, a delivery time or a spice cap) without adding a dish. Limits only tighten; the profile is not changed. Total, time and spice limits end when an order is placed. Items that no longer fit stay in the cart and block checkout until changed, and any earlier preview stops being valid.",
   "inputSchema": {
    "$defs": {
     "Limits": {
      "additionalProperties": false,
-     "description": "Limits the user stated; they only tighten. max_total ends when an order is placed.",
+     "description": "Limits the user stated; they only tighten. Total, time and spice limits end when an order is placed.",
      "properties": {
       "diet": {
        "anyOf": [

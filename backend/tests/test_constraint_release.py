@@ -6,7 +6,9 @@
 - Removing a diet, an allergen or a stated spending limit needs a signed-in session. Agent credentials
   (eval tokens, personal MCP tokens) may drop the delivery-time and spice limits; the per-turn `genie`
   tokens are refused by every REST route.
-- A spending limit ends when the order it was stated for is placed, never because the cart was emptied.
+- Spending, delivery-time and spice limits end when the order they were stated for is placed (time and spice
+  since Phase 7B): never because the cart was emptied, a placement failed or an approval was left open, and
+  cancelling the order does not bring them back. Diet, allergies and the profile stay.
 - The older reset forms, which name nothing, still work: they drop what the credential may drop.
 - Any change that affects checkout invalidates an outstanding confirmation id.
 
@@ -23,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.services import auth as auth_svc
 from app.services import cart as cart_svc
+from app.services import checkout as checkout_svc
 from app.services import conversations as store
 from tests.conftest import auth, eval_token, signup
 
@@ -212,7 +215,7 @@ def test_all_is_allowed_when_nothing_protected_is_set(client: TestClient) -> Non
     assert err["code"] == "SPENDING_LIMIT_REQUIRES_SIGN_IN"
 
 
-# ---------------------------------------------------------------- how long a spending limit lasts
+# ---------------------------------------------------------------- how long the limits of an order last
 
 
 def _place(client: TestClient, token: str) -> dict[str, Any]:
@@ -236,17 +239,24 @@ def test_an_agent_cannot_get_around_the_limit_by_starting_over(client: TestClien
         assert r.status_code == 422 and r.json()["error"]["code"] == "SPENDING_LIMIT_EXCEEDED", path
 
 
-def test_the_spending_limit_ends_with_the_order_and_nothing_else_does(client: TestClient) -> None:
+LIMITS = {"max_total": 400, "max_total_exclusive": True, "max_eta_minutes": 120, "max_spice": 3}
+NONE_LEFT = {"max_total": None, "max_total_exclusive": False, "max_eta_minutes": None, "max_spice": None}
+
+
+def in_force(client: TestClient, token: str) -> dict[str, Any]:
+    c = constraints(client, token)
+    return {k: c[k] for k in LIMITS}
+
+
+def test_the_limits_of_an_order_end_with_it_and_nothing_else_does(client: TestClient) -> None:
     token = eval_token(client, diet="nonveg", budget=300)
     tighten(client, token, **{**ALL_LIMITS, "max_total": 290})
     add(client, token, D0005)
     order = _place(client, token)
     c = constraints(client, token)
-    assert c["max_total"] is None and c["max_total_exclusive"] is False
+    assert in_force(client, token) == NONE_LEFT
     assert c["diet"] == "jain" and c["avoid_allergens"] == ["gluten"] and c["avoid_other"] == ["sesame"]
-    assert c["max_eta_minutes"] == 120 and c["max_spice"] == 3
     # The profile budget (300) was never part of it: a dearer order still needs its own approval.
-    release(client, token, "limit=max_spice")
     add(client, token, D0005, expect=200)
     client.patch("/api/cart/items/last", json={"quantity": 2}, headers=auth(token))
     cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
@@ -255,9 +265,75 @@ def test_the_spending_limit_ends_with_the_order_and_nothing_else_does(client: Te
     assert order["total"] <= 290
 
 
+def test_the_profile_is_untouched_when_the_limits_end(client: TestClient) -> None:
+    token = session_user(client)
+    before = client.get("/api/me", headers=auth(token)).json()
+    tighten(client, token, **ALL_LIMITS)
+    add(client, token, D0005)
+    _place(client, token)
+    assert client.get("/api/me", headers=auth(token)).json() == before
+    add(client, token, D0010, expect=422)  # the profile's peanut allergy
+    add(client, token, D0009, expect=422)  # the gluten stated for this chat
+
+
+def test_cancelling_the_order_does_not_bring_its_limits_back(client: TestClient) -> None:
+    token = eval_token(client)
+    tighten(client, token, **LIMITS)
+    add(client, token, D0005)
+    order = _place(client, token)
+    r = client.post(f"/api/orders/{order['order_id']}/cancel", headers=auth(token))
+    assert r.status_code == 200 and r.json()["status"] == "CANCELLED"
+    assert in_force(client, token) == NONE_LEFT
+    add(client, token, D0001)  # spice 4: refused while "at most 3" was in force
+
+
+def test_an_approval_left_open_keeps_every_limit(client: TestClient) -> None:
+    token = eval_token(client, budget=200)  # Idli Sambar at ₹286 needs an approval
+    tighten(client, token, **LIMITS)
+    add(client, token, D0005)
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.status_code == 409 and r.json()["error"]["code"] == "OVER_BUDGET_CONFIRMATION_REQUIRED"
+    assert in_force(client, token) == LIMITS
+    client.delete("/api/cart", headers=auth(token))  # walked away
+    assert in_force(client, token) == LIMITS
+
+
+def test_a_placement_that_fails_halfway_keeps_every_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = eval_token(client)
+    tighten(client, token, **LIMITS)
+    add(client, token, D0005)
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("simulated crash after the limits were cleared")
+
+    monkeypatch.setattr(checkout_svc, "order_out", boom)
+    with pytest.raises(RuntimeError):
+        client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    monkeypatch.undo()
+    assert in_force(client, token) == LIMITS
+    assert client.get("/api/orders", headers=auth(token)).json()["orders"] == []
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.status_code == 200 and in_force(client, token) == NONE_LEFT
+
+
+def test_a_stale_confirmation_keeps_every_limit(client: TestClient) -> None:
+    token = eval_token(client)
+    tighten(client, token, **LIMITS)
+    add(client, token, D0005)
+    cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
+    tighten(client, token, max_spice=2)
+    r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
+    assert r.json()["error"]["code"] == "CONFIRMATION_STALE"
+    assert in_force(client, token) == {**LIMITS, "max_spice": 2}
+
+
 def test_a_refused_or_replayed_placement_does_not_end_a_limit(client: TestClient) -> None:
     token = eval_token(client)
-    tighten(client, token, max_total=400)
+    tighten(client, token, max_total=400, max_eta_minutes=120)
     add(client, token, D0005)
     cid = client.post("/api/checkout/preview", headers=auth(token)).json()["confirmation_id"]
     assert (
@@ -266,14 +342,17 @@ def test_a_refused_or_replayed_placement_does_not_end_a_limit(client: TestClient
         ).status_code
         == 404
     )
-    assert constraints(client, token)["max_total"] == 400
+    c = constraints(client, token)
+    assert c["max_total"] == 400 and c["max_eta_minutes"] == 120
     assert (
         client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token)).status_code
         == 200
     )
-    tighten(client, token, max_total=350)  # stated for the next order
+    tighten(client, token, max_total=350, max_eta_minutes=100, max_spice=4)  # stated for the next order
     r = client.post("/api/checkout/place", json={"confirmation_id": cid}, headers=auth(token))
-    assert r.json()["replayed"] is True and constraints(client, token)["max_total"] == 350
+    c = constraints(client, token)
+    assert r.json()["replayed"] is True
+    assert (c["max_total"], c["max_eta_minutes"], c["max_spice"]) == (350, 100, 4)
 
 
 def test_approving_a_new_limit_sets_exactly_that_amount_and_voids_the_confirmation(

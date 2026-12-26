@@ -1478,7 +1478,7 @@ class Genie(Talk, Picking):
         conv.cart = {"items": [], "total": 0}
         conv.requested, conv.authorised, conv.past, conv.looking = [], [], [], {}
         conv.left_out = {food: True for food, lasting in conv.left_out.items() if lasting}
-        conv.limits.max_total, conv.limits.max_total_exclusive = None, False  # it was for this order
+        conv.limits = Limits()  # spending, time and spice were for this order; diet and allergies stay
         await t.em.emit("order_status", f"Order {d['status']}.", source="placed", **self._order_view(d))
         at = _ist(d.get("estimated_delivery_at"))
         when = self._say(conv, "when", at=at) if at else ""
@@ -3513,9 +3513,10 @@ class Genie(Talk, Picking):
 
     @staticmethod
     def _follow_limits(conv: Conversation, now: dict[str, Any]) -> None:
-        """A limit the cart had when this chat last saw it, and has no longer (or not as tight): only the
-        signed-in user can do that to a spending limit, or the order it was for was placed. Genie follows, or
-        its next add would bring the limit back. One the cart never had is still only Genie's, and stays."""
+        """A limit the cart had when this chat last saw it, and has no longer (or not as tight): the
+        order it was for was placed, or somebody allowed to released it (a spending limit: only the signed-in
+        user). Genie follows, or its next add would bring the limit back. One the cart never had is still only
+        Genie's, and stays."""
         seen, lim = (conv.cart or {}).get("limits") or {}, conv.limits
         for key in ("max_total", "max_eta_minutes", "max_spice"):
             if seen.get(key) is not None and getattr(lim, key) == seen[key] and now.get(key) != seen[key]:

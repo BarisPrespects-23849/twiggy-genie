@@ -584,6 +584,24 @@ async def test_user_stated_limits_are_strict_and_only_tighten(server: SimpleName
         await t.err("add_to_cart", "SPICE_LIMIT_EXCEEDED", dish_id="D0001", limits={"max_spice": 2})
 
 
+async def test_the_limits_of_an_order_end_with_it_over_mcp_too(server: SimpleNamespace) -> None:
+    async with mcp(server, new_token(server)) as t:
+        await t.ok(
+            "add_to_cart",
+            dish_id="D0005",
+            limits={"max_total": 400, "max_eta_minutes": 120, "max_spice": 3, "avoid_allergens": ["soy"]},
+        )
+        await t.err("add_to_cart", "SPICE_LIMIT_EXCEEDED", dish_id="D0001")
+        preview = await t.ok("preview_order")
+        assert (await t.ok("view_cart"))["limits"]["max_eta_minutes"] == 120  # a preview ends nothing
+        order = await t.ok("place_order", confirmation_id=preview["confirmation_id"])
+        limits = (await t.ok("view_cart"))["limits"]
+        assert {k: v for k, v in limits.items() if v} == {"avoid_allergens": ["soy"]}
+        await t.ok("cancel_order", order_id=order["order_id"])
+        cart = await t.ok("add_to_cart", dish_id="D0001")  # allowed again, and nothing was restored
+        assert {k: v for k, v in cart["limits"].items() if v} == {"avoid_allergens": ["soy"]}
+
+
 async def test_an_agent_cannot_drop_the_spending_limit_or_a_restriction(server: SimpleNamespace) -> None:
     """clear_cart's reset_limits names limits only, and max_total is the signed-in user's to loosen."""
     async with mcp(server, new_token(server)) as t:

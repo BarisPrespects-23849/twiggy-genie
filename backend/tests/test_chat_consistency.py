@@ -179,6 +179,72 @@ async def test_a_limit_removed_with_its_button_does_not_come_back(server: Server
         assert not ((await button(u, "GET", "cart"))["constraints"] or {}).get("max_total")
 
 
+# ================================================================ the limits of an order end with it
+
+QUICK, MORE = "one masala dosa within 90 minutes please", "add one idli sambar"
+
+
+def quick(switch: Switch) -> None:
+    switch.brain = Brain({
+        QUICK: I(items=[{"dish": "masala dosa", "quantity": 1}], max_eta_minutes=90),
+        MORE: I(items=[{"dish": "idli sambar", "quantity": 1}]),
+    })  # fmt: skip
+
+
+async def limits_now(u: User) -> dict[str, Any]:
+    c = (await button(u, "GET", "cart"))["constraints"]
+    return {k: c[k] for k in ("max_total", "max_eta_minutes", "max_spice") if c[k] is not None}
+
+
+async def test_a_time_limit_ends_with_its_order_in_this_chat_and_the_next(
+    server: Server, switch: Switch, engine: Engine
+) -> None:
+    quick(switch)
+    async with user(server, default_budget=5000) as u:
+        cid = await u.new()
+        ev = await send(u, cid, QUICK)
+        assert await limits_now(u) == {"max_eta_minutes": 90}, said(ev)
+        ev = await send(u, cid, "yes", prompt(ev))
+        assert "order.placed" in types(ev) and await limits_now(u) == {}
+        await send(u, cid, MORE)  # Genie's own copy is gone too, or this add would bring it back
+        assert await limits_now(u) == {}
+        await button(u, "DELETE", "cart")
+        await send(u, await u.new(), MORE)
+        assert await limits_now(u) == {}
+    assert orders(engine) == 1
+
+
+async def test_a_no_keeps_the_time_limit(server: Server, switch: Switch, engine: Engine) -> None:
+    quick(switch)
+    async with user(server, default_budget=5000) as u:
+        cid = await u.new()
+        p = prompt(await send(u, cid, QUICK))
+        await send(u, cid, "no", p)
+        assert await limits_now(u) == {"max_eta_minutes": 90}
+    assert orders(engine) == 0
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+async def test_an_order_placed_elsewhere_ends_the_limit_in_this_chat(
+    server: Server, switch: Switch, engine: Engine, emptied: bool
+) -> None:
+    """The chat keeps its own copy of what was said. The order was placed from another chat: the copy ends."""
+    quick(switch)
+    async with user(server, default_budget=5000) as u:
+        cid = await u.new()
+        await send(u, cid, QUICK)
+        if emptied:
+            await button(u, "DELETE", f"cart/items/{DOSA}")
+            await send(u, cid, "checkout")  # this chat has now seen the empty cart, with its limit
+            await add(u)
+        other = await u.new()
+        ev = await send(u, other, "yes", prompt(await send(u, other, "checkout")))
+        assert "order.placed" in types(ev) and await limits_now(u) == {}
+        await send(u, cid, MORE)
+        assert await limits_now(u) == {}
+    assert orders(engine) == 1
+
+
 # ================================================================ a restriction that is in two places
 
 

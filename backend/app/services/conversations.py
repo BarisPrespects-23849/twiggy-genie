@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import bindparam, exists, func, select, text, update
+from sqlalchemy import bindparam, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
@@ -217,7 +217,7 @@ class _Outside:
 
     cart_version: int | None
     cart_filled: bool
-    max_total: int | None
+    limited: bool  # a spending, time or spice limit waits in the cart
     profile: dict[str, Any]
     address: str
     preview_version: int | None = None  # the cart version of the user's one live, unexpired preview
@@ -229,7 +229,9 @@ def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
         select(
             Cart.version,
             exists().where(CartItem.cart_id == Cart.id).label("filled"),
-            Cart.max_total,
+            or_(*(c.is_not(None) for c in (Cart.max_total, Cart.max_eta_minutes, Cart.max_spice))).label(
+                "limited"
+            ),
             p.diet,
             p.allergens,
             p.extra_allergens,
@@ -258,7 +260,7 @@ def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
     return _Outside(
         cart_version=row.version,
         cart_filled=bool(row.filled),
-        max_total=row.max_total,
+        limited=bool(row.limited),
         profile={
             "city": row.city,
             "diet": row.diet,
@@ -270,13 +272,19 @@ def _outside(db: Session, user_id: uuid.UUID, now: datetime) -> _Outside:
     )
 
 
+def _limited(cart: dict[str, Any]) -> bool:
+    limits = cart.get("limits") or {}
+    return any(limits.get(k) is not None for k in ("max_total", "max_eta_minutes", "max_spice"))
+
+
 def _cart_moved(state: dict[str, Any], outside: _Outside) -> bool:
     """Whether the cart is another one than this conversation last saw. Two empty carts are the same cart,
-    unless a spending limit waits in it: that saves reading it again after every order."""
+    unless limits wait in it, or were there and are gone (their order was placed): that saves reading it
+    again after every order."""
     seen = state.get("cart") or {}
     if seen.get("cart_version") == outside.cart_version:
         return False
-    return outside.cart_filled or bool(seen.get("items")) or outside.max_total is not None
+    return outside.cart_filled or outside.limited or bool(seen.get("items") or _limited(seen))
 
 
 def _profile_change(state: dict[str, Any], outside: _Outside) -> ProfileChange:

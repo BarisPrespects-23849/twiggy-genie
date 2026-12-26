@@ -406,9 +406,11 @@ def place_order(
         preview.approvals = approvals
         db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
         cart.restaurant_id = None
-        # The spending limit was stated for this order and ends with it. Diet, allergens, delivery time and
-        # spice stay; the profile budget and the high-value gate never depended on it.
+        # Spending, delivery time and spice limits were stated for this order and end with it, in the same
+        # transaction. Diet and allergens stay; the profile budget and the high-value gate never depended
+        # on them.
         cart.max_total, cart.max_total_exclusive = None, False
+        cart.max_eta_minutes = cart.max_spice = None
         cart.version += 1
         db.flush()
         out = order_out(db, order, now, message="Order placed.")
