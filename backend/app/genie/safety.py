@@ -19,6 +19,9 @@ Rules:
   only asked about. Until it is answered the terms are held (`hold`): left out of what Genie offers, but
   not recorded as a restriction. A past reaction the user still acts on ("ever since ... I stay away") is
   a present restriction.
+- The food and the reaction may stand in two sentences ("Prawns and I have a history. One bite and my throat
+  closes"). `_blamed` looks at the sentences beside a reaction that names no food. If one of them blames a
+  food, it is avoided. If it only names one, the question is about that food.
 - A strong reaction to food nobody can name ("something I ate gave me hives") asks which ingredient it was.
 - `weigh` decides what a term reported only by the model is worth: see its docstring.
 
@@ -133,7 +136,7 @@ _BAD = (  # how a body reacts
 _BAD_HI = (
     r"(?:dikkat|takleef|pareshani|problem|ulti\w*|khujli|sujan|soojan|dard|gas|acidity|kharab|bimar|beemar|"
     r"reaction|rash\w*|bigad\w*|phool\w*|allergy|jalan|chakkar|sooj\w*|suj\w*|sans|saans|daane|chakatte|behosh|"
-    r"gal[ae]\s+(?:band|kharab|sooj\w*|suj\w*)|"
+    r"gal[ae]\s+(?:band|kharab|sooj\w*|suj\w*)|maro?d\w*|"
     r"hospital\s+(?:me\s+|mein\s+)?(?:jana|gaya|gayi|gaye|pahunch\w*|bharti|admit|le\s+jana))"
 )
 # Reactions strong enough to count although a few words stand between the food and them ("that cashew
@@ -166,6 +169,12 @@ _DESCRIBED = [
     rf"(?P<list>{_FOODS})\s+(?:[\w']+\s+)?{_NAHI}\s+(?:pach\w*|hazam)",
     rf"(?P<list>{_FOODS})\s+(?:and|aur|&)\s+(?:i|me|my\s+\w+)\s+(?:don't|dont|do\s+not|never)\s+"
     rf"(?:get\s+(?:along|on)|agree|mix)",
+    rf"(?P<list>{_FOODS})\s+(?:and|aur|&)\s+(?:i|me|my\s+\w+)\s+(?:(?:are|were|have)\s+)?(?:(?:not|never|aren't|no\s+longer)\s+"
+    rf"(?:(?:been|good|best|exactly|really)\s+)*friends|(?:sworn\s+|old\s+)?enemies)",
+    rf"(?P<list>{_FOODS})\s+(?:is|are)\s+(?:(?:pure|like|basically|literally|absolute)\s+)*(?:poison|toxic|deadly|lethal|dangerous)"
+    rf"(?:\s+(?:for|to)\s+{_WHOM})?",
+    rf"(?P<list>{_FOODS})(?:\s+(?:wal[aei]|ki|ke|ka))?(?:\s+(?:cheez\w*|chiz\w*|products?|items?))?\s+se\s+(?:meri|mera|hamari)\s+"
+    rf"(?:\w+\s+)?(?:{_NAHI}\s+(?:banti|jamti)|dushmani)",
     rf"{_B}(?:epi-?\s?pens?|auto-?\s?injectors?|antihistamines?)\s+(?:for|because\s+of|in\s+case\s+of)\s+"
     rf"(?P<list>{_FOODS})",
     rf"(?P<list>{_FOODS})\s+(?:kha\w*|pee\w*)\s+(?:hi|par|pe|ke\s+baad)\s+(?:[\w']+\s+){{0,4}}?{_BAD_HI}{_E}"
@@ -199,7 +208,7 @@ _ONGOING = re.compile(
 # The body reacting as it does each time ("my throat closes up"), not a state that may have any cause ("my
 # throat is swollen, get me some soup").
 _PART = (
-    r"(?:(?:my|the|his|her|their|our)\s+)?"
+    r"(?:(?:my|the|his|her|their|our)\s+(?:(?:whole|entire|upper|lower|left|right)\s+)?)?"
     r"(?:throat|tongue|lips?|face|eyes?|mouth|airways?|gal[ae]|hoth|chehra)"
 )
 _SWIFTLY = (
@@ -208,7 +217,7 @@ _SWIFTLY = (
 _HAPPENS = (
     rf"(?:{_PART}\s+{_SWIFTLY}(?:clos(?:es?|ed|ing)|shuts?|swell(?:s|ed|ing)?|swollen|tighten(?:s|ed)?|itch(?:es|ed)?|"
     rf"puff(?:s|ed)?|balloon(?:s|ed)?|seiz(?:es?|ed)|constricts?|tingles?|blows? up|"
-    rf"(?:gets?|got|goes|went|becomes?|became|starts?|started|turns?|turned|feels?|felt)\s+(?:to\s+)?(?:\w+\s+)?"
+    rf"(?:gets?|got|goes?|went|becomes?|became|starts?|started|turns?|turned|feels?|felt)\s+(?:to\s+)?(?:\w+\s+)?"
     rf"(?:clos\w*|shut|swell\w*|swollen|tight\w*|itch\w*|puff\w*|numb|tingl\w*))|"
     rf"\b(?:i|he|she|they|we)\s+{_SWIFTLY}(?:can't|cannot|cant|couldn't|could not|can not|stop(?:s|ped)?|"
     rf"struggles? to)\s+breath\w*|"
@@ -256,6 +265,55 @@ _REACTED = re.compile(
 _MY_BODY = re.compile(
     r"\b(?:my (?:throat|face|lips?|tongue|eyes?|mouth)|(?:put|landed|sent|gave|left|got) me)\b"
 )
+# Two sentences, one story. The reaction refers to a food named beside it ("one bite", "every time", "they"),
+# or that sentence speaks ill of the food; and nobody says that the cause is unknown.
+_REFERS = re.compile(
+    r"\b(?:bite|bites|taste|nibble|crumb|spoonful|mouthful|sip|trace|whiff|(?:tiny|little|single) (?:bit|piece)|"  # noqa: E501
+    r"even a|it|they|them|those|these|(?:every|each|last) time|whenever|always|thod[aei] (?:sa|si|se)?|zara (?:sa|si)|"  # noqa: E501
+    r"ek (?:bite|tukda|niwala)|(?:har|pichh?li) baar|inse|isse|usse|unse)\b"
+)
+_ILL_OF = re.compile(
+    r"\b(?:nightmare|disaster|trouble|enem\w+|friends?|hates? me|bad news|no[- ]go|off the table|kryptonite|out to get me|"  # noqa: E501
+    r"history|(?:can't|cannot|cant|don't|dont|won't|never) (?:do|have|eat|touch|go near)|(?:not|isn't|aren't) for me|"  # noqa: E501
+    r"dushman\w*|(?:nahi|nahin) (?:banti|jamti|chalt[aei]|kha sakt[aei]))\b"
+)
+_WANTS = re.compile(
+    r"\b(?:love|like|enjoy|crav\w*|want|wanted|get me|give me|bring|order\w*|add|show|looking for|chahiye|mangwa\w*|manga\w*|khana hai|"  # noqa: E501
+    r"pasand|bhej\w*|dikha\w*|can i|could i|do you|is there|any)\b|\?\s*$"
+)
+_CAUSE = re.compile(  # "It was the peanuts, I'm sure": the sentence after
+    r"^\W*(?:(?:and|so|well|i think|i'm sure|pretty sure|turns out|probably|maybe|shayad)\s+)*(?:(?:it|that|this)(?:'s| is| was)\b|"  # noqa: E501
+    r"(?:because of|blame|thanks to|must be|must have been|it must)\b)|\b(?:culprit|to blame|ki wajah se|did it|does it|do that|does that)\b"  # noqa: E501
+)
+_NOBODY_KNOWS = re.compile(
+    r"\b(?:something|anything|some (?:dish|food|sauce)|no idea|no clue|don't know|dont know|not sure (?:what|why)|"  # noqa: E501
+    r"whatever|kuch|(?:pata|maloom) nahi)\b"
+)
+
+
+_FELT = re.compile(rf"\b(?:my|mera|meri|mere|mujhe|i|pet)\b.*?{_B}(?:{_BAD}|{_BAD_HI}){_E}")
+
+
+def _blamed(parts: list[str], i: int) -> tuple[set[str], bool]:
+    """The foods that the sentences beside reaction `i` name, and whether they are blamed for it."""
+
+    def foods(text: str) -> set[str]:
+        return {t for m in _FOOD_RE.finditer(text) for t in _made_of(m.group(0))}
+
+    if _NOBODY_KNOWS.search(parts[i]):
+        return set(), False
+    after = parts[i + 1] if i + 1 < len(parts) else ""
+    if foods(after) and _CAUSE.search(after) and not _NOBODY_KNOWS.search(after):
+        return foods(after), not _HEDGE.search(after)
+    before = next((p for p in reversed(parts[max(0, i - 2) : i]) if foods(p)), "")
+    if before:
+        if _ILL_OF.search(before):
+            return foods(before), True
+        if _REFERS.search(parts[i]):
+            return foods(before), not _WANTS.search(before)
+    return set(), False  # "get me paneer tikka. My throat closes up": nothing ties the two together
+
+
 _LOOSEN = [
     rf"{_B}(?:nobody|no\s+one|none\s+of\s+us)\s+(?:[\w']+\s+){{0,3}}?(?:allergic|intolerant|sensitive)\s+(?:to|of)\s+"
     rf"(?P<list>{_LIST})",
@@ -464,9 +522,31 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             findings.append(Finding(kind, tuple(sorted(known)), m.group(0)))  # type: ignore[arg-type]
         work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
 
-    for segment in _SPLIT.split(text):
-        if not segment.strip():
-            continue
+    def place(i: int, clause: str) -> None:
+        """A reaction whose sentence names no food."""
+        named, sure = _blamed(parts, i)
+        theirs = about_other(clause) and not _MY_BODY.search(clause)
+        once = (PAST.search(parts[i]) or re.search(r"\bonce\b", parts[i])) and not _ONGOING.search(text)
+        if theirs and only_for_me(text):
+            findings.append(Finding("other", tuple(sorted(named)), clause))
+        elif named and sure and not (theirs or once):
+            seg_excluded.update(named)
+            inferred.update(named)
+            findings.append(Finding("inferred", tuple(sorted(named)), clause))
+        elif named and named <= exclude and sure:
+            findings.append(Finding("inferred", tuple(sorted(named)), clause))
+        elif named:
+            new = named - exclude
+            hold.update(new)
+            ask.update(new or named)
+            clarify.append("someone_else" if theirs else "confirm")
+            findings.append(Finding("confirm", tuple(sorted(named)), clause))
+        else:
+            clarify.append("which_allergen")
+            findings.append(Finding("which", (), clause))
+
+    parts = [p for p in _SPLIT.split(text) if p.strip()]
+    for at, segment in enumerate(parts):
         work, hedged, seg_excluded = segment, False, set()
 
         for rx in _L:
@@ -551,8 +631,7 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             and _ATE.search(text)
             and (not about_other(segment) or _MY_BODY.search(segment))
         ):
-            clarify.append("which_allergen")  # "something I ate here gave me hives"
-            findings.append(Finding("which", (), _clause_with(_REACTED, segment)))
+            place(at, _clause_with(_REACTED, segment))  # "something I ate here gave me hives"
         unread = _unread_warning(work, segment)
         if unread is not None:  # a reaction no rule above could place: never pass over it
             known, clause = unread
@@ -562,8 +641,12 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
                 clarify.append("someone_else" if about_other(clause) else "confirm")
                 findings.append(Finding("confirm", tuple(sorted(new)), clause))
             elif not known and not (seg_excluded or hold or "which_allergen" in clarify):
-                clarify.append("which_allergen")
-                findings.append(Finding("which", (), clause))
+                place(at, clause)
+        elif not (seg_excluded or hold or loosen) and _REFERS.search(segment) and _FELT.search(segment):
+            # "Milk is a nightmare. One sip and my stomach cramps": too mild to ask about on its own
+            named, sure = _blamed(parts, at)
+            if named and sure and not named <= exclude:
+                place(at, segment.strip())
         exclude |= seg_excluded
         previous_excluded = bool(seg_excluded)
 

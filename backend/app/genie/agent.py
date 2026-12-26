@@ -394,6 +394,10 @@ _T: dict[str, tuple[str, str]] = {
                          "chahte ho, to apne shabdon mein batao."),
     "ask_ingredient": ("Which ingredient should I avoid for you? If you're not sure, just say so.",
                        "Kaunsa ingredient avoid karun? Agar pakka nahi pata, to bas bata do."),
+    "ask_ingredient_again": ("Which ingredient caused that reaction? I'd like to know before I look for anything. If you "  # noqa: E501
+                             "can't tell, say 'not sure' and we'll go on from there.",
+                             "Kuch dhoondne se pehle: kis khane se woh reaction hua tha? Pata nahi to 'pata nahi' bolo, "  # noqa: E501
+                             "phir aage badhte hain."),
     "unknown_ingredient": ("Without knowing the ingredient I can't check dishes for it, so please ask the "
                            "restaurant before you eat anything.",
                            "Ingredient pata na ho to main dishes check nahi kar sakta, isliye khane se pehle "
@@ -849,7 +853,8 @@ class Genie(Talk, Picking, Again):
     async def _ask_ingredient(self, t: _Turn) -> str:
         """A reaction or allergy without a named ingredient: ask before anything is offered."""
         t.conv.ingredient_asked += 1
-        return await self._ask_about(t, [], self._say(t.conv, "ask_ingredient"))
+        again = "ask_ingredient_again" if t.conv.ingredient_asked > 1 else "ask_ingredient"
+        return await self._ask_about(t, [], self._say(t.conv, again))
 
     async def _on_ingredient_answer(self, t: _Turn) -> str | None:
         """The answer to "which ingredient?". A named one is avoided from now on, then the interrupted request
