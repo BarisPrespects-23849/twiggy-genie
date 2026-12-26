@@ -452,7 +452,7 @@ The offsets are divided by `SIM_SPEED`, rounded up and kept strictly increasing.
 
 The routes are thin. `services.checkout.preview_order/place_order/approve_in_app` and `services.orders.track_order/list_orders/cancel_order` take `(db, user_id, …, now=)` and return typed Pydantic models, so the MCP tools call them directly (see "MCP server" below).
 
-For SSE, every order reply includes `next_update_at`, the exact moment its status will next change, so a client can wait until then instead of polling. The web app does that ([Phase 7C](#an-order-on-its-way)).
+For SSE, every order reply includes `next_update_at`, the exact moment its status will next change, so a client can wait until then instead of polling. The web app gets the steps pushed, and falls back to that ([an order on its way](#an-order-on-its-way)).
 
 ### Query budget and latency (local Postgres)
 
@@ -1180,19 +1180,44 @@ It only sorts, and only in an open request ("something for dinner"). Dishes of t
 
 ### An order on its way
 
-The brief asks for "live order tracking pushed into the chat (SSE or WebSocket)". We meet that only in part. What the person sees is that: the step appears in the bar, in the conversation and as a short message, without a reload. **How it travels is different, on purpose.** An order's steps are derived from a schedule, and every answer says when the next one comes (`next_update_at`). So the page asks at that moment: one request a step.
+The brief asks for "live order tracking pushed into the chat (SSE or WebSocket)". Since Phase 7D.1 that is what happens: `GET /api/orders/events` sends each step of the person's orders as a server-sent event, and the page shows it in the bar, in the conversation and as a short message, without a reload.
 
-| | A stream per page | Ask when the server said (chosen) |
-|---|---|---|
-| A 40-minute order | one function on Vercel open for 40 minutes, restarted at its time limit, with a database look on every heartbeat | about 4 requests, and one every 30 s in the 2 minutes in which it can still be cancelled elsewhere |
-| No order on its way | open all the same, or opened later by another signal | nothing: Neon can sleep |
-| Lost connection | reconnect and catch up | the next look has the truth |
+```mermaid
+sequenceDiagram
+    participant B as Page
+    participant W as Next.js server (/bff)
+    participant F as OrderFeed (services/tracking.py)
+    participant P as Postgres
+    B->>W: GET orders/events (cookie, Last-Event-ID)
+    W->>F: same, with the Bearer token
+    F->>P: token still valid? this person's orders
+    F-->>B: order.status (the whole order as it is now)
+    Note over F: waits until the next step is due: no query, no connection, no thread
+    F->>P: once, at the step
+    F-->>B: order.status
+    Note over F: a cancellation or a new order, from the app, the chat or MCP, wakes it at its commit
+    F-->>B: stream.end (nothing_on_the_way)
+```
 
-The price: a change nobody announced would be seen late. There is only one, a cancellation, and only before the kitchen starts. If real kitchens replaced the simulator, a stream would be right, and the chat's own SSE is there to carry it.
+- **One stream for all orders of a person**, only while one is on its way and the page is looked at. It ends by itself after the last step.
+- **The database is asked when something happens.** The steps come from a schedule, so the server knows how long to sleep. A commit that touches an order wakes the streams of its owner (`after_commit` on the session, so no writing route can forget it). A 10-second comment keeps the line open and costs no query.
+- **Each event is the whole order**, the same object as `GET /api/orders/{id}`. Missing one or getting one twice does no harm. The page ignores an answer that is older than what it shows.
+- **Signed-in people only** (a session token; agent tokens get 403). Before every event the token is checked again, and a log-out wakes the streams, so they end at once. Every query carries the `user_id`.
+- **Reconnecting:** `Last-Event-ID` is the time of the newest step seen; orders that ended since then come along, up to a day back. The server ends a stream after 4 minutes, before the web app's host does (5), and the page goes on at once. Six streams a person; a seventh ends the oldest.
+- **Asking is the fallback**, unchanged from Phase 7C: with no stream (an older backend, a broken line, a proxy that holds everything back) the page asks at `next_update_at`, and every 30 s while the order can still be cancelled. With a stream it asks only if a step is ten seconds late.
+
+| Considered | Why not |
+|---|---|
+| Asking when the server said (7C, now the fallback) | about 4 requests an order, but a cancellation elsewhere showed up to 30 s late, and the brief names SSE |
+| A stream that looks at the database every few seconds | keeps Neon awake and costs hundreds of queries an order |
+| WebSocket | a second protocol through the proxy; nothing has to go from the page to the server |
+| Redis or Postgres `LISTEN` | there is one process. With several, a cancellation made by another would show at the next step or connection. That is the point at which it would be needed |
+
+The price: one request stays open per visible page while an order is on its way, also on Vercel, which counts the memory for that time.
 
 - **In the conversation** (`lib/chat/updates.ts`): while the exchange that placed the order is the newest, its card moves on. After that, later steps stand between the messages, at the time each happened. They are worked out from the server's times, not stored, so a reload shows the same lines and none can come twice.
 - **The message** comes once for all tabs (`lib/live/told.ts`: order id and step in the browser's storage, per account, deleted at log-out), never for a step that was there when the page opened, and is only read out if the page shows it already. It never changes the page.
-- **It ends** with the last step, with the log-out, and pauses while the tab is hidden.
+- **It ends** with the last step and with the log-out. A hidden tab gives its stream up at the next sign of life and catches up when it is looked at.
 
 ### Known limits
 

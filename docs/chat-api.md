@@ -31,13 +31,31 @@ the local server with a scripted model.
 | Earlier orders | `GET /api/me/for-you`: the usual, the last order and new ideas, each `null` if the orders don't support it. Asked for only if there are orders |
 | Browsing | `POST /api/catalogue/search`, `GET /api/restaurants/{id}/menu` |
 | Cart buttons | `GET /api/cart`, `POST /api/cart/items`, `PATCH` and `DELETE /api/cart/items/{ref}`. Send an `Idempotency-Key` with each change |
-| Orders | `GET /api/orders`, `GET /api/orders/{id}` (for live tracking, ask again at `next_update_at`), `POST /api/orders/{id}/cancel` |
+| Orders | `GET /api/orders`, `GET /api/orders/events` (live tracking, below), `GET /api/orders/{id}` (without a stream, ask again at `next_update_at`), `POST /api/orders/{id}/cancel` |
 
 - **Place orders through the chat**, not `/api/checkout`, so that the user sees one flow for previews and approvals.
 - After a change made with a cart button, a waiting order in the chat is no longer valid. Genie notices and shows a new preview.
 - **CORS:** the app's origin must be in `CORS_ORIGINS` exactly. Allowed headers: `Authorization`, `Content-Type`, `Idempotency-Key`, `Last-Event-ID`. JavaScript can read `X-Turn-Id`.
 - The browser never calls `/mcp`, which refuses browser origins.
 - A turn can take up to 90 seconds. Don't set a shorter client timeout, and don't put a buffering proxy in between.
+
+## Live order tracking
+
+`GET /api/orders/events` (session token) streams every step of all the person's orders, whichever way they were placed:
+
+```
+id: 1798300539804
+event: order.status
+data: {"v":1,"type":"order.status","data":{…exactly GET /api/orders/{id}…}}
+
+event: stream.end
+data: {"v":1,"type":"stream.end","data":{"reason":"nothing_on_the_way"}}
+```
+
+- The orders on their way come first, as they are now; then one event for each step, cancellation or new order. Every event is the whole order, so the newest one is enough and a repeated one changes nothing.
+- `reason`: `nothing_on_the_way` (connect again after the next order), `time_limit` (after 4 minutes: connect again at once), `signed_out` (the token no longer counts), `replaced` (more than six streams of this person).
+- Send the last `id` as `Last-Event-ID` when you connect again. Orders that ended since then are included.
+- A comment every 10 seconds is a sign of life. After 25 silent seconds, connect again and ask at `next_update_at` meanwhile.
 
 ## Endpoints
 

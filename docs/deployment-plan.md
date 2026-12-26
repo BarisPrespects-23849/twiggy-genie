@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, twelfth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C are live since 26 December; phase 7 is open. **Next: [the release of Phase 7C.4](#the-release-of-phase-7c4--15-minutes)**, backend only. Every phase marked 🔒 needs its own approval.
+26 December 2026, thirteenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C.4 are live since 26 December; phase 7 is open. **Next: [the release of Phase 7D](#the-release-of-phase-7d--15-minutes)**, both sides. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -33,15 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 26 December 2026, after the release of Phases 7A to 7C |
+| | 26 December 2026, after the release of Phase 7C.4 |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `2b1bc07` since 26 December (`42e618e` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `2b1bc07` |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `bea19cb` since 26 December (`2b1bc07` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `bea19cb` |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Branch `release/7c4`: Phase 7C.4 ([corrections](../evals/results/2026-12-26-phase7c4-corrections.md), [live run](../evals/results/2026-12-26-phase7c5-live.md)): the backend's conversation rules only. No migration, no new variable, package, address or tool, and nothing in the web app. **Rolling Railway back to `2b1bc07` works** without touching the database: saved conversations open, and one open question ("how many of you are there?") is forgotten |
+| Waiting for a push and for Railway | Branch `release/7d`: Phase 7D.1, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way). One new address, `GET /api/orders/events`. No migration, variable, package or MCP change |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -243,7 +243,19 @@ If streaming fails, the app still works: it reads the stored events again. Then 
 The limits per person can't be tried live without using up real requests, so they are tested locally only. Google may use what is sent on the free tier to improve its products: use invented
 details.
 
+## The release of Phase 7D 🔒 (15 minutes)
+
+Branch `release/7d`, on top of the live `bea19cb`, with whatever 7D.2 (voice) adds. The same steps as for 7C.4 below, and three things of its own:
+
+- **Any order of the two builds is fine.** A new page with the old backend gets a 404 for the stream and asks as before. An old page never uses the stream. A rollback of either side is harmless for the same reason.
+- **Look at Vercel's build.** `maxDuration` of `/bff` is now 300 s (150 before). The Hobby plan allows that with Fluid compute; without it the build fails, and the old version stays online.
+- **Watch one order live to its end**, longer than four minutes. That is what no local test can show: whether Vercel keeps a stream open that long. If it cuts it earlier, the page connects again and asks meanwhile, so the person sees the steps either way.
+
 ## The release of Phase 7C.4 🔒 (15 minutes)
+
+**Done on 26 December** with `bea19cb`: a plain fast-forward of `main`, Vercel by itself, Railway by hand. Live and without a model: `/ready` with four `ok`, the role `twiggy_app`, the 13 tools as in the contract,
+MCP 18 of 18 with both clients, live checks 19 of 19, and 18 browser checks: accounts, isolation, cart, approvals, orders, a cancellation, "my last order", whose allergy it is.
+**Point 6 was not done:** no whole order with a real model on the live site yet. The steps below are kept for the next release.
 
 Branch `release/7c4`, on top of the live `2b1bc07`. **Only the backend changes, and there only `app/genie/`.** No migration, no variable, no package, no setting. The REST description and the MCP tools are identical,
 byte for byte. The web app's files don't change; Vercel builds the same app again because every push to `main` starts it. So it doesn't matter which of the two is ready first.

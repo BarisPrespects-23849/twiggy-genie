@@ -10,7 +10,7 @@ people and orders invented, the language model scripted. No migration, no new pa
 |---|---|---|
 | G1 Streaming with a readable tool trace | done, live | unchanged |
 | G2 Preference memory ("your usual from X?") | diet, allergies, budget and chat limits were remembered, orders were not | done, local |
-| G3 Live order tracking pushed into the chat (SSE) | an order page that asked every 15 s | done, local, **but not over SSE**: the page asks at the moment the server named for the next step ([why](../ARCHITECTURE.md#an-order-on-its-way)) |
+| G3 Live order tracking pushed into the chat (SSE) | an order page that asked every 15 s | done, local, **but not over SSE**: the page asks at the moment the server named for the next step. Phase 7D.1 has replaced this with a stream ([how](../ARCHITECTURE.md#an-order-on-its-way)) |
 | Suggestions by time of day (bonus) | none | by hour, in India time; no weather |
 
 ## What a person sees
