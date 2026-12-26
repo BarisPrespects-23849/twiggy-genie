@@ -162,7 +162,10 @@ _NOT_EATEN = (  # words that turn the food into a place, a person or another mat
     r"hospital|not|never|didn't|doesn't)\b)"
 )
 _NEAR = rf"(?:\s+{_NOT_EATEN}[a-z']+){{0,3}}?"
-_OFTEN = r"(?:(?:always|usually|really|often|sometimes|just|only|still|tends? to|will|can|both|all)\s+)*"
+_OFTEN = (
+    r"(?:(?:always|usually|really|often|sometimes|just|only|still|tends? to|will|can|could|would|might|may|"
+    r"both|all)\s+)*"
+)
 _DESCRIBED = [
     rf"{_B}(?:whenever|when|if|every\s+time|after|once)\s+(?:(?:i|we|he|she|they)\s+)?(?:eat|eats|have|has|drink|"
     rf"eating|having|drinking|touch)\s+(?P<list>{_FOODS})\s*,?\s+(?:[\w']+\s+){{0,4}}?{_BAD}{_E}",
@@ -347,13 +350,17 @@ _LOOSEN = [
     rf"\b(?:stop|don't|dont|do not|no longer)\s+avoid(?:ing)?\s+(?P<list>{_LIST})",
 ]
 _EXCLUDE_ANY = [  # an explicit allergy preposition may name any ingredient
-    rf"\b(?:allergic|allergy|allergies|intolerant|intolerance|sensitive)\s*(?:to|of|from|:|-)\s*(?P<any>{_LIST_ANY})",  # noqa: E501
+    rf"\b(?:allergic|(?:allergy|allergies)\s+(?:is|are)|allergy|allergies|intolerant|intolerance|sensitive)\s*(?:to|of|from|:|-)\s*(?P<any>{_LIST_ANY})",  # noqa: E501
 ]
 _EXCLUDE = [
+    # "main egg nahi khata", "meri beti moongphali nahi kha sakti", "mujhe doodh mana hai"
+    rf"(?P<list>{_LIST})\s+(?:(?:bhi|bilkul|kabhi)\s+)*{_NAHI}\s+(?:(?:kha|khaa|pi|pee)\s+(?:sak|pa)\w+|"
+    rf"(?:kha+|pi|pee)t[aei]){_E}",
+    rf"(?P<list>{_LIST})\s+(?:(?:kh\w*na|pee?na|khane|peene|se|ke\s+liye|bilkul|bhi)\s+)*mana+\s+(?:hai|h|kiya|kar\w*){_E}",
     rf"\b(?:allergic|allergy|allergies|intolerant|intolerance)\s+(?:hai\s+|h\s+)?(?P<list>{_LIST})",
     rf"(?P<list>{_LIST})\s*-?\s*(?:se\s+|ka\s+|ki\s+|ke\s+|ko\s+)?(?:bhi\s+)?(?:allergy|allergies|allergic|intolerance|intolerant)",  # noqa: E501
     rf"\b(?:no|without|avoid|avoiding|skip|exclude|excluding|minus|zero|nothing with|nothing containing|free of|free from|hold the|keep away from|keep away|stay away from|stay off|steer clear of|leave out)\s+(?:anything\s+(?:with|containing|made with|that has)\s+)?(?P<list>{_LIST})",  # noqa: E501
-    rf"\b(?:can't|cannot|can not|cant|don't|dont|do not|won't|wont|shouldn't|must not|never|doesn't|does not)\s+(?:eat|have|do|take|want|add|put|use|include|digest|tolerate|handle|consume|like)\s+(?P<list>{_LIST})",  # noqa: E501
+    rf"\b(?:can't|cannot|can not|cant|don't|dont|do not|won't|wont|shouldn't|must not|mustn't|never|doesn't|does not|not\s+(?:supposed|allowed|meant)\s+to)\s+(?:eat|have|do|take|want|add|put|use|include|digest|tolerate|handle|consume|like)\s+(?P<list>{_LIST})",  # noqa: E501
     rf"(?P<list>{_LIST})\s*-?\s*free{_E}",
     rf"{_B}(?P<list>eggs?)less{_E}",
     rf"(?P<list>{_LIST})\s+(?:(?:wala|wali|wale|waala|waali|vala|bilkul|bhi)\s+)*(?:{_NAHI}|mat){_E}",
@@ -363,7 +370,13 @@ _EXCLUDE = [
     rf"(?P<list>{_LIST})\s+se\s+(?:door|dur|parhez|parhej|bachna|bachke)",
     rf"(?P<list>{_LIST})\s+(?:is|are)\s+(?:not\s+(?:ok|okay|fine|allowed|good)|a\s+no|off[\s\-]limits|banned|forbidden){_E}",  # noqa: E501
 ]
-_STATEMENTS = (0, 1, 3)  # of _EXCLUDE: about a person. The rest say what the food must be, whoever eats it.
+_STATEMENTS = (
+    0,
+    1,
+    2,
+    3,
+    5,
+)  # of _EXCLUDE: about a person. The rest say what the food must be, whoever eats it.
 _FREE_QUESTION = re.compile(  # "is it gluten free?" asks; "gluten free food?" is a request
     rf"{_B}(?:is|are|was)\s+(?:it|this|that|they|these|those|the\s+[a-z ]{{2,30}}?|your\s+[a-z ]{{2,30}}?)\s+"
     rf"(?P<list>{_TERM})\s*-?\s*free{_E}"

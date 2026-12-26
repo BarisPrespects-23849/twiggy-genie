@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, text
 
+from app.core.clock import ManualClock
 from tests.genie_state import cart_rows, order_rows
 from tests.test_chat import (  # noqa: F401 - fixtures
     Server,
@@ -23,7 +24,7 @@ from tests.test_chat import (  # noqa: F401 - fixtures
 )
 from tests.test_chat_consistency import button
 from tests.test_genie_whose import NOTHING, RICE, brain, saved
-from tests.test_past_orders import Chat
+from tests.test_past_orders import Chat, had
 
 # ruff: noqa: F811 - the fixtures are imported
 
@@ -207,3 +208,30 @@ async def test_a_summary_in_another_chat_no_longer_counts(
         reply, ev = await waiting.say("yes")
         assert "place_order" not in tools(ev) and order_rows(engine) == [], reply
         assert "peanut" in reply
+
+
+async def test_an_earlier_order_a_swap_and_an_old_list_keep_to_it(
+    server: Server, engine: Engine, switch: Switch, clock: ManualClock
+) -> None:
+    """Three ways in which a dish chosen before could come back."""
+    switch.brain = brain()
+    nutty, fine = dish(engine, peanut=True), dish(engine, peanut=False)
+    async with user(server, diet="nonveg", default_budget=2000) as u:
+        had(server, clock, u, {nutty: 1}, 9, 7, 5)
+        before = len(order_rows(engine))
+        chat = Chat(u)
+        await chat.say("one bhel puri please")  # a list with a peanut dish may be among it
+        await told(u)
+        for words in ("1", "order my usual", "same as last time"):
+            reply, _ = await chat.say(words)
+            await chat.say("yes")
+            assert nutty not in cart_rows(engine) and len(order_rows(engine)) == before, reply
+        await button(u, "DELETE", "cart")
+        await button(u, "POST", "cart/items", dish_id=fine, quantity=1)
+        cart = await u.tool("replace_cart_item", dish_id=fine, strategy="similar")
+        with engine.connect() as c:
+            rows = c.execute(
+                text("SELECT name, allergens FROM dishes WHERE id = ANY(:ids)"),
+                {"ids": list(cart_rows(engine))},
+            )
+            assert all("peanut" not in allergens for _, allergens in rows), cart

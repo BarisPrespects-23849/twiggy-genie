@@ -44,7 +44,7 @@ WORDS = {
     "चाइनीज़": "chinese", "बिरयानी": "biryani", "टिक्का": "tikka", "मसाला": "masala",
     "प्रॉब्लम": "problem", "प्रोब्लम": "problem", "सूट": "suit", "रहने": "rehne", "लिए": "liye", "लिये": "liye",
     "वाला": "wala", "वाली": "wali", "वाले": "wale", "बहन": "behen", "इसमें": "ismein", "उसमें": "usmein",
-    "बचपन": "bachpan",
+    "बचपन": "bachpan", "रिएक्शन": "reaction",
 }  # fmt: skip
 CONSONANTS = {
     "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh",

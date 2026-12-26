@@ -27,6 +27,12 @@ from tests.test_past_orders import Chat
 
 NUTS = {"peanut", "tree_nut"}
 OWN = {
+    "peanuts could kill me": {"peanut"},
+    "my allergy is to eggs": {"egg"},
+    "I'm not supposed to have shellfish": {"shellfish"},
+    "doctor ne mujhe doodh mana kiya hai": {"dairy"},
+    "main moongphali nahi kha sakta": {"peanut"},
+    "hum egg nahi khate": {"egg"},
     # the user names themselves
     "I am allergic to cashews.": {"tree_nut"},
     "Cashews and I are not friends. One bite and my lips swell.": {"tree_nut"},

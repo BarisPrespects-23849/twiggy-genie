@@ -29,7 +29,7 @@ const WORDS: Record<string, string> = {
   ऑर्डर: "order", आर्डर: "order", कार्ट: "cart", कैंसल: "cancel", ट्रैक: "track", मेन्यू: "menu", रेस्टोरेंट: "restaurant", मिनट: "minute", बजट: "budget", प्लीज: "please", प्लीज़: "please",
   डिलीवरी: "delivery", स्पाइसी: "spicy", लार्ज: "large", रेगुलर: "regular", स्पेशल: "special", कॉम्बो: "combo", सेम: "same", लास्ट: "last",
   // Around an allergy
-  प्रॉब्लम: "problem", प्रोब्लम: "problem", सूट: "suit", रहने: "rehne", लिए: "liye", लिये: "liye", वाला: "wala", वाली: "wali", वाले: "wale", बहन: "behen", इसमें: "ismein", उसमें: "usmein", बचपन: "bachpan",
+  प्रॉब्लम: "problem", प्रोब्लम: "problem", सूट: "suit", रहने: "rehne", लिए: "liye", लिये: "liye", वाला: "wala", वाली: "wali", वाले: "wale", बहन: "behen", इसमें: "ismein", उसमें: "usmein", बचपन: "bachpan", रिएक्शन: "reaction",
   // Dishes with an English or a settled spelling
   चिकन: "chicken", मटन: "mutton", बर्गर: "burger", पिज्जा: "pizza", पिज़्ज़ा: "pizza", सैंडविच: "sandwich", नूडल्स: "noodles", फ्राइड: "fried", राइस: "rice", केक: "cake",
   चॉकलेट: "chocolate", ब्राउनी: "brownie", थाली: "thali", छोले: "chole", भटूरे: "bhature", भटूरा: "bhatura", पाव: "pav", पूरी: "puri", रोटी: "roti", नान: "naan",
