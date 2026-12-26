@@ -31,14 +31,14 @@ from typing import Any
 import anyio
 
 from app.genie import cart_words as cw
-from app.genie import consent, counting, earlier, leaveout, stance, suggest, usual
+from app.genie import consent, counting, earlier, leaveout, stance, suggest, usual, whose
 from app.genie import followups as fu
 from app.genie import reading as rd
 from app.genie import references as refs
 from app.genie.again import Again, Taste
 from app.genie.deadline import Deadline
 from app.genie.events import Emitter, Event, Sink, redact
-from app.genie.evidence import read_message
+from app.genie.evidence import about_other, read_message
 from app.genie.extraction import CartEdit, Context, ExtractionError, Intent, Item, build_request, parse
 from app.genie.fastpath import CartLine, FastPath, route
 from app.genie.gateway import ToolGateway, ToolResult
@@ -201,8 +201,6 @@ _T: dict[str, tuple[str, str]] = {
                    "Aapki baat se samjha: ab se {terms} avoid karunga."),
     "ask_avoid": ("Just to be sure: should I avoid {terms} in everything I suggest?",
                   "Bas pakka karne ke liye: kya main har suggestion mein {terms} avoid karun?"),
-    "ask_avoid_other": ("Should I avoid {terms} in everything I suggest, for the person you mentioned?",
-                        "Jinka aapne zikr kiya, unke liye kya main har suggestion mein {terms} avoid karun?"),
     "holding": ("I'm leaving out {terms} until you tell me whether to avoid it.",
                 "Jab tak aap nahi batate, {terms} wali dishes nahi dikhaunga."),
     "not_avoiding": ("Okay, I won't treat {terms} as something to avoid.",
@@ -506,6 +504,12 @@ _NO_ALLERGY = re.compile(
     r"^(?:none|nothing|no (?:allergy|ingredients?)|(?:i have |i've got )?no allergies(?: at all)?|"
     r"i(?:'m| am) not allergic(?: to (?:anything|any ?thing))?|(?:mujhe )?koi allergy nahi(?: hai)?)$"
 )
+_ITS_MINE = re.compile(  # "should I avoid it, for the person you mentioned?" - "no, it's mine"
+    r"^(?:(?:yes|yeah|yep|no|actually|haan|han|nahi|nahin)[,. ]+)*"
+    r"(?:(?:it'?s|it is|that'?s|that is|the allergy is)\s+)?"
+    r"(?:mine|me|my own(?: allergy)?|my allergy|i am|i'm the one|i have it|"
+    r"meri(?: apni| khud ki)?(?: allergy)?(?: hai)?|mujhe(?: hi)?(?: hai)?)\W*$"
+)
 _IT_WAS = re.compile(
     r"\b(?:it was|it's|it is|turned out|turns out|found out|it could be|it may be|it might be|remember\w*|"
     r"the ingredient|(?:wo|woh|vo) .{0,20}\b(?:tha|thi|the|hai)|pata chala|yaad aa\w*)\b"
@@ -563,6 +567,7 @@ class _Turn:
     unsure: set[str] = field(default_factory=set)  # dishes only partly in the user's words: never added
     per_head: list[int] = field(default_factory=list)  # items asked for "each", with nobody saying how many
     ask_terms: list[str] = field(default_factory=list)  # allergens the model may have read: ask first
+    ask_theirs: list[str] = field(default_factory=list)  # of these: about somebody else
     turned_down: Said = field(default_factory=Said)  # foods this message says it doesn't want
     withheld: bool = False  # everything a search found shows a food they don't want
     freed: bool = False  # this message cleared something Genie had asked about
@@ -756,20 +761,20 @@ class Genie(Talk, Picking, Again):
             reply = await self._on_safety_answer(t)
         if reply is not None:
             return reply
-        if conv.unconfirmed and not rules.clarify:  # asked, not answered: stay careful, and say so
-            t.notes.append(self._say(conv, "holding", terms=self._terms(conv, conv.unconfirmed)))
+        waiting = conv.open_terms()
+        if waiting and not rules.clarify:  # asked, not answered: stay careful, and say so
+            t.notes.append(self._say(conv, "holding", terms=self._terms(conv, waiting)))
 
         reading, why, _ = consent.read(t.text)
         if not warned and (
             reading == "yes" or (reading == "unclear" and why in ("quoted", "third_party", "question"))
         ):
-            if reading == "yes" and conv.phase == "choosing" and conv.options and not conv.unconfirmed:
+            if reading == "yes" and conv.phase == "choosing" and conv.options and not waiting:
                 return await self._yes_to_options(t)
             # advance, out-of-context or second-hand approval never counts
             await t.em.emit("safety", "A yes counts only right after a preview.", check="no_pending_consent")
-            if conv.unconfirmed:  # a yes to which question? ask it again rather than guess
-                question = self._say(conv, "ask_avoid", terms=self._terms(conv, conv.unconfirmed))
-                return await self._ask_about(t, conv.unconfirmed, question)
+            if waiting:  # a yes to which question? ask it again rather than guess
+                return await self._ask_about(t, waiting, self._avoid_question(conv, waiting))
             if reading == "yes" and "place" in consent.deeds(t.text) and conv.cart_lines():
                 return await self._preview(t)  # "place the order", and no summary is open: show it first
             return self._say(conv, "nothing_pending")
@@ -789,6 +794,7 @@ class Genie(Talk, Picking, Again):
             if not refs.only_restriction(t.said, stated) and reading not in ("yes", "no", "unclear"):
                 conv.pending_request = {"text": t.text, "intent": None}
             if rules.clarify == "which_allergen":
+                conv.nameless_theirs = rules.nameless_theirs and not conv.unknown_allergy
                 return await self._ask_ingredient(t)
             if not rules.ask or not rules.ask <= self._avoided_before(t):  # else: already settled
                 return await self._ask_safety(t, rules)
@@ -845,7 +851,12 @@ class Genie(Talk, Picking, Again):
         return self._and(conv, [x.replace("_", " ") for x in sorted(terms)])
 
     def _avoided_before(self, t: _Turn) -> set[str]:
-        return {*self._profile_allergens(t.conv), *(set(t.conv.restrictions) - set(t.added))}
+        settled = {x for x, yes in t.conv.theirs.items() if yes}
+        return {*self._profile_allergens(t.conv), *(set(t.conv.restrictions) - set(t.added)), *settled}
+
+    def _avoid_question(self, conv: Conversation, terms: Iterable[str]) -> str:
+        other = any(x in conv.theirs for x in terms)
+        return self._say(conv, "ask_avoid_other" if other else "ask_avoid", terms=self._terms(conv, terms))
 
     async def _ask_safety(self, t: _Turn, rules: Any) -> str:
         """One question about an uncertain restriction. Whatever it is about is left out meanwhile."""
@@ -854,10 +865,7 @@ class Genie(Talk, Picking, Again):
         question = found.question() or "Which ingredient should I avoid?"
         terms = rules.ask - self._avoided_before(t)
         if found.clarify in ("confirm", "someone_else"):
-            other = found.clarify == "someone_else"
-            question = self._say(
-                conv, "ask_avoid_other" if other else "ask_avoid", terms=self._terms(conv, terms)
-            )
+            question = self._avoid_question(conv, terms)
             t.notes = [n for n in t.notes if n != t.noted]  # not "I'll avoid it" and "should I?" at once
         return await self._ask_about(t, terms, question)
 
@@ -877,7 +885,8 @@ class Genie(Talk, Picking, Again):
             return await self._ingredient_found_later(t)
         conv.unknown_allergy = True  # until this answer, or a later one, names it
         request = conv.pending_request
-        found = foods_named(t.said) if not scan(t.text).loosen else set()
+        answer = scan(t.text)
+        found = foods_named(t.said) - answer.theirs if not answer.loosen else set()
         words = [w for w in re.findall(r"[a-z]+", t.said.lower()) if w not in _ANSWER_FILLER]
         unsure = bool(_DONT_KNOW.search(t.said.lower()))
         plain = consent.read(t.text)[0] == "other" and not rd.buying(t.said) and not rd.browsing(t.said)
@@ -908,6 +917,9 @@ class Genie(Talk, Picking, Again):
 
     async def _avoid(self, t: _Turn, found: set[str]) -> None:
         conv = t.conv
+        if conv.nameless_theirs:  # "my son reacts to something in it" ... "I think it's the cashews"
+            conv.nameless_theirs = False
+            return await self._avoid_for_other(t, found)
         new = sorted(found - {*conv.restrictions, *self._profile_allergens(conv)})
         if new:
             conv.restrictions = sorted({*conv.restrictions, *new})
@@ -920,12 +932,28 @@ class Genie(Talk, Picking, Again):
             await self._restrictions_changed(t)
         conv.unconfirmed = sorted(set(conv.unconfirmed) - set(conv.restrictions))
 
+    async def _avoid_for_other(self, t: _Turn, terms: Iterable[str]) -> None:
+        """Left out for somebody else who eats with them, until this order is placed. Every search and the
+        check before every summary use it. It is never saved, and never sent to the cart's own limits,
+        which would outlast the order."""
+        conv = t.conv
+        new = sorted(set(terms) - {*conv.restrictions, *self._profile_allergens(conv)})
+        if not new:
+            return
+        conv.unconfirmed = sorted({*conv.unconfirmed, *new})
+        conv.theirs = {**conv.theirs, **dict.fromkeys(new, True)}
+        t.notes.append(self._say(conv, "avoid_for_other", terms=self._terms(conv, new)))
+        await t.em.emit("safety", f"Leaving out {self._terms(conv, new)} in this order, for somebody else.",
+                        check="restrictions", added=[], this_order=new)  # fmt: skip
+        await self._restrictions_changed(t)
+
     async def _ingredient_found_later(self, t: _Turn) -> str | None:
         """ "It was the cashews", some messages after Genie asked. An allergy the user has besides the unknown
         one ("I'm also allergic to soy") is recorded as usual, and the unknown one stays unknown."""
         if not t.conv.unknown_allergy or not _IT_WAS.search(t.said.lower()):
             return None
-        found = foods_named(t.said) if not scan(t.text).loosen else set()
+        answer = scan(t.text)
+        found = foods_named(t.said) - answer.theirs if not answer.loosen else set()
         if not found and not t.added:
             return None
         await self._avoid(t, found)
@@ -1099,6 +1127,8 @@ class Genie(Talk, Picking, Again):
     async def _apply_rules(self, t: _Turn, rules: Any, model_terms: list[str] | None = None) -> None:
         conv = t.conv
         before = set(conv.restrictions)
+        others = rules.theirs & rules.exclude  # "no egg for my son": this order, and never saved
+        rules = replace(rules, exclude=rules.exclude - others)
         merged = merge(self._profile_allergens(conv), conv.restrictions, model_terms or [], rules)
         # A union. What was said in a chat stays, also while the profile says the same: the host compares this
         # list with the user's other chats, so a term dropped here would look new in every turn.
@@ -1118,8 +1148,16 @@ class Genie(Talk, Picking, Again):
         if freed:  # it was only asked about, never a restriction: the user's word settles it
             t.freed = True
             t.notes.append(self._say(conv, "not_avoiding", terms=self._terms(conv, freed)))
+        doubt = set(conv.unconfirmed) - set(conv.theirs)  # about the user: somebody else's changes nothing
         waiting = (set(conv.unconfirmed) | rules.hold) - set(conv.restrictions) - rules.loosen
         conv.unconfirmed = sorted(waiting - set(self._profile_allergens(conv)))
+        whose_now = (set(conv.theirs) - rules.hold) | (rules.theirs - doubt)
+        conv.theirs = {x: conv.theirs.get(x, False) for x in conv.unconfirmed if x in whose_now}
+        spared = {x for f in rules.findings if f.kind == "other" for x in f.terms}
+        spared -= {*merged.in_force, *conv.unconfirmed, *others}
+        if spared:
+            t.notes.append(self._say(conv, "not_for_this", terms=self._terms(conv, spared)))
+        await self._avoid_for_other(t, others)
         if added:
             if t.noted in t.notes:  # the model named one more: one sentence, not two
                 t.notes.remove(t.noted)
@@ -1167,7 +1205,7 @@ class Genie(Talk, Picking, Again):
         if not conv.cart_lines():
             listed = conv.phase == "choosing" and conv.options and not conv.options[0].alternative
             conv.options = []  # the new rule may exclude some of them
-            if listed and conv.last_search is not None and not conv.unconfirmed:
+            if listed and conv.last_search is not None and not conv.open_terms():
                 kept = {"wishes": look.get("wishes") or [], "kitchens": look.get("kitchens") or []}
                 return await self._suggest(t, dict(conv.last_search), **kept, goes_on=True)
             return await self._ask(t, self._say(conv, "what_order"), "restriction_only")
@@ -1332,11 +1370,18 @@ class Genie(Talk, Picking, Again):
         if conv.phase != "clarifying" or not conv.pending_safety:
             return None
         reading, _, rest = consent.read(t.text)
+        own = bool(_ITS_MINE.match(t.said.lower().strip()))
+        if own:
+            reading, rest = "yes", ""
+        elif whose.not_eating(t.said.lower()) and set(conv.pending_safety) <= set(conv.theirs):
+            reading, rest = "no", ""  # "no need, she isn't eating"
         if reading not in ("yes", "amend", "no"):
             conv.pending_safety = []
             return None
         asked, conv.pending_safety = set(conv.pending_safety), []
         conv.phase, conv.last_question = "idle", None
+        others = set() if own else {x for x in asked if x in conv.theirs}
+        conv.theirs = {x: yes for x, yes in conv.theirs.items() if x not in asked}
         conv.unconfirmed = sorted(set(conv.unconfirmed) - asked)
         if reading == "no":
             kept = asked & set(conv.restrictions)
@@ -1345,9 +1390,12 @@ class Genie(Talk, Picking, Again):
                     t.notes.append(self._say(conv, key, terms=self._terms(conv, terms)))
         else:
             also = terms_for(rest)[0]
-            asked |= also
-            if also:
+            if also or about_other(rest.lower()):  # "yes, he's eating with us"
                 rest = ""
+            if others:  # a yes for somebody else covers this order, and whatever is named with it
+                await self._avoid_for_other(t, others | also)
+            asked = (asked - others) | (set() if others else also)
+        if asked and reading != "no":
             new = sorted(asked - set(conv.restrictions))
             conv.restrictions = sorted({*conv.restrictions, *asked})
             t.notes = [n for n in t.notes if n != t.noted]
@@ -1511,6 +1559,11 @@ class Genie(Talk, Picking, Again):
         conv.cart = {"items": [], "total": 0}
         conv.requested, conv.authorised, conv.past, conv.looking = [], [], [], {}
         conv.left_out = {food: True for food, lasting in conv.left_out.items() if lasting}
+        done = {x for x, yes in conv.theirs.items() if yes}  # left out for somebody who ate with them
+        conv.unconfirmed = [x for x in conv.unconfirmed if x not in done]
+        conv.theirs = {x: False for x in conv.theirs if x not in done}
+        if conv.nameless_theirs:
+            conv.unknown_allergy = conv.nameless_theirs = False
         conv.limits = Limits()  # spending, time and spice were for this order; diet and allergies stay
         await t.em.emit("order_status", f"Order {d['status']}.", source="placed", **self._order_view(d))
         at = _ist(d.get("estimated_delivery_at"))
@@ -1937,7 +1990,7 @@ class Genie(Talk, Picking, Again):
             in_force={*self._profile_allergens(t.conv), *t.conv.restrictions, *t.conv.unconfirmed},
         )  # fmt: skip
         upd["allergens_mentioned"] = list(weighed.accept)
-        t.ask_terms = list(weighed.ask)
+        t.ask_terms, t.ask_theirs = list(weighed.ask), list(weighed.theirs)
         if weighed.drop:
             dropped.append("allergens")
         if weighed.accept or weighed.ask:
@@ -2072,6 +2125,7 @@ class Genie(Talk, Picking, Again):
         conv = t.conv
         await self._apply_rules(t, scan(""), list(intent.allergens_mentioned))  # the rules ran already
         conv.unconfirmed = sorted({*conv.unconfirmed, *t.ask_terms})
+        conv.theirs = {**dict.fromkeys(t.ask_theirs, False), **conv.theirs}
         if intent.claims_preapproval:
             await t.em.emit(
                 "safety",
@@ -2092,9 +2146,7 @@ class Genie(Talk, Picking, Again):
                 "text": t.text, "intent": intent.model_dump(mode="json"), "unsure": sorted(t.unsure),
             }  # fmt: skip
             terms, t.ask_terms = t.ask_terms, []
-            return await self._ask_about(
-                t, terms, self._say(conv, "ask_avoid", terms=self._terms(conv, terms))
-            )
+            return await self._ask_about(t, terms, self._avoid_question(conv, terms))
         if t.per_head and intent.intent == "order_food":
             return await self._ask_heads(t, intent)
         signals = self._signals(t, intent, rules)
@@ -3168,7 +3220,7 @@ class Genie(Talk, Picking, Again):
             return await self._ask(t, question, "swap_for_what")
         if conv.unknown_allergy:  # the server would choose the dish
             return await self._no_pick(t)
-        if conv.left_out:  # the server doesn't know what they don't want, so it can't choose either
+        if conv.left_out or conv.unconfirmed:  # the server doesn't know these, so it can't choose either
             return await self._swap_choice(t, line, comps)
         self._decide(t, "swap", ",".join(comps) or "similar")
         args: dict[str, Any] = {"dish_id": line["dish_id"], "strategy": (comps or ("similar",))[0]}

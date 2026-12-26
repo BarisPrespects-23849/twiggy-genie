@@ -158,6 +158,10 @@ class Conversation:
     # Terms asked about and not answered yet: left out of every search and blocked at the preview, but not
     # recorded as a restriction (never sent to the cart's limits or the user's other chats).
     unconfirmed: list[str] = field(default_factory=list)
+    # Of `unconfirmed`: what is about somebody else. True: the user said yes, so it is left out until this
+    # order is placed. Never saved for the user: not in `restrictions`, not in the cart's limits.
+    theirs: dict[str, bool] = field(default_factory=dict)
+    nameless_theirs: bool = False  # the reaction nobody has named an ingredient for is somebody else's
     # The request that was interrupted by a safety question: {"text", "intent" | None}. It continues after
     # the answer, so the user doesn't have to repeat it.
     pending_request: dict[str, Any] | None = None
@@ -178,6 +182,10 @@ class Conversation:
     def avoiding(self) -> list[str]:
         """What Genie leaves out of its offers: the restrictions, and what it has asked about."""
         return sorted({*self.restrictions, *self.unconfirmed})
+
+    def open_terms(self) -> list[str]:
+        """Asked about and not answered."""
+        return [x for x in self.unconfirmed if not self.theirs.get(x)]
 
     def public(self) -> dict[str, Any]:
         """What a browser may see: no confirmation id, no tokens, no seen-id caches."""

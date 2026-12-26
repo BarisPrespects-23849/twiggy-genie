@@ -122,6 +122,21 @@ PHRASES: dict[str, tuple[str, str]] = {
         "Menus here don't record '{word}'. Going by what they do record: ",
         "Menu mein '{word}' nahi likha hota. Jo likha hai uske hisaab se: ",
     ),
+    # ---- somebody else's allergy
+    "ask_avoid_other": (
+        "Just to be sure: should I avoid {terms} in this order, for the person you mentioned? "
+        "If it's your own allergy, say \"it's mine\".",
+        "Bas pakka karne ke liye: jinka aapne zikr kiya, unke liye kya main is order mein {terms} avoid karun? "
+        "Agar allergy aapki apni hai to \"meri hai\" bolo.",
+    ),
+    "avoid_for_other": (
+        "Okay, no {terms} in this order. I haven't saved it as an allergy of yours.",
+        "Theek hai, is order mein {terms} nahi. Ise aapki allergy ke roop mein save nahi kiya.",
+    ),
+    "not_for_this": (
+        "I understood that {terms} is a problem for somebody who isn't eating this, so I'm not leaving it out.",
+        "Main samjha ki {terms} ki dikkat unhe hai jo yeh nahi kha rahe, isliye use hata nahi raha.",
+    ),
     # ---- foods they don't want (a dislike, not an allergy)
     "left_out": (
         "Leaving out {foods} for this order. Menus list dish names, not ingredients, so I go by the names.",

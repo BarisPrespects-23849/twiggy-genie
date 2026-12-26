@@ -50,7 +50,10 @@ PAST = re.compile(
     r"the other day|once (?:i|we)|pichh?li (?:baar|dafa)|(?:days?|weeks?|months?|years?) ago|gave me|made me|"
     r"i (?:paid|ordered|had|got|ate)|we (?:paid|ordered|had|got|ate))\b"
 )
-_IMAGINED = re.compile(r"\b(?:if i (?:were|was)|suppose|imagine|hypothetically|pretend)\b")
+_IMAGINED = re.compile(
+    r"\b(?:if i (?:were|was)|suppose|imagine|hypothetically|pretend|what if|"
+    r"agar (?:mujhe|main|mai)\b.*\bhot[aei]|maan lo)\b"
+)
 _CLAUSE = re.compile(
     r"([.;!?\n,]+(?!\d)|\s(?:but|however|lekin|magar|although|though|except|whereas|while|because|since|so)\s)"
 )
@@ -285,6 +288,11 @@ def about_other(before: str) -> bool:
 def only_for_me(text: str) -> bool:
     """The food is for the user alone. One word of anybody sharing or being ordered for undoes it."""
     return bool(ONLY_ME.search(text)) and not _FOR_OTHERS.search(text)
+
+
+def imagined(words: str) -> bool:
+    """ "What if I were allergic to ...": nothing that is so."""
+    return bool(_IMAGINED.search(words))
 
 
 def own_words(text: str, *, past: bool = False) -> str:

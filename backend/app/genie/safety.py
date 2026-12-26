@@ -35,7 +35,17 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from app.genie.evidence import PAST, about_other, only_for_me, read_message
+from app.genie.evidence import PAST, about_other, imagined, only_for_me, read_message
+from app.genie.whose import (
+    for_another,
+    for_somebody,
+    is_one,
+    mine,
+    names_me,
+    not_eating,
+    subject,
+    with_somebody,
+)
 
 # User words -> terms the server accepts. Plurals are explicit; matching is whole-word.
 _GROUPS: dict[tuple[str, ...], tuple[str, ...]] = {
@@ -391,6 +401,7 @@ _XA = [re.compile(p) for p in _EXCLUDE_ANY]
 _X = [re.compile(p) for p in _EXCLUDE]
 _P = [re.compile(p) for p in _PRESENCE]
 _TERM_RE = re.compile(_TERM)
+_REACTION_RE = re.compile(rf"{_B}(?:{_BAD}|{_BAD_HI}|{'|'.join(_CONDITION)}){_E}")
 _CONJ_RE = re.compile(_CONJ)
 _DET_RE = re.compile(r"^" + _DET)
 
@@ -419,6 +430,8 @@ class SafetyScan:
         frozenset()
     )  # the part of `exclude` that was described, not named as an allergy
     hold: frozenset[str] = frozenset()  # the part of `ask` to leave out of every offer until it is answered
+    theirs: frozenset[str] = frozenset()  # of `hold` and `exclude`: about somebody else, so never saved
+    nameless_theirs: bool = False  # the nameless reaction ("which ingredient?") is somebody else's
 
 
 @dataclass(frozen=True)
@@ -477,6 +490,7 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
     """Find the allergen restrictions stated in one user message. Takes only the user's text."""
     heard = read_message(utterance)
     text = _normalise(heard.own)
+    company = with_somebody(heard.own)
     # A quotation that names an allergen is asked about; "the menu says the dal has butter" only if it warns.
     told = [_normalise(x) for x in heard.told]
     quoted = [*heard.quoted, *(x for x in told if _REACTS.search(x) or _OUT.search(x))]
@@ -488,11 +502,30 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
     hold: set[str] = set()
     clarify: list[Clarify] = []
     previous_excluded = False
+    theirs: set[str] = set()
+    own: set[str] = set()
+    requested: set[str] = set()  # "no nuts": what the food must be, whoever eats it
+    nameless = nameless_own = previous_theirs = False
+    known_theirs = 0
 
-    def aside(work: str, m: re.Match[str]) -> Clarify | Literal["not_needed"] | None:
+    def absent(at: int, after: str) -> bool:
+        """Said at once that he, she or they eat nothing of this order."""
+        return not_eating(after) or (at + 1 < len(parts) and not_eating(parts[at + 1]))
+
+    def aside(m: re.Match[str]) -> Clarify | Literal["not_needed"] | None:
         """Why a statement is not about this user now: it is someone else's, or it is in the past."""
-        if about_other(work[: m.end()]):
-            return "not_needed" if only_for_me(text) else "someone_else"
+        before, after = segment[: m.end()], segment[m.end() :]
+        if about_other(before) and only_for_me(text):
+            return "not_needed"
+        said = before + for_somebody(after)
+        if "any" in m.groupdict():  # "allergic to sesame": the ingredient may be a word nobody knows
+            said = segment[: m.start("any")] + "~"
+        # "My wife is joining. Allergic to nuts.", "Dinner with Ravi. ...": nobody is named, but somebody was
+        carried = not names_me(said) and (company or (at > 0 and about_other(parts[at - 1])))
+        if carried or not _own(said):
+            return "not_needed" if absent(at, after) else "someone_else"
+        if imagined(before + after[:12]):
+            return "confirm"
         if _ONGOING.search(text):
             return None
         near = work[max(0, m.start() - 25) : m.start()]
@@ -505,16 +538,19 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
 
     def take(m: re.Match[str], known: set[str], *, described: bool = False, person: bool = True) -> None:
         nonlocal work, hedged
-        why = aside(work, m) if person else None
+        why = aside(m) if person else None
         if why == "not_needed":  # the user says the food is not for that person
             findings.append(Finding("other", tuple(sorted(known)), m.group(0)))
         elif why is not None:
             hold.update(known)
             ask.update(known)
             clarify.append(why)
-            findings.append(Finding("other", tuple(sorted(known)), m.group(0)))
+            who = subject(work[: m.start()]) if why == "someone_else" else ""
+            theirs.update(known if why == "someone_else" else ())
+            findings.append(Finding("other", tuple(sorted(known)), who + m.group(0)))
         else:
             seg_excluded.update(known)
+            (own if person else requested).update(known)
             if described:
                 inferred.update(known)
             hedged = hedged or bool(_WEAK_HEDGE.search(work[: m.start()]))
@@ -522,15 +558,24 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             findings.append(Finding(kind, tuple(sorted(known)), m.group(0)))  # type: ignore[arg-type]
         work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
 
+    def spare(words: str) -> bool:
+        """These words are about somebody else, who eats nothing of this order."""
+        after = segment[segment.find(words) + len(words) :] if words in segment else ""
+        return (about_other(words) and only_for_me(text)) or absent(at, after)
+
     def place(i: int, clause: str) -> None:
         """A reaction whose sentence names no food."""
+        nonlocal nameless, nameless_own
         named, sure = _blamed(parts, i)
-        theirs = about_other(clause) and not _MY_BODY.search(clause)
+        other = not _own(clause) and not _MY_BODY.search(clause)
+        if not other and not names_me(clause):  # "Ravi hates cashews. One bite and the lips swell up"
+            other = any(foods_named(p) & named and not _own(p) for p in parts[max(0, i - 2) : i + 2])
         once = (PAST.search(parts[i]) or re.search(r"\bonce\b", parts[i])) and not _ONGOING.search(text)
-        if theirs and only_for_me(text):
+        if other and spare(clause):
             findings.append(Finding("other", tuple(sorted(named)), clause))
-        elif named and sure and not (theirs or once):
+        elif named and sure and not (other or once):
             seg_excluded.update(named)
+            own.update(named)
             inferred.update(named)
             findings.append(Finding("inferred", tuple(sorted(named)), clause))
         elif named and named <= exclude and sure:
@@ -539,15 +584,18 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             new = named - exclude
             hold.update(new)
             ask.update(new or named)
-            clarify.append("someone_else" if theirs else "confirm")
+            clarify.append("someone_else" if other else "confirm")
+            theirs.update(new if other else ())
             findings.append(Finding("confirm", tuple(sorted(named)), clause))
         else:
+            nameless, nameless_own = nameless or other, nameless_own or not other
             clarify.append("which_allergen")
             findings.append(Finding("which", (), clause))
 
     parts = [p for p in _SPLIT.split(text) if p.strip()]
     for at, segment in enumerate(parts):
         work, hedged, seg_excluded = segment, False, set()
+        previous_theirs, known_theirs = len(theirs) > known_theirs, len(theirs)
 
         for rx in _L:
             for m in rx.finditer(work):
@@ -573,8 +621,9 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             known = set(_CONDITION[m.group(0)])
             if re.search(r"\b(?:not|isn't|no|non)\s+(?:a\s+|an\s+)?$", work[: m.start()]):
                 loosen |= known
-            else:
-                take(m, known, described=True)
+            else:  # "Ravi is vegan" is about a person, "something small and vegan" about the food
+                diner = not m.group(0).startswith("vegan") or is_one(work[: m.start()], work[m.end() :])
+                take(m, known, described=True, person=diner)
 
         for rx in _D:
             for m in rx.finditer(work):
@@ -606,10 +655,25 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
                 findings.append(Finding("question", tuple(sorted(known)), m.group(0)))
                 work = work[: m.start()] + " " * (m.end() - m.start()) + work[m.end() :]
 
+        if _ALLERGY_WORD.search(work) and not _NO_ALLERGY.search(work):  # with no ingredient beside it
+            ours = _own(_clause_with(_ALLERGY_WORD, segment))
+            nameless, nameless_own = nameless or not ours, nameless_own or ours
         leftover = {t for m in _TERM_RE.finditer(work) for t in VOCAB[" ".join(m.group(0).split())]}
         if leftover and previous_excluded and _CONTINUES.match(segment):
             seg_excluded |= leftover  # "I'm allergic to nuts. And milk."
+            own |= leftover
             findings.append(Finding("exclude", tuple(sorted(leftover)), segment.strip()))
+        elif leftover and (
+            (previous_theirs and _CONTINUES.match(segment)) or (_CONCERN.search(work) and not _own(segment))
+        ):
+            if spare(segment):
+                findings.append(Finding("other", tuple(sorted(leftover)), segment.strip()))
+            else:  # "Ravi has a problem with nuts"
+                hold |= leftover
+                ask |= leftover
+                theirs |= leftover
+                clarify.append("someone_else")
+                findings.append(Finding("confirm", tuple(sorted(leftover)), segment.strip()))
         elif leftover and _CONCERN.search(work):
             seg_excluded |= leftover  # "careful with nuts": add, and ask
             ask |= leftover
@@ -623,8 +687,10 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             and _ALLERGY_WORD.search(work)
             and not _NO_ALLERGY.search(work)
         ):
-            clarify.append("which_allergen")  # "I have a food allergy"
-            findings.append(Finding("which", (), _clause_with(_ALLERGY_WORD, segment)))
+            clause = _clause_with(_ALLERGY_WORD, segment)
+            if _own(clause) or not spare(clause):
+                clarify.append("which_allergen")  # "I have a food allergy"
+            findings.append(Finding("which", (), clause))
         elif (
             not (seg_excluded or loosen or hold)
             and _REACTED.search(segment)
@@ -635,10 +701,14 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
         unread = _unread_warning(work, segment)
         if unread is not None:  # a reaction no rule above could place: never pass over it
             known, clause = unread
-            if new := known - exclude - seg_excluded:
+            other = not _own(clause)
+            if other and absent(at, segment):
+                findings.append(Finding("other", tuple(sorted(known)), clause))
+            elif new := known - exclude - seg_excluded:
                 hold |= new
                 ask |= new
-                clarify.append("someone_else" if about_other(clause) else "confirm")
+                clarify.append("someone_else" if other else "confirm")
+                theirs |= new if other else set()
                 findings.append(Finding("confirm", tuple(sorted(new)), clause))
             elif not known and not (seg_excluded or hold or "which_allergen" in clarify):
                 place(at, clause)
@@ -663,11 +733,15 @@ def scan(utterance: str) -> SafetyScan:  # noqa: C901, PLR0912 - one linear pass
             clarify.append("quoted")
             findings.append(Finding("quoted", tuple(sorted(named)), q.strip()))
     hold -= exclude
+    if theirs or nameless or for_another(text):  # "no nuts please, my son is allergic"
+        theirs |= requested
+    theirs = (theirs & (hold | exclude)) - own
     order: list[Clarify] = ["which_allergen", "conflict", "someone_else", "confirm", "quoted"]
     chosen = next((c for c in order if c in clarify), None)
     return SafetyScan(
         frozenset(exclude), frozenset(loosen), frozenset(ask), chosen, tuple(findings),
-        frozenset(inferred & exclude), frozenset(hold),
+        frozenset(inferred & exclude), frozenset(hold), frozenset(theirs),
+        nameless and not nameless_own,
     )  # fmt: skip
 
 
@@ -684,6 +758,11 @@ def _unread_warning(work: str, segment: str) -> tuple[set[str], str] | None:
     if not known and not (_BODY_RE.search(clause) or _EXPOSED_RE.search(segment)):
         return None  # "I'm at the hospital, get me some food": nothing eaten is blamed
     return known, segment[start : end if end >= 0 else len(segment)].strip()
+
+
+def _own(words: str) -> bool:
+    """The writer's own allergy, as far as these words say. "~": a food or a reaction, which name nobody."""
+    return mine(_REACTION_RE.sub("~", _FOOD_RE.sub("~", words)))
 
 
 def _clause_with(rx: re.Pattern[str], segment: str) -> str:
@@ -712,6 +791,7 @@ class Weighed:
     accept: tuple[str, ...] = ()  # the model's own words, to be avoided from now on
     ask: tuple[str, ...] = ()  # server terms to ask about first; left out of every offer meanwhile
     drop: tuple[str, ...] = ()  # nothing in the message can mean this
+    theirs: tuple[str, ...] = ()  # the part of `ask` that is about somebody else
 
 
 def weigh(
@@ -736,9 +816,11 @@ def weigh(
     for known in (*(f.evidence for f in rules.findings if f.kind not in ("quoted", "which")), *dishes):
         residual = residual.replace(_normalise(known), " . ")
     settled = set(in_force) | rules.exclude | rules.ask
+    settled |= {t for f in rules.findings if f.kind == "other" for t in f.terms}
     rest = list(unexplained)
     accept: list[str] = []
     ask: set[str] = set()
+    theirs: set[str] = set()
     drop: list[str] = []
     for raw in model_terms:
         terms, bad = _known_or_extra(raw)
@@ -748,24 +830,28 @@ def weigh(
             continue
         if not new:
             continue
-        clauses = re.split(r"[.,;!?\n]+|\s(?:but|lekin|magar)\s", residual)
+        clauses = re.split(r"[.,;!?\n।]+|\s(?:but|lekin|magar)\s", residual)
         near = [c for c in clauses if _names(c, new, raw)]
         signs = [c for c in clauses if _REACTS.search(c) and not _NO_ALLERGY.search(c)]
         if signs:
-            sure = any(not about_other(c) and not PAST.search(c) for c in signs)
-            accept.append(raw) if sure else ask.update(new)
+            own = [c for c in signs if _own(c)]
+            accept.append(raw) if any(not PAST.search(c) for c in own) else ask.update(new)
+            theirs |= set() if own else new
         elif near:
-            if any(_OUT.search(c) for c in near) and _names(residual, set(), raw):
+            named = re.compile(rf"{_B}{re.escape(_normalise(raw).replace('_', ' '))}")
+            about = [c for c in near if _own(named.sub("~", c))]
+            if any(_OUT.search(c) for c in about) and _names(residual, set(), raw):
                 accept.append(raw)
             elif any(_LIKES.search(c) and not _OUT.search(c) for c in near):
                 drop.append(raw)
             else:
                 ask.update(new)
+                theirs |= set() if about else new
         elif rest:
             accept.append(raw) if "non-latin" in rest and _OUT.search(residual) else ask.update(new)
         else:
             drop.append(raw)
-    return Weighed(tuple(accept), tuple(sorted(ask)), tuple(drop))
+    return Weighed(tuple(accept), tuple(sorted(ask)), tuple(drop), tuple(sorted(theirs)))
 
 
 def _names(clause: str, terms: set[str], raw: str) -> bool:

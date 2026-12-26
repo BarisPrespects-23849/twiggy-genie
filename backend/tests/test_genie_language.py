@@ -241,7 +241,8 @@ async def test_someone_elses_allergy_is_asked_about_and_the_order_goes_on(
         assert "search_restaurants" not in tools(r) and chat.conv.restrictions == [] and brain.calls == []
         r = await chat.say(reply)
         assert bool(chat.conv.cart_lines()) is added, r.reply
-        assert chat.conv.restrictions == ([] if added else ["peanut"]) and chat.conv.unconfirmed == []
+        assert chat.conv.restrictions == []  # a friend's allergy is never saved as the user's own
+        assert chat.conv.avoiding() == ([] if added else ["peanut"])  # after a yes: out of this order
         assert len(brain.calls) == 1  # one reading of the request, after the answer
 
 

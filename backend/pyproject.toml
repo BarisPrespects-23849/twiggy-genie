@@ -48,6 +48,7 @@ ignore = ["S101"]  # assert is fine in tests
 "app/genie/earlier.py" = ["E501"]  # tables of patterns, one idea per line
 "app/genie/leaveout.py" = ["E501"]  # tables of patterns, one idea per line
 "app/genie/stance.py" = ["E501"]  # tables of patterns, one idea per line
+"app/genie/whose.py" = ["E501"]  # tables of patterns, one idea per line
 "app/genie/followups.py" = ["E501"]  # tables of patterns, one idea per line
 "app/genie/phrases.py" = ["E501"]  # a table of sentences, one per line
 "scripts/genie_eval/conversations.py" = ["E501"]  # a table of cases, one message per line

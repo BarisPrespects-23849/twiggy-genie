@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.domain.normalize import normalize_allergens
-from app.genie import evidence, safety
+from app.genie import evidence, safety, whose
 from app.genie.safety import VOCAB, merge, scan
 
 N = frozenset({"peanut", "tree_nut"})
@@ -181,7 +181,8 @@ def test_only_the_users_text_goes_in():
     assert list(inspect.signature(merge).parameters) == ["profile", "session", "model_terms", "rules"]
     pure = {"re", "collections.abc", "dataclasses", "typing"}  # no tools, client or catalogue
     for module, allowed in (
-        (safety, pure | {"app.genie.evidence"}),
+        (safety, pure | {"app.genie.evidence", "app.genie.whose"}),
+        (whose, {"re", "app.genie.evidence"}),
         (evidence, {"re", "dataclasses", "functools"}),
     ):
         tree = ast.parse(Path(module.__file__).read_text())

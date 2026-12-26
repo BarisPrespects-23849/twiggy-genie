@@ -389,7 +389,7 @@ class Picking:
         kinds = list({refs.base_name(d["name"]): d for d in reversed(fits)}.values())[::-1][:3]
         how = self._how(conv, comps)
         if not kinds:
-            foods = self._and(conv, list(conv.left_out))
+            foods = self._and(conv, [*conv.left_out, *(x.replace("_", " ") for x in conv.unconfirmed)])
             why = self._say(conv, "swap_choice_none", foods=foods, place=place, name=line["name"], how=how)
             return await self._preview(t, prefix=" ".join(why.split()))
         self._decide(t, "ask", "swap_choice")
