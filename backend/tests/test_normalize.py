@@ -84,3 +84,34 @@ def test_budget_parsing(raw: object, expected: int) -> None:
 def test_bad_budget_is_rejected(bad: object) -> None:
     with pytest.raises(NormalizationError):
         normalize_budget(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("said", "canonical", "extra"),
+    [
+        ("cashew nuts", ["tree_nut"], []),
+        ("Kaju", ["tree_nut"], []),
+        ("hazelnut", ["tree_nut"], []),
+        ("moongphali", ["peanut"], []),
+        ("peanut butter", ["peanut"], []),
+        ("doodh", ["dairy"], []),
+        ("milk products", ["dairy"], []),
+        ("gehu", ["gluten"], []),
+        ("anda", ["egg"], []),
+        ("egg whites", ["egg"], []),
+        ("crabs", ["shellfish"], []),
+        ("machhli", [], ["fish"]),
+        ("paneer", [], ["paneer"]),  # a food, not the ingredient: compared with the names of dishes
+    ],
+)
+def test_an_ingredient_counts_by_any_of_its_names(said, canonical, extra):
+    result = normalize_allergens([said])
+    assert (result.canonical, result.extra) == (canonical, extra)
+
+
+def test_every_name_the_chat_knows_means_the_same_in_a_profile():
+    from app.genie.safety import VOCAB
+
+    for word, terms in VOCAB.items():
+        got = normalize_allergens([word])
+        assert {*got.canonical, *got.extra} == set(terms), word

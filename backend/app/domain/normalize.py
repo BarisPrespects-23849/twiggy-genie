@@ -80,9 +80,27 @@ _ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
     "crab": ("shellfish",),
     "lobster": ("shellfish",),
 }
+# The same ingredients by other names. A term nobody knows is only compared with the names of dishes, so
+# "kaju" or "cashew nuts" kept as such would let nearly every cashew through. Food made of an ingredient
+# ("paneer") stays a term of its own: "no paneer" is about paneer. Keys have no spaces (see _key).
+_MORE_NAMES = {
+    "peanut": "peanutbutter monkeynut monkeynuts moongphali moongfali mungfali mungphali mumfali "
+    "singdana shengdana",
+    "tree_nut": "cashewnut cashewnuts kaju badam badaam pistachionut pistachionuts pista akhrot hazelnut "
+    "hazelnuts pecan pecans pecannut pecannuts macadamia macadamianut macadamianuts brazilnut brazilnuts "
+    "dryfruit dryfruits mewa meva",
+    "dairy": "dairyproduct dairyproducts milkproduct milkproducts cowmilk cow'smilk doodh dudh casein",
+    "gluten": "gehun gehu maida atta",
+    "soy": "soybeans soyabean soyabeans soyachunks tofu",
+    "egg": "anda andaa ande ando eggwhite eggwhites eggyolk eggyolks",
+    "shellfish": "crabs lobsters crustacean crustaceans jhinga jheenga jinga",
+}
+for _allergen, _names in _MORE_NAMES.items():
+    _ALLERGEN_ALIASES.update(dict.fromkeys(_names.split(), (_allergen,)))
 # Terms outside the dataset's vocabulary that imply one inside it, plus an extra name-matched term.
 _ALLERGEN_ALIASES_WITH_EXTRA: dict[str, tuple[tuple[str, ...], str]] = {
     "seafood": (("shellfish",), "fish"),
+    **{name: ((), "fish") for name in ("machli", "machhli", "machhi", "macchi", "machi")},
 }
 _EXTRA_RE = re.compile(r"^[a-z][a-z \-]{1,39}$")
 MAX_EXTRA_ALLERGENS = 10
