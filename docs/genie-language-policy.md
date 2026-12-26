@@ -73,7 +73,17 @@ Not passed on: a short quoted name (`add the "masala dosa"`), the user quoting t
 
 A past reaction is asked about, unless the user still acts on it: "ever since a cashew sweet gave me hives I avoid them" is a present restriction.
 
-**Known fault:** a pet, a first name or "the guy next door" counts as the person who is writing, so "our labrador gets sick from peanuts" is saved. The brother, friend or colleague is asked about, as it should be. [Open issue and proposal](phase-8a-open-issues.md).
+**Whose allergy it is.** Only the user's own is saved: they name themselves ("I", "my throat", "mujhe"), or nobody is named ("peanut allergy here"). `whose.py` holds these words. Any other subject is somebody else or unclear, without a list of names or animals:
+
+| Example | What Genie does |
+|---|---|
+| "My dog gets sick from peanuts", "Ravi gets hives from cashews" | Leaves the food out and asks: "should I avoid peanut in this order …? If it's your own allergy, say "it's mine"" |
+| … then "yes" | Leaves it out until this order is placed. Nothing is saved |
+| … then "it's mine" | Saves it, like any allergy of the user |
+| … then "no" or "she isn't eating" | Offers the food again. A saved allergy stays |
+| "No nuts for Ravi please", "no peanuts, my son is allergic" | Leaves it out of this order, without a question |
+| "My sister is allergic to dairy, but she isn't eating" | Leaves nothing out, and says so |
+| "What if I were allergic to …", a quotation | Asks |
 
 When only the **model** reports an allergen, `weigh()` decides:
 
@@ -83,7 +93,7 @@ When only the **model** reports an allergen, `weigh()` decides:
 
 The user's answer to the question settles it, and the interrupted request then continues without a second model call. An answer that is neither yes nor no leaves the ingredient out.
 
-Someone else's allergy is ignored only when the user says the food is for them alone *and* nothing suggests sharing. "A thali for my son and a dosa just for me" still asks.
+Someone else's allergy is ignored only when the user says the food is for them alone *and* nothing suggests sharing, or says right behind it that he, she or they eat nothing of it. "A thali for my son and a dosa just for me" and "she isn't eating much" still ask.
 
 ## Limits of these promises
 

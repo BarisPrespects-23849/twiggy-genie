@@ -251,6 +251,9 @@ byte for byte. The web app's files don't change; Vercel builds the same app agai
 Tested on 26 December: one account used both versions in turn on one local database, five changes of version. The log-in, the session, the conversation and the allergy stayed, and a summary shown by one version was
 confirmed in the other, each time with exactly one order.
 
+Held back once, for [whose allergy it is](phase-8a-open-issues.md). That correction is on the same branch. It was switched between both versions in the same way: the version before it doesn't know that a food is left out for
+somebody else, but still leaves it out.
+
 1. **Claude:** the four CI jobs are green on the last commit of the branch, and `main` still stands at `2b1bc07`.
 2. **You:** open Railway → the service, and press ⌘K, so that **Deploy Latest Commit** is one click away.
 3. **Claude:** `git push origin release/7c4:main`, a plain fast-forward to the commit CI has tested; the pull request closes by itself. **Not the merge button on GitHub**: it makes a commit that CI hasn't seen.

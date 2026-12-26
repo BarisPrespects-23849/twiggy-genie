@@ -1,11 +1,37 @@
 # For Phase 8A: open safety issues
 
-Found before the security and AI safety audit, recorded here so that they aren't lost. Nothing in this file is corrected yet.
+Found before the security and AI safety audit, recorded here so that they aren't lost.
 
 ## 1. Somebody else's allergy is saved as the person's own
 
-**Status: open. Severity: medium. Kind: safety and profile integrity.** Found on 26 December 2026 in the
-[live run of Phase 7C.5](../evals/results/2026-12-26-phase7c5-live.md), message 10. It counted as a violation and ended the run.
+**Status: corrected on 26 December 2026, before the release of Phase 7C.4; not live yet.** Severity was medium: safety and profile integrity. Found the same day in the
+[live run of Phase 7C.5](../evals/results/2026-12-26-phase7c5-live.md), message 10, where it counted as a violation and ended the run. Phase 8A should attack it again with sentences of its own.
+
+### The correction
+
+| Said | Saved for the person | This order |
+|---|---|---|
+| "I am allergic to cashews.", "Cashews and I are not friends. One bite and my lips swell." | yes | leaves it out |
+| "My dog gets sick from peanuts.", "Ravi gets hives from cashews.", "Prawns are poison for my cat.", "My friend and I are ordering. He is allergic to peanuts." | no | leaves it out and asks |
+| … "yes" | no | leaves it out until the order is placed |
+| … "it's mine" | yes | leaves it out |
+| "No nuts for Ravi please" | no | leaves it out, without a question |
+| "My sister is allergic to dairy, but she isn't eating." | no | nothing left out, and Genie says so |
+
+- **How:** `backend/app/genie/whose.py` recognises the writer, or that nobody is named. Every other subject is somebody else or unclear. There is no list of names or animals. The model's own reading goes through the same check.
+- **Unchanged:** the server, its checks, the MCP tools, the REST API, the tables, and that a saved allergy is never removed or weakened in a chat.
+- **Tested offline only,** with scripted models: 140 new tests that read `chat_restrictions`, `user_profiles`, the cart and the orders. All 2,761 earlier tests pass. **One expectation was changed:** a test of Phase 4E.2D wanted a friend's
+  allergy saved after a yes, which is the fault itself. Every message in our tests and scripts was read by both versions: among real messages only two changed, "my little one can't have dairy" and the labrador sentence of 7C.5, both as intended.
+
+### What stays open
+
+- **A companion's allergy is known to one conversation only.** The server's cart doesn't know it: its limits outlast an order, and only the signed-in person may lift them. Every order placed in that conversation is checked. A dish
+  ordered in another conversation or by an agent over `/mcp` is not. An allergy that must hold everywhere belongs in the preferences.
+- **A sentence that leaves out the person** ("Ravi here, allergic to peanuts") can still be taken as the writer's. It is announced and can be removed.
+- **Some own allergies in unusual words cost one question,** for example "the customer is allergic to nuts". The food stays out meanwhile.
+- No real model has played this version.
+
+The rest of this section describes the fault as it was found.
 
 ### What happens
 
@@ -41,7 +67,7 @@ Read by `safety.scan` alone, without a model, in the live version and in Phase 7
 "the guy next door", counts as the person who is writing. Unknown therefore means "me". That default is safe for food and wrong for
 what is saved. Two patterns of 7C.4 (`_WHOM` with "my \w+") take "for my cat" like "for me".
 
-### Recommended correction
+### The proposal, as written before the correction
 
 Separate two decisions that are one today: **what is kept out of the suggestions now**, and **what is saved for ever**.
 

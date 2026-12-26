@@ -1125,7 +1125,24 @@ Three more rules answered from part of a message, so the model was never asked:
 
 **Advice** weighs what the menu records and nothing else. A recommendation adds the largest clear drawback ("Number 3 would be here 22 min sooner, though"), and "what's the catch?" lists everything another option does better. For a filling meal, dishes that people order beside a meal (rice, raita, vada) come last. That goes by the dish's name and is our own guess: no menu records portions.
 
-**Trade-offs.** These readers are patterns in English and Hinglish. Another language, or a sentence nobody thought of, falls back to the model or to a question. Two sentences that only seem linked can add an allergy that isn't one, and so can a sentence about a pet or a person who is only named ("Ravi gets hives from cashews"): whoever isn't on the list of people counts as the writer. The person sees it announced and can remove it in the preferences. This is an open issue with a proposed correction ([docs/phase-8a-open-issues.md](docs/phase-8a-open-issues.md)). "First or third, and what would I miss?" gets the drawbacks and no choice.
+**Trade-offs.** These readers are patterns in English and Hinglish. Another language, or a sentence nobody thought of, falls back to the model or to a question. Two sentences that only seem linked can add an allergy that isn't one. The person sees it announced and can remove it in the preferences. "First or third, and what would I miss?" gets the drawbacks and no choice.
+
+### Whose allergy it is
+
+"Our labrador gets sick from peanuts" was saved as the person's own allergy, for ever and for every client. The rule had a list of people ("brother", "boss"), and whoever wasn't on it counted as the writer.
+
+Now the **writer** has to be recognisable (`whose.py`, pure): "I", "my throat", "mujhe", or a statement that names nobody. Everybody else is somebody else, without a list. Two decisions that were one are apart:
+
+| | Kept out of searches and the summary | Saved for the person |
+|---|---|---|
+| Their own allergy | yes | yes: every conversation, the cart, `/mcp` |
+| Somebody else's, or unclear | yes, and one question | no |
+| … after a yes | yes, until this order is placed | no |
+| Somebody who isn't eating | no, and Genie says so | no |
+
+`Conversation.theirs` marks which held foods are about somebody else. They also stay in `unconfirmed`, which older versions read, so a rollback still leaves them out.
+
+**Trade-off.** A companion's allergy is Genie's to watch, in this conversation. The server's cart doesn't know it, because its limits outlast an order and only the signed-in person may lift them. Every order placed in this conversation is checked. A dish the person orders in *another* conversation, or an agent over `/mcp`, is not. For an allergy that must hold everywhere the person adds it in the preferences. An own allergy in unusual words costs one question.
 
 ## What a person ordered before, and an order on its way (Phase 7C)
 
