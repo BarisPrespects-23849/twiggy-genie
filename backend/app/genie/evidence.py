@@ -37,7 +37,8 @@ SELF = re.compile(
 # "my dad can't have dairy, but this one is only for me": what holds for the other person is not needed here.
 ONLY_ME = re.compile(
     r"\b(?:only|just|all) for (?:me|myself)\b|\bfor me (?:only|alone)\b|\b(?:sirf|bas|only) mere liye\b|"
-    r"\bmere (?:hi|akele) (?:ke )?liye\b"
+    r"\bmere (?:hi|akele) (?:ke )?liye\b|\b(?:just|only) me\b(?! (?:and|&|or)\b)|\bi'?m (?:eating |dining )?alone\b|"  # noqa: E501
+    r"\b(?:main|mai) (?:aaj )?akel[aei]\b"
 )
 _FOR_OTHERS = re.compile(
     rf"\b(?:for|with) (?:him|her|them|us|both|all|everyone|(?:my|our|the) (?:\w+ )?{_PEOPLE})\b|"

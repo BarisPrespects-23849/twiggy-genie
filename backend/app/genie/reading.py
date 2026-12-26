@@ -737,13 +737,29 @@ def number(word: str) -> int | None:
     return int(m.group(1)) if m else _COUNTS.get(word)
 
 
+_DOZENS = [
+    (re.compile(r"\b(?:half a|half|aadha|aadhi) (?:dozen|darjan)\b"), "6"),
+    (re.compile(r"\b(?:a|one|1|ek) (?:dozen|darjan)\b"), "12"),
+]
+_AFTER_DISH = re.compile(r"^(?:ki |ke |ka )?(?P<n>\w+) (?:plates?|portions?|pieces?|bowls?)\b")
+
+
+def without_limits(text: str) -> str:
+    """The message without its spending limits and delivery times: their numbers count no dishes, and in
+    "under 200 each" the "each" is about the price."""
+    t = norm(text).replace(",", " , ")
+    for rx in (*(rx for rx, _ in _MONEY), _MINUTES):
+        t = rx.sub(" . ", t)
+    return re.sub(r"\. +(?:each|apiece|per \w+)\b", ". ", t)
+
+
 def quantity_for(text: str, dish: str, nth: int = 0) -> int | None:
     """The count written next to this dish ("10 paneer biryanis", "masala dosa x2", "... for two").
     `nth`: which mention of it, for "two idlis ... and one more idli". None: no count is written.
     Limits and delivery times are taken out first."""
-    t = norm(text).replace(",", " , ")
-    for rx in (*(rx for rx, _ in _MONEY), _MINUTES):
-        t = rx.sub(" . ", t)
+    t = without_limits(text)
+    for rx, n12 in _DOZENS:
+        t = rx.sub(n12, t)
     toks = [w.strip(".") or "." for w in t.split()]
     want = dish_key(dish)
     if not want:
@@ -759,16 +775,25 @@ def quantity_for(text: str, dish: str, nth: int = 0) -> int | None:
     i = start - 1
     while i >= 0 and toks[i] in _UNIT:
         i -= 1
-    if i >= 0:
+    # "naan 3 aur dal 1", "dosa do plate aur idli teen": there the numbers follow their dishes
+    gap = toks[i + 1 : start]
+    listed = "aur" in gap and (
+        (end + 1 < len(toks) and toks[end + 1].isdigit()) or bool({"plate", "plates"} & set(gap))
+    )
+    if i >= 0 and not listed:
         n = number(toks[i])
-        if n is not None and not (toks[i] == "do" and i > 0 and toks[i - 1] in _VERB_DO):
-            if n == 12 and i > 0 and toks[i - 1] == "half":
-                return 6
-            if not (n == 1 and toks[i] in ("a", "an", "one") and i > 0 and toks[i - 1] == "for"):
-                return n
+        gives = i > 0 and toks[i] == "do" and toks[i - 1] in _VERB_DO
+        for_one = i > 0 and n == 1 and toks[i] in ("a", "an", "one") and toks[i - 1] == "for"
+        if n is not None and not gives and not for_one:
+            return n
+    plates = _AFTER_DISH.match(" ".join(toks[end + 1 : end + 4]))  # "masala dosa do plate", "ki do plate"
+    if plates and (n := number(plates["n"])) is not None:
+        return n
     after = toks[end + 1 : end + 3]
     if after and after[0] in ("x", "for", "times"):
         after = after[1:]
+    elif listed and after and after[0] != "do" and (len(after) == 1 or after[1] in (".", ",", "aur")):
+        pass  # "... aur idli teen": counted like the dish before
     elif after and number(after[0]) is not None and not (after[0].isdigit() or after[0][0] == "x"):
         after = []  # "masala dosa do" (give): only digits count directly after a dish
     n = number(after[0]) if after else None

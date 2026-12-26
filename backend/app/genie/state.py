@@ -146,6 +146,9 @@ class Conversation:
     pending_order: dict[str, Any] | None = None
     # "Which of your usual orders?": {"baskets", "wanted", "turn"}. Counts only for the next message.
     usuals: dict[str, Any] | None = None
+    # "A dosa each", and Genie asked for how many people: {"text", "intent", "unsure", "of": places of the
+    # items meant, "turn"}. Counts only for the next message.
+    heads: dict[str, Any] | None = None
     pending_safety: list[str] = field(default_factory=list)  # terms asked about ("should I avoid egg?")
     ingredient_asked: int = 0  # times Genie asked which ingredient caused a reaction, without an answer
     # The user reacts to something nobody could name. Genie then suggests nothing, and adds a dish only after

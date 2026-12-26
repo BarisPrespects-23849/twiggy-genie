@@ -31,7 +31,7 @@ from typing import Any
 import anyio
 
 from app.genie import cart_words as cw
-from app.genie import consent, earlier, leaveout, stance, suggest, usual
+from app.genie import consent, counting, earlier, leaveout, stance, suggest, usual
 from app.genie import followups as fu
 from app.genie import reading as rd
 from app.genie import references as refs
@@ -392,6 +392,8 @@ _T: dict[str, tuple[str, str]] = {
                          "that, tell me in your own words.",
                          "Jo text aapne bataya, uske instructions maine follow nahi kiye. Agar aap khud yeh "
                          "chahte ho, to apne shabdon mein batao."),
+    "how_many_people": ("How many of you are there? Then I'll get the count right.",
+                        "Kitne log hain? Phir ginti sahi rakhunga."),
     "ask_ingredient": ("Which ingredient should I avoid for you? If you're not sure, just say so.",
                        "Kaunsa ingredient avoid karun? Agar pakka nahi pata, to bas bata do."),
     "ask_ingredient_again": ("Which ingredient caused that reaction? I'd like to know before I look for anything. If you "  # noqa: E501
@@ -559,6 +561,7 @@ class _Turn:
     added: list[str] = field(default_factory=list)  # restrictions first stated in this message
     approve_limit: ApproveLimit | None = None
     unsure: set[str] = field(default_factory=set)  # dishes only partly in the user's words: never added
+    per_head: list[int] = field(default_factory=list)  # items asked for "each", with nobody saying how many
     ask_terms: list[str] = field(default_factory=list)  # allergens the model may have read: ask first
     turned_down: Said = field(default_factory=Said)  # foods this message says it doesn't want
     withheld: bool = False  # everything a search found shows a food they don't want
@@ -785,7 +788,8 @@ class Genie(Talk, Picking, Again):
                 return await self._ask_ingredient(t)
             if not rules.ask or not rules.ask <= self._avoided_before(t):  # else: already settled
                 return await self._ask_safety(t, rules)
-        return await self._continue(t, rules, stated)
+        reply = await self._on_heads_answer(t)
+        return reply if reply is not None else await self._continue(t, rules, stated)
 
     async def _continue(self, t: _Turn, rules: Any, stated: list[str]) -> str:
         """The request itself, once nothing about safety or consent is open."""
@@ -1856,14 +1860,21 @@ class Genie(Talk, Picking, Again):
                 continue
             if not refs.all_mentioned(heard.refers, i.dish):
                 t.unsure.add(i.dish)  # "paneer tikka" for "paneer biryani": may be shown, never added
-            said = rd.quantity_for(text, i.dish, nth=sum(x.dish == i.dish for x in items))
-            if i.quantity and rd.corrects_itself(text) and rd.says_number(text, i.quantity):
-                said = i.quantity  # "two, no wait, three": the model knows which one is final
-            elif said is None and i.quantity and i.quantity > 1:
-                if rd.says_number(text, i.quantity):
-                    said = i.quantity
-                else:
+            count = counting.read(text, i.dish, nth=sum(x.dish == i.dish for x in items))
+            said, n = count.n, i.quantity
+            if n and rd.corrects_itself(text) and rd.says_number(text, n):
+                said = n  # "two, no wait, three": the model knows which one is final
+            elif count.per_head:  # "a dosa each": times how many, only the person can say
+                t.per_head.append(len(items))
+            elif sum(x.dish == i.dish for x in intent.items) > 1 and count.could:
+                said = min(count.could)  # "one for me and one for her", reported as two items already
+            elif n and n != said and not count.sure:
+                if n in count.could or (n > 1 and rd.says_number(rd.without_limits(text), n)):
+                    said = n  # "a dosa" leaves room, and the model read the rest of the sentence
+                elif n > 1:
                     dropped.append("quantity")
+            if n and n != (said or 1):
+                t.trace.setdefault("counts", []).append({"model": n, "used": said, "sure": count.sure})
             items.append(i.model_copy(update={"quantity": said}))
         names = [i.dish for i in items]
         upd: dict[str, Any] = {"items": items}
@@ -1965,7 +1976,7 @@ class Genie(Talk, Picking, Again):
         if items and (kind == "unclear" or (kind in ("browse", "question") and buying)):
             return "order_food"
         if items and kind == "browse" and not text.strip().endswith("?") and not _ANY.search(text.lower()):
-            counted = any(rd.quantity_for(text, i.dish) for i in items)  # "one veg pulao"
+            counted = any(counting.read(text, i.dish).n for i in items)  # "one veg pulao"
             if counted or t.asked_what:  # or the plain answer to "what would you like to order?"
                 return "order_food"
         return kind
@@ -2075,6 +2086,8 @@ class Genie(Talk, Picking, Again):
             return await self._ask_about(
                 t, terms, self._say(conv, "ask_avoid", terms=self._terms(conv, terms))
             )
+        if t.per_head and intent.intent == "order_food":
+            return await self._ask_heads(t, intent)
         signals = self._signals(t, intent, rules)
         t.trace["signals"] = sorted(signals)
         t.trace["tightened"], t.capped = tightened, before[:2] != after[:2]
@@ -2135,6 +2148,32 @@ class Genie(Talk, Picking, Again):
         if conv.phase == "choosing" and conv.options:
             return await self._ask_which(t, conv.options)
         return await self._ask(t, self._question(conv, intent), "nothing_to_search")
+
+    async def _ask_heads(self, t: _Turn, intent: Intent) -> str:
+        """ "A dosa each", and nobody said for how many. Nothing is added on a guess."""
+        t.conv.heads = {
+            "text": t.text, "intent": intent.model_dump(mode="json"), "unsure": sorted(t.unsure),
+            "of": t.per_head, "turn": t.conv.turn,
+        }  # fmt: skip
+        return await self._ask(t, self._say(t.conv, "how_many_people"), "how_many_people")
+
+    async def _on_heads_answer(self, t: _Turn) -> str | None:
+        """ "Four of us", in the next message only: the order as it was read, times four."""
+        asked, t.conv.heads = t.conv.heads, None
+        n = counting.answer(t.said) if asked and asked["turn"] == t.conv.turn - 1 else None
+        if asked is None or n is None:
+            return None
+        if self._states_more(t.said) or t.added:  # "four of us, under 600": read as one message
+            t.text = f"{t.text}. {asked['text']}"
+            return None
+        intent = Intent.model_validate(asked["intent"])
+        items = [
+            i.model_copy(update={"quantity": (i.quantity or 1) * n}) if k in asked["of"] else i
+            for k, i in enumerate(intent.items)
+        ]
+        t.text, t.unsure = asked["text"], set(asked["unsure"])
+        t.conv.phase, t.conv.last_question = "idle", None
+        return await self._act(t, intent.model_copy(update={"items": items}), scan(t.text))
 
     def _question(self, conv: Conversation, intent: Intent) -> str:
         """The model's question if it is one short question that claims nothing; otherwise ours."""
@@ -3236,7 +3275,7 @@ class Genie(Talk, Picking, Again):
         """ "Also add a lassi", reported as an edit with no items: the dish must be in the user's words."""
         if not edit.target or not refs.all_mentioned(t.said, edit.target):
             return []
-        return [Item(dish=edit.target, quantity=rd.quantity_for(t.said, edit.target))]
+        return [Item(dish=edit.target, quantity=counting.read(t.said, edit.target).n)]
 
     async def _assist(self, t: _Turn) -> str:
         """A bounded, guarded tool loop for open questions: read tools and add_to_cart only. If a model
