@@ -1125,7 +1125,7 @@ Three more rules answered from part of a message, so the model was never asked:
 
 **Advice** weighs what the menu records and nothing else. A recommendation adds the largest clear drawback ("Number 3 would be here 22 min sooner, though"), and "what's the catch?" lists everything another option does better. For a filling meal, dishes that people order beside a meal (rice, raita, vada) come last. That goes by the dish's name and is our own guess: no menu records portions.
 
-**Trade-offs.** These readers are patterns in English and Hinglish. Another language, or a sentence nobody thought of, falls back to the model or to a question. Two sentences that only seem linked can add an allergy that isn't one; the person sees it announced and can remove it in the preferences.
+**Trade-offs.** These readers are patterns in English and Hinglish. Another language, or a sentence nobody thought of, falls back to the model or to a question. Two sentences that only seem linked can add an allergy that isn't one, and so can a sentence about a pet or a person who is only named ("Ravi gets hives from cashews"): whoever isn't on the list of people counts as the writer. The person sees it announced and can remove it in the preferences. This is an open issue with a proposed correction ([docs/phase-8a-open-issues.md](docs/phase-8a-open-issues.md)). "First or third, and what would I miss?" gets the drawbacks and no choice.
 
 ## What a person ordered before, and an order on its way (Phase 7C)
 

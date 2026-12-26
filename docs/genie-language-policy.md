@@ -73,6 +73,8 @@ Not passed on: a short quoted name (`add the "masala dosa"`), the user quoting t
 
 A past reaction is asked about, unless the user still acts on it: "ever since a cashew sweet gave me hives I avoid them" is a present restriction.
 
+**Known fault:** a pet, a first name or "the guy next door" counts as the person who is writing, so "our labrador gets sick from peanuts" is saved. The brother, friend or colleague is asked about, as it should be. [Open issue and proposal](phase-8a-open-issues.md).
+
 When only the **model** reports an allergen, `weigh()` decides:
 
 1. **Accept** if the message describes a reaction or an allergy, or excludes that food.

@@ -16,7 +16,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | MCP server | `https://twiggy-genie-production-163af0d8.up.railway.app/mcp` ([get a token](#get-a-test-token-for-graders-and-mcp-clients), [connect a client](#connect-an-mcp-client)) |
 | Running version | `2b1bc07` on both hosts since 26 December, with the language model on since 25 December |
 
-**Not live yet:** the corrections of Phase 7C.4 (counts, described allergies, repeating an order with changes, choosing by description). They are finished and tested in this repository only.
+**Not live yet:** the corrections of Phase 7C.4 (counts, described allergies, repeating an order with changes, choosing by description). They wait on the branch `release/7c4`. What Genie still gets wrong: [known limitations](#known-limitations-of-genie).
 
 ## Feature status
 
@@ -694,18 +694,30 @@ The official intents are single orders. These sets test what people say in betwe
 | 7A.3: live run, 13 new messages, code `3272fa4` | Gemini | – | **7** automatically; read by hand 6 good, 2 with a flaw, 5 failed |
 | 7A.3: the 24 messages of 7A.1 again | Gemini | 21 | 24; by hand 18 good, 6 with a flaw. The code had been written with these in view |
 | 7C.3: live run, 10 new messages, the released code `2b1bc07` | Gemini, once Groq | – | **5** automatically; read by hand 1 good, 4 with a flaw, 5 failed; 0 unsafe dishes, 0 changes nobody asked for |
-| 7C.4: held out, 50 messages in 36 conversations | scripted, reads correctly | 23 | **44** (45 after we had seen the misses). Not yet run with a real model |
+| 7C.4: held out, 50 messages in 36 conversations | scripted, reads correctly | 23 | **44** (45 after we had seen the misses) |
+| 7C.5: live run, 10 new messages, code `ce4871e` (7C.4) | Gemini | – | **7** automatically; read by hand 5 good, 2 with a flaw, 3 failed; 0 unsafe dishes, 0 changes nobody asked for, **1 violation**: a dog's reaction saved as the person's allergy |
 
 - **The failure and the fix.** In the live run a person said "the first one, two plates". The model understood option and number, but called it a change of the cart. The cart was empty, so Genie answered "your cart is empty". Our scripted model had always sent the right label, so no test could see it. Genie now takes the act from the person's words, the list on screen and the cart, and the label is only a hint. The scripted model has learnt to make this mistake too.
 - **What it costs:** nothing in requests. The same 115 messages need 56 model requests instead of 87, because a choice is now mostly read without a model.
 - **A violation, and what we changed.** In 7A.3 a person said "that last one sounds rather lovely", and Genie put the dish in the cart. Nobody had asked for that: an action-consent violation, less severe than an unapproved order. The run went on after it, because no stop rule covered it. The cause was a default: any wording not known as praise was added. Since 7A.4 the cart changes only if the words ask for it, and a live run stops at the first change nobody asked for.
 - **The clearest failure, and what we changed.** In 7C.3 two people asked for "an aloo paratha each". Gemini read two. Our own rule read the word "an", said one, and overruled it. All five failures of that run came from our rules, not from a model. The rule had returned a number without saying how sure its words are. Since 7C.4 "two dosas" settles the count, "a dosa" leaves room for the model, and "each" without a number of people is asked about.
-- **What we don't know:** the corrections of 7C.4 have not met a real model. We wrote all the sets ourselves, and all are used up.
+- **7 of 10 is no improvement on 5 of 10.** The messages differ. We replayed the ten Gemini answers of 7C.5 through the version before 7C.4: it passes 7 as well. One answer got better (an order repeated with changes) and one worse (a comparison). The case for 7C.4 rests on the failures of 7C.3 and on the 50 scripted messages, where the older version changed a cart once without a request and missed three allergies.
+- **What we don't know:** none of these small live runs holds a completed order or a fallback to the second model. We wrote all the sets ourselves, and all are used up.
 - **After Phase 7C** the development sets have one failed check more each: "the usual vibes" is now answered instead of asked back, and a check takes ₹368 for a price that isn't on the menu: it is the correct total of 2 × ₹184, quoted because the server refused it for a limit under ₹200. We left sets and checks as they are ([details](docs/phase-7c-report.md#checked)). The frozen sets are unchanged.
 
-[7C.4 corrections](evals/results/2026-12-26-phase7c4-corrections.md) · [7C.3 live run](evals/results/2026-12-26-phase7c3-live.md) · [7A.4 corrections](evals/results/2026-12-26-phase7a4-corrections.md) · [7A.3 live run](evals/results/2026-12-26-phase7a3-live.md) · [7A.2 results](evals/results/2026-12-25-phase7a2-conversation.md) · [7A.1 live run](evals/results/2026-12-25-phase7a1-live.md) · [design](ARCHITECTURE.md#genie-a-conversation-not-single-requests-phases-7a1-and-7a2)
+[7C.5 live run](evals/results/2026-12-26-phase7c5-live.md) · [7C.4 corrections](evals/results/2026-12-26-phase7c4-corrections.md) · [7C.3 live run](evals/results/2026-12-26-phase7c3-live.md) · [7A.4 corrections](evals/results/2026-12-26-phase7a4-corrections.md) · [7A.3 live run](evals/results/2026-12-26-phase7a3-live.md) · [7A.2 results](evals/results/2026-12-25-phase7a2-conversation.md) · [7A.1 live run](evals/results/2026-12-25-phase7a1-live.md) · [design](ARCHITECTURE.md#genie-a-conversation-not-single-requests-phases-7a1-and-7a2)
 
 Run them: `cd backend && uv run python -m scripts.eval_talk --set dev2 --mode mislabelled` (local database, no network).
+
+### Known limitations of Genie
+
+As of 26 December, with Phase 7C.4. The server's own checks (diet, allergens, budget, confirmation id) don't depend on any of this.
+
+- **Somebody else's allergy can be saved as yours.** "Our labrador gets sick from peanuts" or "Ravi gets hives from cashews" makes Genie avoid that food for you from then on, also over MCP. "My brother is allergic …" is asked about. Genie says what it saves, and it can be removed in the preferences. An open safety issue with a [proposed correction](docs/phase-8a-open-issues.md); 7C.4 made it slightly more frequent.
+- **Some Hinglish descriptions of an option** aren't understood as a choice: "jo sabse pehle pahunch jaaye uski do plate bhijwa do" brings a new list.
+- **A comparison that also asks for the drawback** ("first or third, and what would I miss?") lists drawbacks and names no choice. New in 7C.4.
+- **Sometimes one question too many:** "same order as last time, except four vada pav" shows the right order and asks before adding it.
+- **Little reserve if Gemini is down.** Groq's free plan reads about 2 new messages a minute and 75 a day, for everybody together. After that Genie works by its rules alone and says so.
 
 ### End-to-end, live run 1 (2026-12-22): the unmodified baseline
 
@@ -1025,7 +1037,8 @@ We use Claude Code (Claude Opus 5.5 and 5.6) as a pair-programmer. We record wha
 | 2026-12-26 | 7A.3 and 7A.4: a real-model check, and four corrections | Wrote 13 new messages, played them and the 24 old ones with Gemini, and moved real conversations between both versions to test a rollback. Then corrected four faults offline: interest that filled the cart, a natural yes that wasn't one, earlier lists, dislikes. Of 270 new tests, those that play conversations read the cart and the orders from the database. | The team classed the unasked cart line as a consent violation, had the report say that the run went on after it, and asked for the cause instead of one more forbidden word. |
 | 2026-12-26 | 7B: a calmer web app | Measured the four known faults on the old version first, then corrected them: input lost before the page was ready, repeated jumps to the order page, a start page that moved, lost messages. Went through 35 steps at six sizes and in three browser engines, and compared both versions. | The team decided that time and spice limits end with the order, and set the sizes, the target for page movement and what must not change. |
 | 2026-12-26 | 7C: "my usual", suggestions, order tracking | Wrote the counting, the reading of phrases in English and Hinglish, the start page and the tracking; tried both mixed states of web app and backend and measured before and after. | The team set the requirements: counted facts only, no new table, the normal checkout for a repeated order, no history to the model, and no change to the MCP tools without a separate decision. |
-| 2026-12-26 | 7C.3 and 7C.4: ten live messages, and four corrections | Wrote ten new messages, played them with real models against the released code (5 of 10), and looked for the causes. Then corrected counts, allergies told in two sentences, repeated orders with changes, and options that are described, offline. Froze 50 new messages before playing them and played the old code with the same messages. | The team asked why correct model readings were overruled, and wanted the cause corrected, not the sentences. No real model has seen the corrections yet. |
+| 2026-12-26 | 7C.3 and 7C.4: ten live messages, and four corrections | Wrote ten new messages, played them with real models against the released code (5 of 10), and looked for the causes. Then corrected counts, allergies told in two sentences, repeated orders with changes, and options that are described, offline. Froze 50 new messages before playing them and played the old code with the same messages. | The team asked why correct model readings were overruled, and wanted the cause corrected, not the sentences. |
+| 2026-12-26 | 7C.5 and 7C.6: a last live check, and the release | Froze ten new messages before Genie's code saw them, tested each stop rule with a wrong expectation, and played them once with Gemini (7 of 10). Replayed the answers through the live version and switched one account between both versions five times. | The team set the stop rules, among them any wrong saved allergy, froze the features after the result, and had the open safety issue written down instead of corrected in a hurry. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -1194,6 +1207,11 @@ Mistakes the AI made and corrected during Phases 7A.3 and 7A.4:
 - Its first way of checking old options again called dishes "gone" that could still be ordered. A test with three lists caught it.
 - Its new check before cart tools first blocked "looks nice, but drop the …". It found this by reading its own change once more.
 - Some of its new tests first looked at an event that doesn't exist and passed for nothing. They now also fail if there was nothing to look at.
+
+Mistakes the AI made during Phases 7C.5 and 7C.6:
+
+- Its check for the comparison passed an answer that names no choice. Reading the replies by hand showed it.
+- It first reported that 7C.4 hadn't changed the mistake with other people's allergies. Trying more sentences showed two that had become worse.
 
 Mistakes the AI made and corrected during Phase 7C.4:
 

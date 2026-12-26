@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, eleventh version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4), the calmer web app (7B) and the personal parts with order tracking (7C) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. **The push changes the web app at once: [the steps](#before-phase-7-the-next-push-and-the-backend--30-minutes).** Every phase marked 🔒 needs its own approval.
+26 December 2026, twelfth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C are live since 26 December; phase 7 is open. **Next: [the release of Phase 7C.4](#the-release-of-phase-7c4--15-minutes)**, backend only. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -41,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Phase 7C.4 ([results](../evals/results/2026-12-26-phase7c4-corrections.md)): the backend's conversation rules only. No migration, no new variable, package, address or tool, and nothing in the web app. **Rolling Railway back to `2b1bc07` works** without touching the database: saved conversations open, and one open question ("how many of you are there?") is forgotten |
+| Waiting for a push and for Railway | Branch `release/7c4`: Phase 7C.4 ([corrections](../evals/results/2026-12-26-phase7c4-corrections.md), [live run](../evals/results/2026-12-26-phase7c5-live.md)): the backend's conversation rules only. No migration, no new variable, package, address or tool, and nothing in the web app. **Rolling Railway back to `2b1bc07` works** without touching the database: saved conversations open, and one open question ("how many of you are there?") is forgotten |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -242,6 +242,25 @@ If streaming fails, the app still works: it reads the stored events again. Then 
 
 The limits per person can't be tried live without using up real requests, so they are tested locally only. Google may use what is sent on the free tier to improve its products: use invented
 details.
+
+## The release of Phase 7C.4 🔒 (15 minutes)
+
+Branch `release/7c4`, on top of the live `2b1bc07`. **Only the backend changes, and there only `app/genie/`.** No migration, no variable, no package, no setting. The REST description and the MCP tools are identical,
+byte for byte. The web app's files don't change; Vercel builds the same app again because every push to `main` starts it. So it doesn't matter which of the two is ready first.
+
+Tested on 26 December: one account used both versions in turn on one local database, five changes of version. The log-in, the session, the conversation and the allergy stayed, and a summary shown by one version was
+confirmed in the other, each time with exactly one order.
+
+1. **Claude:** the four CI jobs are green on the last commit of the branch, and `main` still stands at `2b1bc07`.
+2. **You:** open Railway → the service, and press ⌘K, so that **Deploy Latest Commit** is one click away.
+3. **Claude:** `git push origin release/7c4:main`, a plain fast-forward to the commit CI has tested; the pull request closes by itself. **Not the merge button on GitHub**: it makes a commit that CI hasn't seen.
+4. **You:** **Deploy Latest Commit**, not "Redeploy". Compare the commit with the one of step 3. Tell Claude when it is **Active**.
+5. **Claude:** `/ready` with four `ok`, the role `twiggy_app`, MCP 18 of 18 with both clients, live checks 19 of 19, one order in the browser. No model needed. Its temporary accounts are deleted afterwards, and only those.
+6. **Approved separately, about 5 Gemini requests:** one whole order in a conversation on the live site. No live run so far holds a completed order with the newer versions.
+7. **You:** ten minutes later look for `500` and `503` in Railway's log.
+
+**Back:** Railway → the deployment before (`2b1bc07`) → Rollback. Change nothing in the database, leave the web app. The one open question "how many of you are there?" is forgotten; everything else stays. Railway keeps the
+old image for 24 hours.
 
 ## Before Phase 7: the next push, and the backend 🔒 (30 minutes)
 
