@@ -13,10 +13,12 @@ changed from the browser:
 
     curl -X POST 'localhost:8011/model?mode=slow&seconds=6'     # ok | slow | down
     curl -X POST 'localhost:8011/clock?minutes=11'              # moves the server's clock forward
+    curl -X POST 'localhost:8011/weather?feels=38&rain=0'       # the same in every city; ?off for none
     curl localhost:8011/                                        # the state now, and every known message
 """
 
 import argparse
+import itertools
 import json
 import re
 import socket
@@ -30,6 +32,7 @@ from urllib.parse import parse_qsl, urlsplit
 import uvicorn
 from sqlalchemy import text
 
+from app.chat.weather import Weather
 from app.core.config import Settings
 from app.genie.agent import Genie
 from app.genie.client import LLMClient
@@ -94,6 +97,25 @@ class Model:
         return LLMResponse(request.model, text=json.dumps(reading), usage=Usage(1, 1))
 
 
+class Sky:
+    """A stand-in for the weather service: none until somebody sets it."""
+
+    now: tuple[float, float] | None = None
+
+    async def __call__(self, lat: float, lng: float) -> dict[str, Any]:
+        if self.now is None:
+            return {}
+        feels, rain = self.now
+        code = 61 if rain else 1
+        now = {
+            "time": time.time(),
+            "apparent_temperature": feels,
+            "precipitation": rain,
+            "weather_code": code,
+        }
+        return {"current": {**now, "precipitation": rain, "weather_code": code}}
+
+
 def settings_for(db: str, port: int, args: argparse.Namespace) -> Settings:
     if not re.fullmatch(r"twiggy_web_[a-z]+", db):
         raise SystemExit("the web stack only uses databases called twiggy_web_…")
@@ -113,7 +135,7 @@ def settings_for(db: str, port: int, args: argparse.Namespace) -> Settings:
     )
 
 
-def control(port: int, model: Model, clock: MovableClock) -> ThreadingHTTPServer:
+def control(port: int, model: Model, clock: MovableClock, sky: Sky) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _state(self) -> None:
             body = {
@@ -142,7 +164,10 @@ def control(port: int, model: Model, clock: MovableClock) -> ThreadingHTTPServer
                 model.mode, model.seconds = q["mode"], min(float(q.get("seconds", 4)), 60.0)
             elif url.path == "/clock" and "minutes" in q:
                 clock.ahead += timedelta(minutes=float(q["minutes"]))
+            elif url.path == "/weather":
+                sky.now = (float(q["feels"]), float(q.get("rain", 0))) if "feels" in q else None
             elif url.path == "/reset":
+                sky.now = None
                 model.mode, model.seconds, model.unknown = "ok", 4.0, []
                 clock.ahead = timedelta()
             else:
@@ -178,8 +203,11 @@ def main() -> None:
         Telemetry(keep=200),
         max_retries=0,
     )
-    app = create_app(settings, clock=clock, genie=Genie(llm, strict_replies=True))
-    page = control(args.port + 1, model, clock)
+    sky = Sky()
+    ticks = itertools.count(0, 24 * 3600)  # every look is a new day for it: what is set here holds at once
+    weather = Weather(sky, clock=lambda: float(next(ticks)))
+    app = create_app(settings, clock=clock, genie=Genie(llm, strict_replies=True), weather=weather)
+    page = control(args.port + 1, model, clock, sky)
     threading.Thread(target=page.serve_forever, daemon=True).start()
     print(
         f"Backend  http://127.0.0.1:{args.port}   database {args.db}, scripted model, no outside connection\n"

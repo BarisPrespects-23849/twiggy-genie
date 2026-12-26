@@ -13,6 +13,7 @@ from starlette.types import Receive, Scope, Send
 from app.api.routes import auth, cart, catalogue, checkout, conversations, eval, me, meta, tracking
 from app.chat.factory import build_genie
 from app.chat.runner import TurnRunner
+from app.chat.weather import Weather
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
 from app.core.db import WaitingLine, create_db_engine, create_session_factory
@@ -44,10 +45,13 @@ class MCPEndpoint:
 
 
 def create_app(
-    settings: Settings | None = None, clock: Clock | None = None, genie: Genie | None = None
+    settings: Settings | None = None,
+    clock: Clock | None = None,
+    genie: Genie | None = None,
+    weather: Weather | None = None,
 ) -> FastAPI:
     """`genie`: tests pass one with a scripted model; otherwise `build_genie` decides (no model unless
-    GENIE_LLM_ENABLED is set)."""
+    GENIE_LLM_ENABLED is set). `weather`: the same, for WEATHER_ENABLED."""
     settings = settings or get_settings()
     check_database_target(settings)  # before any connection: fail closed on an accidental remote DB
     check_production(settings)  # production: TLS to the database, a public /mcp host, explicit CORS
@@ -76,6 +80,7 @@ def create_app(
                 clock=app.state.clock,
                 mcp_url=settings.genie_mcp_url,
                 enforce_hours=settings.enforce_opening_hours,
+                weather=weather or (Weather() if settings.weather_enabled else None),
             )
             try:
                 yield

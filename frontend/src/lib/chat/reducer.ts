@@ -44,7 +44,7 @@ export interface NoteStep {
 export type TraceStep = ToolStep | NoteStep;
 
 export type Block =
-  | { kind: "text"; text: string }
+  | { kind: "text"; text: string; source?: "open-meteo" }
   | { kind: "restaurants"; data: RestaurantResults }
   | { kind: "menu"; data: MenuResults }
   | { kind: "options"; data: ComparisonResult }
@@ -227,7 +227,7 @@ export function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       }
       break;
     case "assistant.message":
-      turn.blocks.push({ kind: "text", text: event.data.text });
+      turn.blocks.push({ kind: "text", text: event.data.text, ...(event.data.source && { source: event.data.source }) });
       break;
     case "error":
       turn.blocks.push({ kind: "error", ...event.data });

@@ -187,7 +187,8 @@ export interface EventPayloads {
   "approval.requested": ApprovalRequest;
   "order.placed": OrderTimeline;
   "order.status": OrderTimeline;
-  "assistant.message": { text: string; prompt_id: string | null };
+  /** `source`: whose data the text quotes. It has to be credited beside it. */
+  "assistant.message": { text: string; prompt_id: string | null; source?: "open-meteo" };
   error: { code: string; message: string; recoverable: boolean };
   "turn.completed": {
     status: "completed" | "failed" | "interrupted";

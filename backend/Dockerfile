@@ -21,7 +21,8 @@ COPY --from=build /app /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    APP_ENV=production
+    APP_ENV=production \
+    WEATHER_ENABLED=true
 USER 10001
 EXPOSE 8000
 # Shell form via sh -c so $PORT (injected by Railway) expands; exec keeps uvicorn as PID 1 for signals.

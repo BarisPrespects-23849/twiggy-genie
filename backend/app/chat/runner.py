@@ -31,6 +31,7 @@ import anyio
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.chat.translate import Translator, validate
+from app.chat.weather import Weather
 from app.core.clock import Clock
 from app.core.errors import AppError
 from app.genie import consent
@@ -108,10 +109,11 @@ class TurnRunner:
         mcp_url: str,
         mcp_timeout_s: float = 15.0,
         enforce_hours: bool = False,
+        weather: Weather | None = None,
     ) -> None:
         self.asgi_app, self.genie, self.session_factory, self.clock = asgi_app, genie, session_factory, clock
         self.mcp_url, self.mcp_timeout_s = mcp_url, mcp_timeout_s
-        self.enforce_hours = enforce_hours
+        self.enforce_hours, self.weather = enforce_hours, weather
         self._tasks: set[asyncio.Task[None]] = set()
         self._subs: dict[uuid.UUID, set[asyncio.Queue[Published]]] = {}
         self.stats = {"events": 0, "turns": 0}
@@ -210,6 +212,7 @@ class TurnRunner:
                     approve_limit=approve_limit,
                     past=past,
                     now=self.clock.now().astimezone(INDIA_TZ),
+                    weather=self.weather.at if self.weather else None,
                 )
             codes = [e.data.get("code") for e in result.events if e.type == "error"]
             failed = [c for c in codes if c in FAILED_CODES]

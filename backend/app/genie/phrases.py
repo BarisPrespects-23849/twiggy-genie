@@ -401,6 +401,30 @@ PHRASES: dict[str, tuple[str, str]] = {
         " Nashte ka time hai, isliye waise kitchens pehle rakhe; menu mein nahi likha ki kya nashte ka hai.",
     ),
     "hour_snack": (" It's snack time, so street food comes first.", " Shaam ke snack ka time hai, isliye street food pehle."),
+    # the weather: what was looked up, then what the person said themselves
+    "sky_rain": (
+        " It looks rainy in {city} right now, so I started with {food}.",
+        " {city} mein abhi baarish jaisa mausam hai, isliye {food} se shuru kiya.",
+    ),
+    "sky_hot": (
+        " It feels like {n}°C in {city} right now, so I started with a mild dish.",
+        " {city} mein abhi {n}°C jaisi garmi hai, isliye kam teekhi dish se shuru kiya.",
+    ),
+    "sky_cool": (
+        " It feels like {n}°C in {city} right now, so I started with {food}.",
+        " {city} mein abhi {n}°C jaisi thand hai, isliye {food} se shuru kiya.",
+    ),
+    "sky_rain_told": (" For the rain I started with {food}.", " Baarish ke liye {food} se shuru kiya."),
+    "sky_hot_told": (" For the heat I started with a mild dish.", " Garmi hai, isliye kam teekhi dish se shuru kiya."),
+    "sky_cool_told": (" For the cold I started with {food}.", " Thand hai, isliye {food} se shuru kiya."),
+    "sky_plain": (
+        " It feels like {n}°C in {city} right now; the weather didn't change this order.",
+        " {city} mein abhi {n}°C jaisa hai; mausam ki wajah se kuch nahi badla.",
+    ),
+    "sky_unknown": (
+        " I can't see the weather right now, so it isn't part of this.",
+        " Mausam abhi pata nahi chal raha, isliye usko nahi dekha.",
+    ),
     # ---- the rest
     "you_are_welcome": ("Any time.", "Koi baat nahi."),
     "welcome_options": (" Say a number if one of them sounds good.", " Koi pasand aaye to number bolo."),

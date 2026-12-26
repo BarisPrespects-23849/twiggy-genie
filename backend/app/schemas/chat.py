@@ -237,6 +237,8 @@ class Clarification(Model):
 class AssistantMessage(Model):
     text: str
     prompt_id: str | None = None
+    # Whose data the text quotes, if that has to be credited beside it. Left out otherwise.
+    source: Literal["open-meteo"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ErrorPayload(Model):

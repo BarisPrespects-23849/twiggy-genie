@@ -171,6 +171,11 @@ export const TurnView = memo(function TurnView({
       <div className={cn("mt-5 flex flex-col gap-3 short:mt-3 short:gap-2", live && latest && "[&>*]:animate-appear", !latest && "text-soft")}>
         {latest && activity}
         <Reply turn={turn} texts={texts.map((t) => t.text)} latest={latest} context={context} />
+        {turn.blocks.some((b) => b.kind === "text" && b.source === "open-meteo") && (
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" className="-my-3 flex h-11 items-center self-start text-small text-faint underline underline-offset-2 hover:text-ink">
+            Weather data by Open-Meteo.com
+          </a>
+        )}
         {searching && <OptionSkeleton />}
         {turn.blocks.map((block, i) => (
           <BlockView key={i} block={block} turn={turn} latest={latest} picked={picked} context={context} />

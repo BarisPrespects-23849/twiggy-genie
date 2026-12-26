@@ -14,7 +14,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from app.genie import followups as fu
-from app.genie import leaveout, suggest
+from app.genie import leaveout, suggest, weather
 from app.genie import reading as rd
 from app.genie import references as refs
 from app.genie.extraction import Intent
@@ -181,6 +181,12 @@ class Talk:
         if self._bare(t.said):
             return []
         said = fu.wishes(t.said)
+        # An open request for this weather: what suits it is looked up, not guessed. "It's raining and I want
+        # something to munch on" says more than that, and then the model's reading of it stands.
+        only = weather.asked(t.said) or not (intent.wishes or intent.kitchens)
+        named = said or intent.items or self._stated(intent)
+        if only and not named and weather.for_the_weather(t.said):
+            return ["surprise"]
         if intent.intent == "unclear" and intent.needs_clarification and not intent.wishes:
             said = fu.only_wishes(
                 t.said
@@ -234,10 +240,13 @@ class Talk:
             return await self._no_pick(t)
         if not goes_on:  # a new request: how many they wanted of something else says nothing about it
             conv.requested = []
+        if weather.asked(t.said) and list(wishes) == ["surprise"]:
+            kitchens = ()
         args, wanted, aside = dict(args), self._suited(wishes, kitchens), ""
         if not goes_on and not args and not wanted and not set(wishes) - {"surprise", "different"}:
             t.taste = await self._taste(t, wishes)
             t.part = suggest.part_of_day(t.now.hour) if t.now and not rd.meal(t.said) else ""
+            t.sky = await self._sky(t)
             if (
                 t.taste is not None and "different" in wishes
             ):  # a change is a change from what they mostly have
@@ -321,7 +330,7 @@ class Talk:
         if ranked:
             q["sort"] = suggest.SORT[ranked]
         refused = set(conv.looking.get("refused") or [])
-        leans = bool(t.taste or t.part)
+        leans = bool(t.taste or t.part or t.sky)
         q["limit"] = 20 if kitchens or skip or avoid or refused or ranked or rd.meal(t.said) or leans else 8
         named = "cuisine" in q
         if len(kitchens) == 1 and not {"cuisine", "query", "restaurant_name"} & q.keys():
@@ -361,6 +370,8 @@ class Talk:
             plain = "cuisine" in q or bool(kitchens)
             if "cuisine" not in q:
                 found = self._for_meal(t, found)
+            if t.sky is not None and t.sky.kind and not rid:  # the weakest reason, so it sorts first
+                found.sort(key=lambda d: not t.sky.suits(d))
             if t.part and not rid:
                 found.sort(key=lambda d: d.kitchen not in suggest.SUITS_HOUR[t.part])
             if t.taste is not None:

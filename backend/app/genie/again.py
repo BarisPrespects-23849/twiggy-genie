@@ -16,13 +16,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.genie import leaveout, suggest, usual
+from app.genie import leaveout, suggest, usual, weather
+from app.genie import reading as rd
 from app.genie import references as refs
 from app.genie.extraction import Intent
 from app.genie.phrases import rupees
 from app.genie.safety import foods_named
 from app.genie.state import Conversation, Option
 from app.genie.suggest import Dish
+from app.genie.weather import Sky
 
 if TYPE_CHECKING:
     from app.genie.agent import Genie, _Turn
@@ -327,6 +329,29 @@ class Again:
             kitchen = ""
         return Taste(kitchen, times, facts["delivered"], facts["spend"], frozenset(facts["recent_kinds"]))
 
+    async def _sky(self: "Genie", t: "_Turn") -> Sky | None:  # type: ignore[misc]
+        """The weather, for an open request without a cart. What the person says about it comes first."""
+        if t.conv.cart_lines() or (rd.meal(t.said) and not weather.asked(t.said)):
+            return None
+        if kind := weather.said(t.said):
+            return Sky(kind, told=True)
+        city = str((t.conv.profile or {}).get("city") or "")
+        return await t.weather(city) if t.weather is not None and city else None
+
+    def _for_the_weather(self: "Genie", t: "_Turn", first: Dish) -> str:  # type: ignore[misc]
+        """What the weather did to the order, or why it did nothing if they asked. Never more than it did."""
+        conv, sky = t.conv, t.sky
+        if sky is None:
+            return self._say(conv, "sky_unknown") if weather.asked(t.said) and t.weather is not None else ""
+        t.source = None if sky.told else "open-meteo"
+        if sky.kind and sky.suits(first):
+            key = f"sky_{sky.kind}" + ("_told" if sky.told else "")
+            return self._say(conv, key, city=sky.city, n=sky.feels, food=suggest.food_of(first.kitchen))
+        if weather.asked(t.said) and not sky.told:
+            return self._say(conv, "sky_plain", city=sky.city, n=sky.feels)
+        t.source = None
+        return ""
+
     def _why_these(self: "Genie", t: "_Turn", picked: Sequence[Dish], wishes: Sequence[str]) -> str:  # type: ignore[misc]
         """One sentence on what the order of a suggestion rests on, if it rests on anything."""
         conv, taste = t.conv, t.taste
@@ -343,6 +368,8 @@ class Again:
             ):
                 why = self._say(conv, "mine_spend", n=rupees(taste.spend))
             t.unsaid = why
+        if picked and (not why or weather.asked(t.said)):
+            why = self._for_the_weather(t, picked[0]) or why
         if not why and t.part in ("breakfast", "snack") and picked[0].kitchen in suggest.SUITS_HOUR[t.part]:
             why = self._say(conv, f"hour_{t.part}")
         return why

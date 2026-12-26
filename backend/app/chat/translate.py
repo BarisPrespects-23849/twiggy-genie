@@ -289,7 +289,8 @@ class Translator:
                 kind = "order.placed" if d.get("source") == "placed" else "order.status"
                 return [(kind, s, order_timeline(d))]
             case "message":
-                return [("assistant.message", s[:200], {"text": d.get("text", s), "prompt_id": prompt_id})]
+                data = {"text": d.get("text", s), "prompt_id": prompt_id, "source": d.get("source")}
+                return [("assistant.message", s[:200], data)]
             case "error":
                 code = str(d.get("code") or "ERROR")
                 if code.startswith("MODEL_"):  # a provider hiccup Genie recovers from: progress, not an error

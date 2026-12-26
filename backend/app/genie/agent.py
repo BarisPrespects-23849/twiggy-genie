@@ -55,6 +55,7 @@ from app.genie.state import Conversation, Limits, Option, PendingAction, Pending
 from app.genie.suggest import Dish
 from app.genie.talk import SPICE, Talk
 from app.genie.tools import declarations
+from app.genie.weather import Sky
 
 Line = list[Any]  # [dish_id, quantity, name, unit price] - JSON-friendly, so it can sit in persisted state
 
@@ -536,6 +537,7 @@ _CUISINE_WORDS = {"desserts": ("sweet", "sweets", "meetha", "mitha", "mithai"), 
 _CONSENT_PHASES = ("awaiting_confirmation", "awaiting_approval", "awaiting_action")
 ApproveLimit = Callable[[int, bool], Awaitable[bool]]  # (amount, exclusive) -> the host recorded it
 Past = Callable[[str | None], Awaitable[dict[str, Any]]]  # (restaurant) -> services/habits.for_genie
+Weather = Callable[[str], Awaitable[Sky | None]]  # (city) -> the weather there now, if it is known
 
 
 class TurnLimit(Exception):
@@ -594,6 +596,9 @@ class _Turn:
     past: Past | None = None  # the person's own earlier orders, read only if the message needs them
     now: datetime | None = None  # in India; without it no suggestion depends on the hour
     taste: Taste | None = None  # what a suggestion leans on (app/genie/again.py)
+    weather: Weather | None = None
+    sky: Sky | None = None  # the weather, if a suggestion may lean on it (app/genie/weather.py)
+    source: str | None = None  # whose data the reply quotes
     part: str = ""  # breakfast, lunch, snack or dinner time, if a suggestion leans on it
     hidden: str = ""  # what later prompts are told instead of this reply: it is about earlier orders
     unsaid: str = ""  # one sentence of the reply that later prompts don't get, for the same reason
@@ -659,11 +664,12 @@ class Genie(Talk, Picking, Again):
         approve_limit: ApproveLimit | None = None,
         past: Past | None = None,
         now: datetime | None = None,
+        weather: Weather | None = None,
     ) -> TurnResult:
         """`approve_limit`: how the host records the signed-in user's own yes to a new spending limit. No
         MCP tool can loosen one, so without it (an agent credential) the limit stays. `past`: how the host
-        reads this user's own earlier orders; `now`: the time in India. Neither is
-        needed."""
+        reads this user's own earlier orders; `now`: the time in India;
+        `weather`: how it looks up the weather in a city. None of them is needed."""
         lock = self._locks.setdefault((conv.owner, conv.id), asyncio.Lock())
         async with lock:  # turns of one conversation never interleave
             em = Emitter(sink)
@@ -674,8 +680,9 @@ class Genie(Talk, Picking, Again):
                 return TurnResult(reply, em.events, conv.phase, replayed=True)
             conv.turn += 1
             t = _Turn(
-                conv, gateway, em, text.strip(), in_reply_to, approve_limit=approve_limit, past=past, now=now
-            )
+                conv, gateway, em, text.strip(), in_reply_to,
+                approve_limit=approve_limit, past=past, now=now, weather=weather,
+            )  # fmt: skip
             started = time.perf_counter()
             await em.emit("turn_started", "Working on it.", turn=conv.turn)
             failed = True
@@ -712,7 +719,7 @@ class Genie(Talk, Picking, Again):
                     tool_ms=round(t.tool_ms, 1),
                 )
                 self.trace(conv.id, redact(t.trace))
-            await em.emit("message", reply, text=reply)
+            await em.emit("message", reply, text=reply, **({"source": t.source} if t.source else {}))
             await em.emit("turn_finished", "Done.", phase=conv.phase, prompt_id=conv.prompt_id)
             return TurnResult(reply, em.events, conv.phase, prompt_id=conv.prompt_id)
 

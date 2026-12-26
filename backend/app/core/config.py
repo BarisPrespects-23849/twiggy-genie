@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # reach a provider by accident, even with GEMINI_API_KEY in backend/.env.
     genie_llm_enabled: bool = False
     chat_messages_per_minute: int = 20
+    # Weather for open suggestions (app/chat/weather.py). Off unless enabled, so no test or local run asks
+    # anybody; the production image enables it.
+    weather_enabled: bool = False
     # Genie reaches /mcp in-process; this URL only names the path and a Host the allowlist accepts.
     genie_mcp_url: str = "http://127.0.0.1:8000/mcp"
 

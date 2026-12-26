@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { accept, order } from "../helpers.ts";
+import { accept, order, sound } from "../helpers.ts";
 import { cart, control, db, one, orders, start, talk, tell, turn, turns, type } from "./real.ts";
 
 /** One after the other (one worker, see the config): each changes the model or the clock for everybody at this backend. */
@@ -229,4 +229,18 @@ test("the backend is gone for a while: said plainly, nothing lost, back by itsel
   await page.unroute("**/bff/**");
   await settled(page, 1);
   expect([turns(p), cart(p)[0]!.quantity]).toEqual([1, 1]);
+});
+
+test("an open request may lean on the weather, says so, and credits the source beside it", async ({ page }) => {
+  await start(page);
+  await control("/weather?feels=38");
+  await tell(page, "surprise me");
+  const reply = articles(page).last();
+  await expect(reply).toContainText("It feels like 38°C in Bengaluru right now, so I started with a mild dish.");
+  await expect(reply.getByRole("link", { name: "Weather data by Open-Meteo.com" })).toHaveAttribute("href", "https://open-meteo.com/");
+  await sound(page, "the credit");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desktop-7-weather.png` });
+  await tell(page, "one gulab jamun please"); // a request with a dish in it is nobody's weather
+  await expect(articles(page).last()).toContainText("Added to your cart");
+  await expect(articles(page).last().getByRole("link", { name: /Weather data/ })).toHaveCount(0);
 });
