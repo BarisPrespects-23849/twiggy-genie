@@ -1,6 +1,6 @@
 # Going live, step by step
 
-25 December 2026, eighth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 and 7A.2) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. Every phase marked 🔒 needs its own approval.
+26 December 2026, ninth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -41,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Phases 7A.1 and 7A.2, which change only the backend. No migration, no new variable, no new or changed tool, input or output field. One visible change on `/mcp`: the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
+| Waiting for a push and for Railway | Phases 7A.1 to 7A.4, which change only the backend. No migration, no new variable, no new or changed tool, input or output field. One visible change on `/mcp`: the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 

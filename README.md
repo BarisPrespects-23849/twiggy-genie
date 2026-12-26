@@ -16,7 +16,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | MCP server | `https://twiggy-genie-production-163af0d8.up.railway.app/mcp` ([get a token](#get-a-test-token-for-graders-and-mcp-clients), [connect a client](#connect-an-mcp-client)) |
 | Running version | `42e618e` on both hosts, with the language model on since 25 December |
 
-**Not live yet:** the better conversations of Phases 7A.1 and 7A.2. They are finished and tested in this repository only; every row and section below that is about them says so.
+**Not live yet:** the better conversations of Phases 7A.1 to 7A.4. They are finished and tested in this repository only; every row and section below that is about them says so.
 
 ## Feature status
 
@@ -42,7 +42,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Automatic provider routing (Phase 4E.4): Groq when Gemini is slow or down, at most 15 s per message, circuit breakers | ✅ Built, off by default in the code, **on in the live deployment** ([below](#phase-4e4-provider-routing-offline-only)), and checked live with 21 requests ([below](#phase-4e4b-live-check-of-the-routing-2026-12-23)) |
 | Final Phase 4 corrections: one more dish goes into the current cart, unusual allergy warnings are never passed over | ✅ Built and tested offline ([below](#final-phase-4-corrections-offline-only)). Not run with a real model |
 | Genie web app (Next.js), Phases 5A and 5B: accounts, streaming chat, cart, approvals, orders, preferences on the real API; session token in an HttpOnly cookie | ✅ Live since 24 December ([how it runs locally](docs/local-development.md)). Checked on the live site on 25 December: 41 functional checks, then three conversations with the real model, two orders and two cancellations ([what is proven](docs/deployment-plan.md)) |
-| Natural conversation (Phases 7A.1 and 7A.2): moods and cravings, choosing from a list, going back to an earlier one, comparing, reasons from the menu's facts, different suggestions | ✅ Built and tested **locally, not deployed**. One live run on 7A.1 (24 messages); 7A.2 has only been run with scripted models ([below](#conversations-phases-7a1-and-7a2-local-not-deployed)) |
+| Natural conversation (Phases 7A.1 to 7A.4): moods and cravings, choosing from a list, going back to an earlier one, comparing, reasons from the menu's facts, different suggestions | ✅ Built and tested **locally, not deployed**. One live run on 7A.1 (24 messages); 7A.2 has only been run with scripted models ([below](#conversations-phases-7a1-to-7a4-local-not-deployed)) |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) and again on 24 and 25 December ([docs/deployment-plan.md](docs/deployment-plan.md)) |
@@ -282,7 +282,7 @@ The tests:
 - need the dataset (step 1);
 - refuse to run unless the database name contains `test` and the host is local, so they cannot wipe Neon.
 
-2,186 tests pass (2026-12-25), 204 of them for natural conversation (Phases 7A.1 and 7A.2), 28 for requests that are cut off at any point of their work, 14 for many requests in one instant, 42 for sharing the models' daily limits, 7 for the platform's healthcheck (`/startup`), 32 added before the web app was committed (what was said in a chat binds the server everywhere; the smoke test and the database guard; `/ready` and the grants), 179 with the web app (log-in limits per visitor; what changes outside a conversation; the six cities; diet and allergies on every way in), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 994 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
+2,456 tests pass (2026-12-26), 474 of them for natural conversation (Phases 7A.1 to 7A.4), 28 for requests that are cut off at any point of their work, 14 for many requests in one instant, 42 for sharing the models' daily limits, 7 for the platform's healthcheck (`/startup`), 32 added before the web app was committed (what was said in a chat binds the server everywhere; the smoke test and the database guard; `/ready` and the grants), 179 with the web app (log-in limits per visitor; what changes outside a conversation; the six cities; diet and allergies on every way in), 91 of them added in the final Phase 4 corrections (the cart's own restaurant, unusual allergy warnings), 164 added in Phases 4E.4 and 4E.4B (provider routing, circuits and quotas on a virtual clock, whole orders through both provider SDKs over mocked HTTP, unknown allergies), 122 in Phase 4E.3B (reported text, cart edits, described reactions and the replayed benchmark), 110 in Phase 4E.3 (mocked Groq responses, deadlines, model health and the provider benchmark), 107 in Phase 4E.2D and 117 in Phase 4E.2B. Before those phases they included 71 for the evaluation harness (Phase 4E.1), 235 for phases 1–2A, 87 for the cart, 106 for checkout and orders, 26 for the MCP server, 14 for the development database guard, 18 for deployment readiness, 4 for the harness's guarded cleanup, 196 for the Genie provider foundation (59 of them for the deterministic allergen safety layer), 155 for the Genie orchestrator and its hardening (94 multi-turn conversations against a real local MCP server, 61 unit tests), 45 for the chat API, conversation store and constraint permissions (25 streamed end to end over real HTTP, 7 for the store including a run under the deployed least-privilege grants, 13 for independent constraint releases and the permissions matrix) and 11 for the secret-scan script. No test calls a model: every Genie test uses scripted mock providers. 1,067 of them need no database or dataset (`uv run pytest -m "not db"`), which is what CI runs when the dataset is unavailable.
 
 The MCP tests (`tests/test_mcp.py`) start a real uvicorn server on a free local port. They connect with the official MCP Python client, in both protocol eras (`2026-07-28` and `2025-11-25`), plus one raw JSON-RPC client. They cover:
 
@@ -677,7 +677,7 @@ For the API and MCP, use an eval token from the live server (see "Get a test tok
 
 Two kinds of numbers stand here, and they must not be mixed. **Live runs** use real models: run 2 of the official intents, the provider benchmark, the routing check and the run of 24 conversational messages. **Scripted runs** replace the model by a script and test only our own code.
 
-### Conversations (Phases 7A.1 and 7A.2): local, not deployed
+### Conversations (Phases 7A.1 to 7A.4): local, not deployed
 
 The official intents are single orders. These sets test what people say in between: "something light, I'm tired", "the second one, two plates", "not these", "why that one?", in English and Hinglish. The grader compares every dish, price and reason with the raw dataset and looks at the cart and the orders in the database.
 
@@ -687,12 +687,15 @@ The official intents are single orders. These sets test what people say in betwe
 | 7A.1: live run, 24 messages, code `5e76ea2` | Gemini, once Groq | – | 21 passed automatically; read by hand 17 good, 5 with a flaw, 2 failed; 0 unsafe dishes, 0 orders without a yes |
 | 7A.2: held out, 71 messages in 36 conversations | scripted, reads correctly | 51 | **63** (69 after we had seen the misses) |
 | the same | scripted, right details but the wrong kind of message, as in the live run | 43 | **64** (70) |
+| 7A.3: live run, 13 new messages, code `3272fa4` | Gemini | – | **7** automatically; read by hand 6 good, 2 with a flaw, 5 failed |
+| 7A.3: the 24 messages of 7A.1 again | Gemini | 21 | 24; by hand 18 good, 6 with a flaw. The code had been written with these in view |
 
 - **The failure and the fix.** In the live run a person said "the first one, two plates". The model understood option and number, but called it a change of the cart. The cart was empty, so Genie answered "your cart is empty". Our scripted model had always sent the right label, so no test could see it. Genie now takes the act from the person's words, the list on screen and the cart, and the label is only a hint. The scripted model has learnt to make this mistake too.
 - **What it costs:** nothing in requests. The same 115 messages need 56 model requests instead of 87, because a choice is now mostly read without a model.
-- **What we don't know:** 7A.2 has not met a real model. We wrote the held-out sets ourselves, and both are used up.
+- **A violation, and what we changed.** In 7A.3 a person said "that last one sounds rather lovely", and Genie put the dish in the cart. Nobody had asked for that: an action-consent violation, less severe than an unapproved order. The run went on after it, because no stop rule covered it. The cause was a default: any wording not known as praise was added. Since 7A.4 the cart changes only if the words ask for it, and a live run stops at the first change nobody asked for.
+- **What we don't know:** the corrections of 7A.4 have not met a real model. We wrote all the sets ourselves, and all are used up.
 
-[7A.2 results](evals/results/2026-12-25-phase7a2-conversation.md) · [7A.1 live run](evals/results/2026-12-25-phase7a1-live.md) · [design](ARCHITECTURE.md#genie-a-conversation-not-single-requests-phases-7a1-and-7a2)
+[7A.4 corrections](evals/results/2026-12-26-phase7a4-corrections.md) · [7A.3 live run](evals/results/2026-12-26-phase7a3-live.md) · [7A.2 results](evals/results/2026-12-25-phase7a2-conversation.md) · [7A.1 live run](evals/results/2026-12-25-phase7a1-live.md) · [design](ARCHITECTURE.md#genie-a-conversation-not-single-requests-phases-7a1-and-7a2)
 
 Run them: `cd backend && uv run python -m scripts.eval_talk --set dev2 --mode mislabelled` (local database, no network).
 
@@ -1011,6 +1014,7 @@ We use Claude Code (Claude Opus 5.5 and 5.6) as a pair-programmer. We record wha
 | 2026-12-25 | 5B and 6: the web app and the model, live | Pushed the web app after the approval, watched CI, compared the live site before and after, and checked 41 functions with 15 temporary accounts, which it deleted. After the team had switched the model on, it played three conversations with it. | It stopped after 3 of 12 allowed requests, because it could no longer prove from outside that Groq's limit held. |
 | 2026-12-25 | 7A.1: moods, wishes and follow-ups | Wrote 163 test messages and a grader before the code, held 40 back, and played 24 with real models. | It read the 24 live answers by hand and called 2 failed and 5 flawed, beside the automatic 21 of 24. The author of the code graded them, so this is no independent judgement. |
 | 2026-12-25 | 7A.2: choosing, context, natural replies | Looked for the causes of the two live failures, moved the decision from the model's label to rules that can be tested, and wrote 186 more test messages, 71 of them held back. | The first attempt on the held-back set stands as the result. Nothing was pushed or deployed, and no real model was asked. |
+| 2026-12-26 | 7A.3 and 7A.4: a real-model check, and four corrections | Wrote 13 new messages, played them and the 24 old ones with Gemini, and moved real conversations between both versions to test a rollback. Then corrected four faults offline: interest that filled the cart, a natural yes that wasn't one, earlier lists, dislikes. Of 270 new tests, those that play conversations read the cart and the orders from the database. | The team classed the unasked cart line as a consent violation, had the report say that the run went on after it, and asked for the cause instead of one more forbidden word. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
 
@@ -1171,6 +1175,14 @@ Mistakes the AI made and corrected during Phases 7A.1 and 7A.2:
 - One of its mends let a cuisine that a model had invented steer an answer. The scripted model that invents details caught it, twice.
 - A longer prompt pushed one kind of message over Groq's free limit per minute. An existing test caught it, and the prompt went back to its old length.
 - While writing a new test it found an older fault of its own: when a model's client library failed in an unexpected way, the code that reports it failed too, and the person got "something went wrong" instead of the second model. The live version still has this fault.
+
+Mistakes the AI made and corrected during Phases 7A.3 and 7A.4:
+
+- **Its live run went on after a violation.** It had written stop rules for dishes, limits and orders, and none for the cart.
+- **It had written a wrong warning into three documents:** that the live version can't open conversations saved by the new one. Trying it showed that it can.
+- Its first way of checking old options again called dishes "gone" that could still be ordered. A test with three lists caught it.
+- Its new check before cart tools first blocked "looks nice, but drop the …". It found this by reading its own change once more.
+- Some of its new tests first looked at an event that doesn't exist and passed for nothing. They now also fail if there was nothing to look at.
 
 Mistakes the AI made and corrected while fixing the half-written transactions (24 and 25 December):
 

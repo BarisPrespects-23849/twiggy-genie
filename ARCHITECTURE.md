@@ -1066,7 +1066,7 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 
 ## Genie: a conversation, not single requests (Phases 7A.1 and 7A.2)
 
-Built locally on 25 December; not deployed yet. All of it is in `app/genie/`, without a migration, a new tool or a change to the MCP contract.
+Built locally on 25 December, corrected on 26 December (Phase 7A.4); not deployed yet. All of it is in `app/genie/`, without a migration, a new tool or a change to the MCP contract.
 
 **The model reads, code decides.** A model returns one reading per message: an intent, dishes, wishes, the options it thinks are meant. Its *fields* are checked against the person's words, as before. New in 7A.2: its *label* no longer decides on its own what happens. In the live run a model read "the first one, two plates" correctly (option 1, two) but called it a change of the cart. The cart was empty, so Genie did nothing. Now the words, the list on screen and the cart decide, and the label is one more hint.
 
@@ -1081,9 +1081,13 @@ message ─► safety, consent ─► go back to a list? ─► picks an option?
 
 - **Choosing** (`choice.py`, `picking.py`). A pure reader says which option is meant (place, name, "the cheapest", "both", "that one"), how many, and which act it is: *take* it, *like* it, or put it *in the place of* something in the cart.
   - Liking adds nothing. Genie asks "Shall I add it?", and a yes to that fills the cart only; the order still needs its own preview and its own yes.
+  - **Asking is recognised, not praise** (`stance.py`, 7A.4). The cart changes only if the words ask for it. Before, everything that wasn't on a list of praise and doubt was added, and a real run added a dish that a person had only called "rather lovely". The same check runs once more in `_call`, before every cart tool, whichever path led there; a yes to Genie's own question passes it.
   - Several options fit, or none: one question with their names. A place that isn't on the list is never rounded to one that is.
   - With a list on screen, "the second one" is about the list; without one, it is about the cart.
 - **Praise is not consent.** "Looks great!" after a summary leaves the summary open and says so. Only a whole-message yes places an order, as before.
+- **A yes is read word by word** (`consent.py`, 7A.4). Every word must be agreement, the deed that was asked about, or politeness; one other word and it is no yes. So "yes please, place it" and "haan confirm kar do" count, and an unknown wording costs a question. `consent.answer(message, asked)` also checks *what* was agreed to: "yes, cancel it" places nothing, "haan place kar do" cancels nothing. Each approval still needs its own yes.
+- **Earlier lists** (`earlier.py`, 7A.4). "The previous options" and "the original ones" are different lists once there were three. "Pehle wale" can mean either, and then Genie asks. Old options are read again from the full menus of their restaurants (a search returns only the best few), so prices, opening, diet, allergies and limits are those of this moment, and Genie says what is gone or costs something else.
+- **Dislikes** (`leaveout.py`, 7A.4). "Without paneer" holds for this order, "I don't like paneer" for this conversation (`Conversation.left_out`). `_call` takes matching dishes out of every result, so no path can bring one back; asking for the food again lifts it, out loud. It goes by dish names, because menus list no ingredients, and Genie says so. It is no allergy: the server doesn't know it, and words that name an allergen ("no egg") still go to the safety layer. If a swap is asked for, Genie offers dishes instead of letting the server pick one.
 - **Memory.** `Conversation.looking` holds what the current list was for: the wishes, what was refused, the option last talked about, a count still to be used. `Conversation.past` holds up to four earlier lists, so "go back to the first ones" works without a search. Both end with an order. A new diet, allergy or city throws the lists away, and a list on screen is searched again under the new rule.
 - **Whose wish was it?** Wishes in the person's words and wishes only the model saw are kept apart. Both may sort a list; only the first are repeated back as "you asked for …".
 - **A wish without a data field is not faked.** The catalogue knows price, spice, rating, time, diet and allergens. "Light" and "filling" are matched through the kind of dish, and Genie says so. "Not oily" or "healthy" is named as something the menu doesn't record.
@@ -1095,10 +1099,12 @@ message ─► safety, consent ─► go back to a list? ─► picks an option?
 **Trade-offs.**
 - Words that name an option are recognised by patterns in English and Hinglish. A pick in quite different words needs the model, and if only the model saw it, Genie asks first.
 - Interest costs one more message than adding at once. We prefer that to a cart nobody asked for.
-- `agent.py` stays the largest file (3,689 lines). New behaviour went into modules of its own; splitting the rest is a separate job.
+- `agent.py` stays the largest file (3,750 lines). New behaviour went into modules of its own; splitting the rest is a separate job.
 - **Rolling back is safe.** Conversations are loaded with `from_record`, which has dropped unknown fields since the first version of the chat, so the version live today opens conversations saved by this one. It forgets what it doesn't know: the lists shown earlier and what they were for. Tested in both directions with real servers ([7A.3 report](evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). An earlier edition of this page said the opposite. What an older version could *not* handle is a new **value** in a field it knows, such as a new kind of open question: teach the reader first, and write it one version later.
 
-Measured results: [evals/results/2026-12-25-phase7a2-conversation.md](evals/results/2026-12-25-phase7a2-conversation.md).
+- What decides between asking and acting is a grammar of English and Hinglish requests. Its gaps cost a question, on purpose.
+
+Measured results: [Phase 7A.2](evals/results/2026-12-25-phase7a2-conversation.md), [real models, 7A.3](evals/results/2026-12-26-phase7a3-live.md), [corrections, 7A.4](evals/results/2026-12-26-phase7a4-corrections.md).
 
 ## Genie: a second provider (Phase 4E.3)
 
