@@ -7,11 +7,12 @@ import type { CartSnapshot, OrderStatus } from "../contracts/chat.ts";
 import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, ForYou, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
 import { allergenName } from "../format/index.ts";
 import { reachedNow } from "../order-words.ts";
-import { isOver, isWhole, type ListedOrder } from "../orders.ts";
+import { isBehind, isOver, isWhole, type ListedOrder } from "../orders.ts";
 import { ApiError, createApi, passing, type Api, type Call } from "./api.ts";
 import { ChatLink, isRunning, type LinkOptions, type Sent } from "./chat-link.ts";
 import { toSnapshot, toTimeline } from "./convert.ts";
 import { type Answers, type First, found, PATHS, searches } from "./first.ts";
+import { OrderLink } from "./order-link.ts";
 import { hereAt } from "./places.ts";
 
 type Row = CatalogueDish[] | null | "failed";
@@ -74,11 +75,14 @@ export interface Browser {
 
 const WAIT = "Genie is still working on your last message. Try again in a moment.";
 const UNREACHABLE = "Twiggy can't be reached right now.";
+/** How long after its time a step may still come through the stream before it is asked for. */
+const LATE = 10_000;
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 
 export class LiveStore {
   readonly link: ChatLink;
   readonly api: Api;
+  private readonly orderLink: OrderLink;
   private readonly browser: Browser;
   private state: LiveState;
   private readonly listeners = new Set<() => void>();
@@ -126,6 +130,7 @@ export class LiveStore {
     this.api = createApi(me.id, { onSessionEnd: this.sessionEnd, onServerTime: this.serverTime });
     this.link = new ChatLink({ api: this.api, onStart: this.started, onSettled: this.settled, online: browser.online, now: this.now, ...link });
     this.link.subscribe(this.opened);
+    this.orderLink = new OrderLink({ api: this.api, onOrder: this.putOrder, onLive: () => this.track(), visible: browser.visible });
     if (first.cart) this.showCart(toSnapshot(first.cart));
     this.state.quietCart = false; // that one came with the page
   }
@@ -185,13 +190,21 @@ export class LiveStore {
     if (this.again) clearTimeout(this.again.timer);
     if (this.tracker) clearTimeout(this.tracker);
     this.again = this.tracker = null;
+    this.orderLink.close();
   }
 
   /** The page is looked at again, the network is back, or another tab changed something. */
   wake = (): void => {
     this.link.wake();
+    this.orderLink.wake();
     this.refresh();
   };
+
+  /** The device has no network. What is open is dead, even if nobody has noticed yet; `wake` opens it again. */
+  lost(): void {
+    this.link.lost();
+    this.orderLink.close();
+  }
 
   // ---- Reading -----------------------------------------------------------------------------------------------------
 
@@ -347,6 +360,7 @@ export class LiveStore {
   private putOrder = (order: Order): void => {
     const known = this.state.orders ?? [];
     const at = known.findIndex((o) => o.order_id === order.order_id);
+    if (at >= 0 && isBehind(order, known[at]!)) return this.track(); // asked before the stream brought the next step
     const orders = at < 0 ? [...known, order].sort((a, b) => b.placed_at.localeCompare(a.placed_at)) : known.with(at, order);
     this.set({ orders });
     if (at >= 0 && known[at]!.status !== order.status) void this.tellStep(order);
@@ -369,20 +383,24 @@ export class LiveStore {
   }
 
   /**
-   * The server says when each order moves on, and nothing but a cancellation can come before that. So each step costs one
-   * request. Between them only this device's own clock is looked at, because its timers stand still while it sleeps.
-   * While an order can still be cancelled, perhaps on another device, it is read every half minute.
+   * Orders on their way are pushed. What follows is for the time without a stream, and for a step that does not come
+   * through one: the server says when each order moves on, and nothing but a cancellation can come before that. So each
+   * step costs one request, and between them only this device's own clock is looked at, because its timers stand still
+   * while it sleeps. While an order can still be cancelled, perhaps on another device, it is read every half minute.
    */
   private track(): void {
     if (this.tracker) clearTimeout(this.tracker);
     this.tracker = null;
     const active = (this.state.orders ?? []).filter((o) => !isOver(o));
-    if (!this.running || !active.length || !this.browser.visible()) return;
-    const due = (o: ListedOrder) => (isWhole(o) && o.next_update_at ? Date.parse(o.next_update_at) - this.now() : 0);
+    const on = this.running && active.length > 0 && this.browser.visible();
+    this.orderLink.want(on);
+    if (!on) return;
+    const pushed = this.orderLink.live;
+    const due = (o: ListedOrder) => (isWhole(o) && o.next_update_at ? Date.parse(o.next_update_at) - this.now() : 0) + (pushed ? LATE : 0);
     this.tracker = setTimeout(() => {
       this.tracker = null;
       if (!this.browser.visible()) return; // `wake` goes on from here
-      const now = active.filter((o) => due(o) <= 0 || (isWhole(o) && o.cancellable));
+      const now = active.filter((o) => due(o) <= 0 || (!pushed && isWhole(o) && o.cancellable));
       void Promise.all(now.map((o) => this.readOrder(o.order_id))).then((how) => {
         if (!this.tracker && !how.includes("failed")) this.track(); // what failed is asked again by `later`
       });

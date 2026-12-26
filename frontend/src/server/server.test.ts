@@ -58,6 +58,9 @@ test("an address counts only if the host wrote exactly one", () => {
 
 test("the paths the app needs are passed on", () => {
   assert.equal(to("GET", "/bff/me"), "/api/me");
+  assert.equal(to("GET", "/bff/orders/events"), "/api/orders/events");
+  assert.equal(to("GET", `/bff/orders/events?user=${ID}`), null);
+  assert.equal(to("POST", "/bff/orders/events"), null);
   assert.equal(to("GET", `/bff/conversations/${ID}/events?after=12`), `/api/conversations/${ID}/events?after=12`);
   assert.equal(to("DELETE", "/bff/cart/items/D0001?expected_version=3"), "/api/cart/items/D0001?expected_version=3");
   assert.equal(to("DELETE", "/bff/chat/restrictions?allergen=tree_nut"), "/api/chat/restrictions?allergen=tree_nut");

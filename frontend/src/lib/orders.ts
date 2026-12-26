@@ -25,6 +25,10 @@ export const isWhole = (o: ListedOrder): o is Order => "timeline" in o;
 
 export const isOver = (o: Pick<OrderView, "status">) => o.status === "DELIVERED" || o.status === "CANCELLED";
 
+const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"];
+/** Whether an answer about an order was overtaken by a newer one: no order ever goes back. */
+export const isBehind = (a: { status: OrderStatus }, b: { status: OrderStatus }) => STEPS.indexOf(a.status) < STEPS.indexOf(b.status);
+
 /** Whether "my last order from there" means this one: delivered, and nothing newer from the same restaurant. */
 export const isLatestThere = (orders: ListedOrder[], id: string): boolean => {
   const one = orders.find((o) => o.order_id === id);

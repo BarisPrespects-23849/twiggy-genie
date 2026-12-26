@@ -27,7 +27,7 @@ const cart = (version: number, quantity: number): CartOut => ({
 });
 
 /** A store on a server that answers with `on`, after `ms`. Everything asked is written down. */
-function open(path: string, on: (call: string, body: unknown) => unknown, first: Partial<First> = {}, tell: Browser["firstToTell"] = () => Promise.resolve(true)) {
+function open(path: string, on: (call: string, body: unknown, init: RequestInit) => unknown, first: Partial<First> = {}, tell: Browser["firstToTell"] = () => Promise.resolve(true)) {
   const asked: string[] = [];
   let key: string | null = null;
   let told = 0;
@@ -41,26 +41,28 @@ function open(path: string, on: (call: string, body: unknown) => unknown, first:
     await new Promise((r) => setTimeout(r, 5));
     if (init.signal?.aborted) throw new Error("aborted");
     key = its;
-    const answer = await on(call, body);
+    const answer = await on(call, body, init);
     if (answer instanceof Response) return answer;
     if (answer !== undefined) return Response.json(answer);
     if (call.includes("/events?after=")) return new Response(wire(talk.filter((e) => e.seq > Number(call.split("after=")[1]))));
     if (call.includes("?limit=1")) return Response.json({ id: A, last_seq: talk.at(-1)!.seq, running_turn_id: null, awaiting_reply_to: null });
     if (call.startsWith("GET cart")) return Response.json(cart(1, 0));
     if (call.includes("conversations")) return Response.json({ conversations: [] });
+    if (call === "GET orders/events") return Response.json({ error: { code: "NOT_FOUND", message: "Order not found." } }, { status: 404 }); // a server without it
     if (call.includes("orders")) return Response.json({ orders: [], next_cursor: null });
     if (call.includes("restrictions")) return Response.json({ allergens: [], diet: null });
     return Response.json({ dishes: [], restaurants: [] });
   }) as typeof fetch;
   let here = path;
-  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => true, tell: () => told++, draft: (text) => void drafts.push(text), firstToTell: tell }, first);
+  let seen = true;
+  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => seen, tell: () => told++, draft: (text) => void drafts.push(text), firstToTell: tell }, first);
   const go = (to: string) => ((here = to), store.visit(to));
   const until = async (what: () => boolean) => {
     for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 5));
     assert.ok(what(), "it never came to that");
   };
   running.push(store);
-  return { store, asked, go, until, left, drafts, told: () => told, key: () => key };
+  return { store, asked, go, until, left, drafts, told: () => told, key: () => key, look: (at: boolean) => void (seen = at) };
 }
 const running: LiveStore[] = [];
 const real = globalThis.fetch;
@@ -391,6 +393,189 @@ test("an order on its way is read when the server said it moves on, told once, a
   const all = t.asked.length;
   await wait(1700);
   assert.equal(t.asked.length, all, "nothing is asked after the end");
+});
+
+/** The stream of orders as the server sends it, one connection after the other. */
+function pushing() {
+  const encoder = new TextEncoder();
+  const lines: { send: (text: string) => void; end: () => void; after: string | null; over: () => boolean }[] = [];
+  return {
+    lines,
+    connect: (init: RequestInit): Response => {
+      let over = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(to) {
+          const stop = (how: () => void) => () => void (over || ((over = true), how()));
+          init.signal?.addEventListener("abort", stop(() => to.error(new DOMException("aborted", "AbortError"))));
+          lines.push({ send: (text) => void (over || to.enqueue(encoder.encode(text))), end: stop(() => to.close()), after: new Headers(init.headers).get("Last-Event-ID"), over: () => over });
+        },
+        cancel: () => void (over = true),
+      });
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    },
+  };
+}
+const step = (o: Order, id: number) => `id: ${id}\nevent: order.status\ndata: ${JSON.stringify({ v: 1, type: "order.status", data: o })}\n\n`;
+const theEnd = (reason: string) => `event: stream.end\ndata: ${JSON.stringify({ v: 1, type: "stream.end", data: { reason } })}\n\n`;
+const listens = (asked: string[]) => asked.filter((a) => a === "GET orders/events").length;
+const withStream = (path = "/", list = () => orderAt("ACCEPTED", 60_000), whole = list) => {
+  const push = pushing();
+  const t = open(path, (call, _, init) =>
+    call.startsWith("GET orders?") ? { orders: [summary(list())], next_cursor: null } : call === "GET orders/events" ? push.connect(init) : call === `GET orders/${O}` ? whole() : undefined,
+  );
+  return { ...t, push };
+};
+
+test("a pushed step is shown at once and told once; the same step again changes nothing; nothing is asked besides", async (ctx) => {
+  const wait = clock(ctx);
+  const t = withStream();
+  t.store.start();
+  await wait(50);
+  assert.equal(t.push.lines.length, 1);
+  const line = t.push.lines[0]!;
+  assert.equal(line.after, null);
+  line.send(step(orderAt("ACCEPTED", 60_000), 1));
+  await wait(20);
+  assert.equal(t.store.getSnapshot().news, null); // it was so before
+  line.send(step(orderAt("PREPARING", 60_000), 2));
+  await wait(20);
+  assert.match(t.store.getSnapshot().news!.text, /cooking your food/);
+  t.store.said();
+  line.send(step(orderAt("PREPARING", 60_000), 2));
+  await wait(20);
+  assert.equal(t.store.getSnapshot().news, null);
+  for (let i = 0; i < 6; i++) {
+    line.send(": keep-alive\n\n");
+    await wait(9000);
+  }
+  assert.equal(reads(t.asked), 0, "half a minute without a question, twice");
+  line.send(step(orderAt("DELIVERED", null), 3) + theEnd("nothing_on_the_way"));
+  await wait(20);
+  assert.match(t.store.getSnapshot().news!.text, /is delivered/);
+  const all = t.asked.length;
+  await wait(40_000);
+  assert.equal(t.asked.length, all, "and no new stream");
+  assert.equal(listens(t.asked), 1);
+});
+
+test("a stream that breaks is taken up from the last step; until then the order is asked for as before", async (ctx) => {
+  const wait = clock(ctx);
+  let now = orderAt("OUT_FOR_DELIVERY", 3000);
+  const t = withStream("/", () => now);
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(now, 77));
+  await wait(20);
+  t.push.lines[0]!.end();
+  await wait(1300);
+  assert.deepEqual(t.push.lines.map((l) => l.after), [null, "77"]);
+  // The second connection stays silent, as behind a proxy that holds everything back: the step is asked for when due.
+  now = orderAt("DELIVERED", null);
+  await wait(2500);
+  assert.equal(t.store.getSnapshot().orders![0]!.status, "DELIVERED");
+  assert.equal(reads(t.asked), 1);
+  assert.equal(t.push.lines[1]!.over(), true);
+});
+
+test("a step that does not come through a living stream is asked for ten seconds after its time", async (ctx) => {
+  const wait = clock(ctx);
+  let now = orderAt("OUT_FOR_DELIVERY", 2000);
+  const t = withStream("/", () => now);
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(now, 1));
+  now = orderAt("DELIVERED", null);
+  await wait(9000);
+  assert.equal(reads(t.asked), 0);
+  await wait(4000);
+  assert.equal(reads(t.asked), 1);
+  assert.equal(t.store.getSnapshot().orders![0]!.status, "DELIVERED");
+});
+
+test("the agreed end of a stream is no loss; silence is; and an answer from before never takes a step back", async (ctx) => {
+  const wait = clock(ctx);
+  const t = withStream(`/orders/${O}`, () => orderAt("ACCEPTED", 60_000));
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(orderAt("PREPARING", 600_000), 5) + theEnd("time_limit"));
+  await wait(20);
+  assert.equal(t.push.lines.length, 2);
+  assert.equal(t.push.lines[1]!.after, "5");
+  t.push.lines[1]!.send(step(orderAt("PREPARING", 600_000), 5));
+  t.store.wake(); // the list and the order are read again, and both are older
+  await wait(50);
+  assert.equal(t.store.getSnapshot().orders![0]!.status, "PREPARING");
+  assert.equal(t.push.lines.length, 2);
+  await wait(25_100 + 1200);
+  assert.equal(t.push.lines[1]!.over(), true);
+  assert.equal(t.push.lines.length, 3);
+});
+
+test("a page nobody looks at gives its stream up, says nothing, and catches up when it is looked at", async (ctx) => {
+  const wait = clock(ctx);
+  let now = orderAt("PREPARING", 60_000);
+  const t = withStream("/", () => now);
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(now, 1));
+  await wait(20);
+  t.look(false);
+  now = orderAt("OUT_FOR_DELIVERY", 60_000);
+  t.push.lines[0]!.send(step(now, 2));
+  await wait(20);
+  assert.equal(t.push.lines[0]!.over(), true);
+  assert.equal(t.store.getSnapshot().news, null);
+  await wait(35_000);
+  assert.equal(t.push.lines.length, 1);
+  t.look(true);
+  t.store.wake();
+  await wait(100);
+  assert.match(t.store.getSnapshot().news!.text, /has left Cafe/);
+  assert.equal(t.push.lines.length, 2);
+});
+
+test("a device without a network drops the stream at once, and connects again as soon as it is back", async (ctx) => {
+  const wait = clock(ctx);
+  const t = withStream();
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(orderAt("ACCEPTED", 60_000), 9));
+  await wait(20);
+  t.store.lost();
+  assert.equal(t.push.lines[0]!.over(), true);
+  t.store.wake();
+  await wait(50);
+  assert.deepEqual(t.push.lines.map((l) => l.after), [null, "9"]);
+});
+
+test("the end of the session ends the stream, and so does leaving the page", async (ctx) => {
+  const wait = clock(ctx);
+  const t = withStream();
+  t.store.start();
+  await wait(50);
+  t.push.lines[0]!.send(step(orderAt("ACCEPTED", 60_000), 1));
+  await wait(20);
+  await Promise.all([t.store.logOut(), wait(50)]);
+  assert.equal(t.push.lines[0]!.over(), true);
+  await wait(40_000);
+  assert.equal(t.push.lines.length, 1);
+  // The server ends it: the next connection learns that the session is over, once.
+  let ended = false;
+  const push = pushing();
+  const other = open("/", (call, _, init) => {
+    if (ended) return Response.json({ error: { code: "UNAUTHENTICATED", message: "Sign in." } }, { status: 401 });
+    return call.startsWith("GET orders?") ? { orders: [summary(orderAt("ACCEPTED", 60_000))], next_cursor: null } : call === "GET orders/events" ? push.connect(init) : undefined;
+  });
+  other.store.start();
+  await wait(50);
+  push.lines[0]!.send(step(orderAt("ACCEPTED", 60_000), 1));
+  await wait(20);
+  ended = true;
+  push.lines[0]!.send(theEnd("signed_out"));
+  await wait(1300);
+  assert.deepEqual(other.left, ["/login?ended=1"]);
+  await wait(40_000);
+  assert.equal(listens(other.asked), 2);
 });
 
 test("nobody is asked about orders if none is on its way, and nothing goes on after the page has gone", async (ctx) => {

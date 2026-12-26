@@ -42,6 +42,7 @@ const RULES: Rule[] = [
   { method: "DELETE", path: path("cart/constraints"), query: { limit: /^(max_total|max_eta_minutes|max_spice)$/ }, key: true },
 
   { method: "GET", path: path("orders"), query: { limit: NUMBER, cursor: /^[\w=.-]{1,200}$/ } },
+  { method: "GET", path: path("orders/events"), stream: true },
   { method: "GET", path: path("orders/{uuid}") },
   { method: "POST", path: path("orders/{uuid}/cancel") },
 

@@ -27,6 +27,8 @@ export interface Call {
   /** Kept through every repetition of one change. */
   key?: string;
   signal?: AbortSignal;
+  /** The id of the last event of a stream that is taken up again. */
+  after?: string;
 }
 
 export type Api = ReturnType<typeof createApi>;
@@ -39,10 +41,11 @@ export const newKey = () => crypto.randomUUID().replaceAll("-", "");
  */
 export function createApi(userId: string, { onSessionEnd, onServerTime }: { onSessionEnd: (why: "ended" | "changed") => void; onServerTime?: (ms: number) => void }) {
   /** The answer itself, for streams. Throws ApiError or NoAnswer. */
-  async function open(path: string, { method = "GET", body, key, signal }: Call = {}): Promise<Response> {
+  async function open(path: string, { method = "GET", body, key, signal, after }: Call = {}): Promise<Response> {
     const headers = new Headers({ "X-Twiggy-User": userId });
     if (body !== undefined) headers.set("Content-Type", "application/json");
     if (key) headers.set("Idempotency-Key", key);
+    if (after) headers.set("Last-Event-ID", after);
     let answer: Response;
     try {
       answer = await fetch(`/bff/${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal, cache: "no-store" });

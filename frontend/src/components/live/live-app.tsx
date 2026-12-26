@@ -35,7 +35,7 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
     dropOthers(sessionStorage, me.id);
     store.start();
     const seen = () => document.visibilityState === "visible" && store.wake();
-    const lost = () => store.link.lost();
+    const lost = () => store.lost();
     // A page kept by the browser from before a log-out must not come back to life.
     const shown = (e: PageTransitionEvent) => e.persisted && window.location.reload();
     others = new BroadcastChannel("twiggy");

@@ -6,8 +6,8 @@ import { readJsonBody, refuse, sameOrigin } from "@/server/guard";
 import { resolve } from "@/server/routes";
 import { cookieName, goneCookie, readSession } from "@/server/session";
 
-/** A turn may take 90 seconds, and a stream may wait for one that began earlier. */
-export const maxDuration = 150;
+/** A turn may take 90 seconds, and the backend ends a stream of orders after 240. */
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 const PASS_IN = ["Accept", "Idempotency-Key", "Last-Event-ID"];
