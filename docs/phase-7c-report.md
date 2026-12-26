@@ -70,7 +70,7 @@ Played with the real server and a scripted model. Whoever is asking had 4 delive
 
 | What | Result |
 |---|---|
-| Whole backend suite, real local Postgres and MCP server | 2,613 of 2,613 passed; 144 are new, 53 of them with the correction |
+| Whole backend suite, real local Postgres and MCP server | 2,618 of 2,618 passed; 149 are new, 58 of them with the correction |
 | Web app: unit tests, types, lint, production build without sample data | 120 of 120 passed, all clean |
 | Browser tests on the real backend, with accessibility checks | 134 passed, 0 failed, 11 skipped: cases written for the other screen size |
 | Browser tests of the prototype, nine sizes | 311 passed, 0 failed, 157 skipped for the same reason |
