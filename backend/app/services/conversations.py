@@ -150,7 +150,8 @@ def turns(
 
 def delete(db: Session, user_id: uuid.UUID, conversation_id: uuid.UUID, now: datetime) -> None:
     """Deleting drops the conversation's state with any pending confirmation id, so nothing can approve
-    that order afterwards. Refused while a turn is running: the turn could be placing an order."""
+    that order afterwards. Refused while a turn is running: the turn could be placing an order. What the
+    user confirmed for somebody who eats with them goes on: it is about the order, not about this chat."""
     conv = _owned(db, user_id, conversation_id, lock=True)
     busy = running_turn(db, user_id, conversation_id, now)
     if busy is not None:
@@ -160,7 +161,11 @@ def delete(db: Session, user_id: uuid.UUID, conversation_id: uuid.UUID, now: dat
             "A message is still being handled in this conversation.",
             turn_id=str(busy.id),
         )
+    theirs = _confirmed(conv.state)
     db.delete(conv)
+    db.flush()
+    if theirs:
+        _hold_for_others(db, user_id, theirs)
     db.commit()
 
 
@@ -621,6 +626,20 @@ def keep_for_others(db: Session, user_id: uuid.UUID, conversation_id: uuid.UUID,
         state["unconfirmed"] = sorted({*(state.get("unconfirmed") or []), *terms})
         conv.state = state
     db.commit()
+
+
+def _hold_for_others(db: Session, user_id: uuid.UUID, terms: set[str]) -> None:
+    """In a conversation without a message, which the web app doesn't list. The other chats then say once
+    that they still leave it out, as they do for anything that was said elsewhere."""
+    empty = select(Conversation).where(Conversation.user_id == user_id, Conversation.turn_count == 0)
+    conv = db.scalars(empty.order_by(Conversation.id).limit(1).with_for_update()).first()
+    if conv is None:
+        conv = Conversation(user_id=user_id, title=DEFAULT_TITLE, state={})
+        db.add(conv)
+    state = dict(conv.state or {})
+    state["theirs"] = {**(state.get("theirs") or {}), **dict.fromkeys(sorted(terms), True)}
+    state["unconfirmed"] = sorted({*(state.get("unconfirmed") or []), *terms})
+    conv.state = state
 
 
 def get_restrictions(db: Session, user_id: uuid.UUID) -> ChatRestriction | None:

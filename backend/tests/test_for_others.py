@@ -125,6 +125,30 @@ async def test_a_dish_already_in_the_cart_cannot_be_ordered_by_an_agent(
         assert order_rows(engine) == [] and cart_rows(engine) == {nutty: 1}  # flagged, never removed
 
 
+async def test_deleting_the_chat_it_was_said_in_does_not_end_it(
+    server: Server, engine: Engine, switch: Switch
+) -> None:
+    """The dish in the cart stays when a chat is deleted, so what forbids it has to stay as well."""
+    switch.brain = brain()
+    nutty, fine = dish(engine, peanut=True), dish(engine, peanut=False)
+    async with user(server, diet="nonveg", default_budget=2000) as u:
+        await button(u, "POST", "cart/items", dish_id=nutty, quantity=1)
+        await told(u)
+        for _ in range(2):  # also when what holds it now is deleted
+            for chat in (await u.http.get("/api/conversations")).json()["conversations"]:
+                await button(u, "DELETE", f"conversations/{chat['id']}", 204)
+            assert await this_order(u) == ["peanut"] and saved(engine) == NOTHING
+        with pytest.raises(AssertionError, match="CHECKOUT_BLOCKED"):
+            await u.tool("preview_order")
+        await button(u, "DELETE", "cart")
+        await refused(u, nutty)
+        reply, _ = await Chat(u).say(RICE)
+        assert cart_rows(engine) == {} and "somebody who eats with you" in reply, reply
+        await button(u, "POST", "cart/items", dish_id=fine, quantity=1)
+        await by_agent(u, engine)
+        assert await this_order(u) == [] and saved(engine) == NOTHING
+
+
 async def test_the_user_takes_it_back_in_the_chat_or_in_preferences(
     server: Server, engine: Engine, switch: Switch
 ) -> None:

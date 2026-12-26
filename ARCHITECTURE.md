@@ -964,7 +964,7 @@ The browser authenticates with its session token. For each turn the runner mints
 
 - One running turn per user means two devices cannot both act at once; the second gets 409 or finds nothing to confirm.
 - **Resync**: a turn starts by comparing what the conversation last saw with what is true now: the cart's version, the profile and the delivery address (one query, `_outside()` in `services/conversations.py`). If any of them changed, the previous turn was interrupted, or another of the user's conversations ran since, the turn re-reads the cart (`view_cart`) and drops any pending preview, approval or destructive choice. A later "yes" gets a fresh preview, never a placement. A yes in conversation B therefore cannot approve conversation A's order.
-- Deleting a conversation deletes its secrets; it is refused while a turn is running.
+- Deleting a conversation deletes its secrets; it is refused while a turn is running. What was confirmed for somebody who eats with the person goes on until the order.
 - Strict reply ids: the web API runs Genie with `strict_replies=True`, so a yes without the current `prompt_id` never places.
 
 ### Scope of chat restrictions
@@ -1149,7 +1149,7 @@ Now the **writer** has to be recognisable (`whose.py`, pure): "I", "my throat", 
 - **It ends** in the transaction of the next `place_order`, from any client: exactly the terms this order was checked for. Or the person takes it back in the chat or in Preferences (`DELETE /api/chat/restrictions?allergen=…`).
 - **Never the person's own:** it is in no profile, no `chat_restrictions` and no cart limit, and `get_profile` doesn't show it.
 
-**Trade-offs.** A column on the cart would be the textbook place. It needs a migration, and the terms were already stored. Deleting the only conversation that knows a term ends it. A question nobody answered binds only its own conversation. An own allergy in unusual words costs one question.
+**Trade-offs.** A column on the cart would be the textbook place. It needs a migration, and the terms were already stored. When a conversation is deleted, its confirmed terms go to one without a message, which the web app doesn't list (`_hold_for_others`): the cart stays, so what forbids a dish in it has to stay too. A question nobody answered binds only its own conversation. An own allergy in unusual words costs one question.
 
 **Hindi script (Phase 8A).** A turn begins by writing Devanagari in Latin letters (`hindi.py`): "मुझे मूंगफली से एलर्जी है" is read as "mujhe moongphali se allergy hai". All rules (allergies, yes and no, limits, counts) stay as they are, and the model gets the message as it was written. The web app does the same for speech; a test compares the tables of both sides.
 

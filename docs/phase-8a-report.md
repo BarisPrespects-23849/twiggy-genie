@@ -39,7 +39,7 @@ No migration, no new table, no change to the MCP tools or the required endpoints
 1. **No real model has played this version.** All results of 7D and 8A come from scripted models.
 2. **A real microphone, a real phone and Hindi speech** are tried by hand only. The tests use a stand-in.
 3. **Three things can only be seen in production:** a stream longer than two seconds through Vercel, the weather service from Railway's shared address, and the microphone over https.
-4. **A companion's allergy that was asked about and never answered** binds only its own conversation. Deleting the only conversation that knows a confirmed one also ends it.
+4. **A companion's allergy that was asked about and never answered** binds only its own conversation. Deleting the only conversation that knew a confirmed one also ended it; Phase 8B corrected that.
 5. **Scripts other than Latin and Devanagari** (Tamil, Bengali, …) are read by the model alone.
 6. **A sentence about an allergy in general** ("I read an article about shellfish allergy") can be taken as the writer's. Genie says so, and it can be removed. The error is on the careful side.
 7. **Little reserve when Gemini is busy:** Groq's free plan reads about two messages a minute for everybody together. After that Genie works by its rules alone and says so.
