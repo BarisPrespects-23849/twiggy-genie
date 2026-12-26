@@ -286,14 +286,15 @@ def only_for_me(text: str) -> bool:
     return bool(ONLY_ME.search(text)) and not _FOR_OTHERS.search(text)
 
 
-def own_words(text: str) -> str:
-    """The message without passed-on words, and without clauses about others, the past or a supposition."""
+def own_words(text: str, *, past: bool = False) -> str:
+    """The message without passed-on words, and without clauses about others, the past or a supposition.
+    `past`: keep what is told about the past ("same as last time")."""
     parts = _CLAUSE.split(lower(read_message(text).own))
     out = []
     for i, part in enumerate(parts):
         if i % 2 == 0 and part.strip():
             theirs = OTHER.search(part) and not SELF.search(part)
-            if theirs or PAST.search(part) or _IMAGINED.search(part):
+            if theirs or (PAST.search(part) and not past) or _IMAGINED.search(part):
                 part = " . "
         out.append(part)
     return "".join(out)

@@ -68,7 +68,7 @@ _SMALL = _set("""
 """)  # fmt: skip
 
 
-def _leftover(text: str, cores: list[re.Pattern[str]], extra: frozenset[str] = frozenset()) -> list[str]:
+def leftover(text: str, cores: list[re.Pattern[str]], extra: frozenset[str] = frozenset()) -> list[str]:
     for rx in cores:
         text = rx.sub(" ", text)
     return [w for w in re.findall(r"[^\s.,]+", text) if w not in _SMALL and w not in extra]
@@ -106,7 +106,7 @@ def only_wishes(text: str) -> list[str]:
     extra = _set(
         "good nice tasty accha acha achha mast badhiya khila khilao khilado try lunch dinner breakfast tonight"
     )
-    return found if found and not _leftover(t, [WISHES[w] for w in found], extra) else []
+    return found if found and not leftover(t, [WISHES[w] for w in found], extra) else []
 
 
 # ---------------------------------------------------------------- follow-ups
@@ -204,22 +204,22 @@ def read(text: str, count: int) -> FollowUp | None:
     about = options_named(t, count)
     places = frozenset(w for w in re.findall(r"[a-z0-9]+", t) if w in _ORDINALS)
     if _WHY.search(t):
-        if not _leftover(t, [_WHY], _CHOOSING | places):
+        if not leftover(t, [_WHY], _CHOOSING | places):
             return FollowUp("explain", about)
         return None
-    if _DIFFERENT.search(t) and not _leftover(t, [_DIFFERENT, _MORE], _ROUNDING):
+    if _DIFFERENT.search(t) and not leftover(t, [_DIFFERENT, _MORE], _ROUNDING):
         return None if about else FollowUp("different")
-    if not about and _BETTER.search(t) and not _leftover(t, [_BETTER], _CHOOSING):
+    if not about and _BETTER.search(t) and not leftover(t, [_BETTER], _CHOOSING):
         return FollowUp("better", on="rating")
     on = aspect(t)
     asks = bool(_WHICH.search(t)) or (on is not None and re.match(r"(?:and |aur )?(?:the )?", t) and text.strip().endswith("?")
                                       and (_BEST.search(t) or "sabse" in t))  # fmt: skip
     if asks:
         cores = [_WHICH, *_ASPECTS.values(), _BEST]
-        return None if _leftover(t, cores, _CHOOSING | places) else FollowUp("compare", about, on)
+        return None if leftover(t, cores, _CHOOSING | places) else FollowUp("compare", about, on)
     if about:
         return None  # "the second one but milder": the model says what is meant
-    if _MORE.search(t) and not _leftover(t, [_MORE], _ROUNDING):
+    if _MORE.search(t) and not leftover(t, [_MORE], _ROUNDING):
         return FollowUp("more")
     return None
 
@@ -273,7 +273,7 @@ def likes(text: str) -> bool:
     t = normalise(own_words(text))
     if re.search(r"\b(?:but|too|par|lekin|magar)\b", t):  # "looks good but too much"
         return False
-    return bool(_GLAD.search(t)) and not _leftover(
+    return bool(_GLAD.search(t)) and not leftover(
         t, [_GLAD], _set("ooh oh woah hmm so much all bahut bohot yaar tonight")
     )
 
@@ -283,7 +283,7 @@ _THANKS = re.compile(r"\b(?:thanks|thank you|thankyou|thx|ty|shukriya|dhanyavaad
 
 def thanks(text: str) -> bool:
     t = normalise(text)
-    return bool(_THANKS.search(t)) and not _leftover(
+    return bool(_THANKS.search(t)) and not leftover(
         t, [_THANKS], _set("great cool nice awesome perfect so much a lot genie bahut")
     )
 
@@ -310,7 +310,7 @@ _PLAIN_WISH = _set(
 
 def says_nothing(text: str) -> bool:
     """Only function words, a greeting or "nice": nothing to look for."""
-    return not _leftover(normalise(own_words(text)), [], _PLAIN_WISH)
+    return not leftover(normalise(own_words(text)), [], _PLAIN_WISH)
 
 
 def rejects(text: str) -> bool:

@@ -31,10 +31,11 @@ from typing import Any
 import anyio
 
 from app.genie import cart_words as cw
-from app.genie import consent, earlier, leaveout, stance, suggest
+from app.genie import consent, earlier, leaveout, stance, suggest, usual
 from app.genie import followups as fu
 from app.genie import reading as rd
 from app.genie import references as refs
+from app.genie.again import Again, Taste
 from app.genie.deadline import Deadline
 from app.genie.events import Emitter, Event, Sink, redact
 from app.genie.evidence import read_message
@@ -524,6 +525,7 @@ _CUISINE_WORDS = {"desserts": ("sweet", "sweets", "meetha", "mitha", "mithai"), 
 
 _CONSENT_PHASES = ("awaiting_confirmation", "awaiting_approval", "awaiting_action")
 ApproveLimit = Callable[[int, bool], Awaitable[bool]]  # (amount, exclusive) -> the host recorded it
+Past = Callable[[str | None], Awaitable[dict[str, Any]]]  # (restaurant) -> services/habits.for_genie
 
 
 class TurnLimit(Exception):
@@ -573,6 +575,12 @@ class _Turn:
     capped: bool = False  # this message set or tightened the spending limit
     shown: str | None = None  # the question the options shown in this turn stand under
     missing_here: str = ""  # the dish the cart's restaurant doesn't have: why another one is offered
+    past: Past | None = None  # the person's own earlier orders, read only if the message needs them
+    now: datetime | None = None  # in India; without it no suggestion depends on the hour
+    taste: Taste | None = None  # what a suggestion leans on (app/genie/again.py)
+    part: str = ""  # breakfast, lunch, snack or dinner time, if a suggestion leans on it
+    hidden: str = ""  # what later prompts are told instead of this reply: it is about earlier orders
+    unsaid: str = ""  # one sentence of the reply that later prompts don't get, for the same reason
     # What was read, decided and called, for evaluation runs: no free text from the model, no credentials.
     trace: dict[str, Any] = field(default_factory=lambda: {"signals": [], "dropped": [], "calls": []})
     model_ms: float = 0.0
@@ -584,7 +592,7 @@ class _Turn:
         return read_message(self.text).own
 
 
-class Genie(Talk, Picking):
+class Genie(Talk, Picking, Again):
     def __init__(
         self,
         llm: Any | None,
@@ -633,9 +641,13 @@ class Genie(Talk, Picking):
         in_reply_to: str | None = None,
         sink: Sink | None = None,
         approve_limit: ApproveLimit | None = None,
+        past: Past | None = None,
+        now: datetime | None = None,
     ) -> TurnResult:
         """`approve_limit`: how the host records the signed-in user's own yes to a new spending limit. No
-        MCP tool can loosen one, so without it (an agent credential) the limit stays."""
+        MCP tool can loosen one, so without it (an agent credential) the limit stays. `past`: how the host
+        reads this user's own earlier orders; `now`: the time in India. Neither is
+        needed."""
         lock = self._locks.setdefault((conv.owner, conv.id), asyncio.Lock())
         async with lock:  # turns of one conversation never interleave
             em = Emitter(sink)
@@ -645,7 +657,9 @@ class Genie(Talk, Picking):
                 await em.emit("message", reply, text=reply)
                 return TurnResult(reply, em.events, conv.phase, replayed=True)
             conv.turn += 1
-            t = _Turn(conv, gateway, em, text.strip(), in_reply_to, approve_limit=approve_limit)
+            t = _Turn(
+                conv, gateway, em, text.strip(), in_reply_to, approve_limit=approve_limit, past=past, now=now
+            )
             started = time.perf_counter()
             await em.emit("turn_started", "Working on it.", turn=conv.turn)
             failed = True
@@ -667,7 +681,8 @@ class Genie(Talk, Picking):
                 reply = " ".join([*t.notes, reply])
             reply = " ".join(_CODES.sub(" ", reply).split()).replace(" .", ".")
             reply = reply[:1].upper() + reply[1:]
-            conv.transcript = [*conv.transcript, ("user", t.text[:300]), ("genie", reply[:300])][-8:]
+            kept = t.hidden or " ".join(reply.replace(t.unsaid.strip(), "").split() if t.unsaid else [reply])
+            conv.transcript = [*conv.transcript, ("user", t.text[:300]), ("genie", kept[:300])][-8:]
             if message_id is not None:
                 conv.processed[message_id] = reply
                 if len(conv.processed) > 20:
@@ -1512,6 +1527,13 @@ class Genie(Talk, Picking):
         back = earlier.goes_back(t.text)
         if back is not None and not self._states_more(t.said):
             return await self._again(t, back, unsure=earlier.either(t.text))
+        reply = await self._usual_named(t)
+        # what they leave out ("my usual without the raita") is read already, and is not the point here
+        said = usual.read(t.turned_down.rest if t.turned_down.foods else t.said) if reply is None else None
+        if said is not None:
+            reply = await self._past_order(t, said)
+        if reply is not None:
+            return reply
         if conv.phase == "choosing" and conv.options:
             reply = await self._pointed_at(t)
             if reply is not None:
@@ -2061,6 +2083,11 @@ class Genie(Talk, Picking):
         ):
             return await self._after_restriction(t)  # "actually I'm Jain": show what it means for the cart
 
+        said = usual.mentions(t.said) if t.past is not None else None
+        if said is not None and all(usual.named(i.dish) for i in intent.items):
+            reply = await self._past_order(t, said)  # shown, and asked about: never added from half a reading
+            if reply is not None:
+                return reply
         reply = await self._chosen(t, intent) or await self._talk(t, intent)
         if reply is not None:
             return reply

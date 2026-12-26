@@ -43,6 +43,8 @@ from app.schemas.chat import EVENT_VERSION
 from app.services import auth as auth_svc
 from app.services import cart as cart_svc
 from app.services import conversations as store
+from app.services import habits as habits_svc
+from app.services.catalogue import INDIA_TZ
 
 log = logging.getLogger(__name__)
 
@@ -105,9 +107,11 @@ class TurnRunner:
         clock: Clock,
         mcp_url: str,
         mcp_timeout_s: float = 15.0,
+        enforce_hours: bool = False,
     ) -> None:
         self.asgi_app, self.genie, self.session_factory, self.clock = asgi_app, genie, session_factory, clock
         self.mcp_url, self.mcp_timeout_s = mcp_url, mcp_timeout_s
+        self.enforce_hours = enforce_hours
         self._tasks: set[asyncio.Task[None]] = set()
         self._subs: dict[uuid.UUID, set[asyncio.Queue[Published]]] = {}
         self.stats = {"events": 0, "turns": 0}
@@ -185,6 +189,13 @@ class TurnRunner:
             )
             return True
 
+        async def past(place: str | None) -> dict[str, Any]:
+            return await self._db(
+                lambda db: habits_svc.for_genie(
+                    db, user_id, now=self.clock.now(), place=place, enforce_hours=self.enforce_hours
+                )
+            )
+
         try:
             raw, token_id = await self._db(lambda db: auth_svc.mint_genie_token(db, user_id))
             async with self.connect(raw) as gw:
@@ -197,6 +208,8 @@ class TurnRunner:
                     in_reply_to=turn.in_reply_to,
                     sink=sink,
                     approve_limit=approve_limit,
+                    past=past,
+                    now=self.clock.now().astimezone(INDIA_TZ),
                 )
             codes = [e.data.get("code") for e in result.events if e.type == "error"]
             failed = [c for c in codes if c in FAILED_CODES]

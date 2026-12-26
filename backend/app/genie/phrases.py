@@ -281,6 +281,83 @@ PHRASES: dict[str, tuple[str, str]] = {
     "what_surprise": ("my choice", "meri pasand ka kuch"),
     "what_kitchen": ("{food}", "{food}"),
     "what_within": ("within {n} minutes", "{n} minute ke andar"),
+    # ---- the person's own earlier orders (app/genie/again.py): only counts and names from their orders
+    "usual_is": (
+        "Your usual is {what} from {where}: {times} of your last {of} delivered orders.",
+        "Aapka usual hai {where} se {what}: pichle {of} delivered orders mein se {times}.",
+    ),
+    "usual_dish_is": (
+        "You vary your orders, but {what} is in {times} of your last {of} delivered ones, most often from {where}.",
+        "Aapke orders alag-alag hote hain, par {what} pichle {of} mein se {times} mein hai, zyada tar {where} se.",
+    ),
+    "usual_none": (
+        "I see {orders} delivered so far and nothing you order often enough to call it your usual (I'd want to see it "
+        "{often} times).",
+        "Abhi tak {orders} deliver hue hain, aur kuch bhi itni baar nahi mangwaya ki usual keh sakun ({often} baar chahiye).",
+    ),
+    "orders_none": ("no orders", "koi order nahi"),
+    "orders_one": ("one order", "ek order"),
+    "orders_some": ("{n} orders", "{n} orders"),
+    "last_was": ("Your last order was {what} from {where}, {when}.", "Aapka pichla order: {where} se {what}, {when}."),
+    "when_today": ("today", "aaj"),
+    "when_yesterday": ("yesterday", "kal"),
+    "when_on": ("on {day}", "{day} ko"),
+    "which_usual": (
+        "Two or more of your orders come up equally often, {times} times each: {lines}. Which one do you mean?",
+        "Aapke yeh orders barabar baar aaye hain, {times} baar: {lines}. Kaunsa wala?",
+    ),
+    "past_line": ("{i}) {what} from {where}", "{i}) {where} se {what}"),
+    "no_past": (
+        "You haven't ordered with Twiggy yet, so I don't know your usual. To start with",
+        "Aapne abhi tak Twiggy se order nahi kiya, isliye aapka usual mujhe nahi pata. Shuru ke liye",
+    ),
+    "no_past_new": (
+        "You haven't ordered with Twiggy yet, so all of this is new",
+        "Aapne abhi tak Twiggy se order nahi kiya, to sab kuch naya hai",
+    ),
+    "only_cancelled": (
+        "The orders I can see were all cancelled, so there is nothing to repeat. Instead",
+        "Jo orders dikh rahe hain woh sab cancel hue the, to repeat karne ko kuch nahi. Uski jagah",
+    ),
+    "no_past_place": (
+        "I don't see an order from {where} among your recent ones. What they have for you",
+        "Aapke recent orders mein {where} se kuch nahi dikha. Unke yahan aapke liye",
+    ),
+    "past_gone": ("I can't order {names} for you now. {why}", "{names} abhi order nahi ho sakta. {why}"),
+    "past_gone_limit": ("It's over the limits you set.", "Yeh aapki limit se bahar hai."),
+    "past_left_out": ("Without {names}, as you asked.", "{names} ke bina, jaisa aapne kaha."),
+    "past_near": ("The closest I found", "Sabse milta-julta"),
+    "past_rest": ("Shall I add the rest, {what} (₹{price}), to your cart?", "Baaki, {what} (₹{price}), cart mein daal doon?"),
+    "past_same_price": ("Prices are the same as then.", "Daam wahi hain."),
+    "past_in_cart": (
+        "Your cart already has {have}. Shall I add {what} on top?",
+        "Cart mein pehle se {have} hai. Uske upar {what} bhi daal doon?",
+    ),
+    "past_similar": ("In the direction of your {which} ({what})", "Aapke {which} ({what}) jaisa"),
+    "word_usual": ("usual", "usual"),
+    "word_last": ("last order", "pichle order"),
+    "past_new": (
+        "None of these dishes are in your recent orders",
+        "Inme se koi dish aapke recent orders mein nahi hai",
+    ),
+    # why these: one sentence, and only if the orders say so
+    "mine_kitchen": (
+        " You've had {food} in {times} of your last {of} delivered orders, so number {i} goes that way.",
+        " Pichle {of} mein se {times} orders {food} ke the, isliye number {i} usi taraf ka hai.",
+    ),
+    "mine_change": (
+        " Your orders are mostly {food}, so these go another way.",
+        " Aap zyada tar {food} mangwate ho, isliye yeh usse alag hain.",
+    ),
+    "mine_spend": (
+        " You usually spend around ₹{n}, and these stay within that.",
+        " Aap aam taur par ₹{n} ke aas-paas kharch karte ho, yeh sab usi mein hain.",
+    ),
+    "hour_breakfast": (
+        " It's breakfast time, so I started with kitchens that suit it; menus don't say which dishes are for breakfast.",
+        " Nashte ka time hai, isliye waise kitchens pehle rakhe; menu mein nahi likha ki kya nashte ka hai.",
+    ),
+    "hour_snack": (" It's snack time, so street food comes first.", " Shaam ke snack ka time hai, isliye street food pehle."),
     # ---- the rest
     "you_are_welcome": ("Any time.", "Koi baat nahi."),
     "welcome_options": (" Say a number if one of them sounds good.", " Koi pasand aaye to number bolo."),

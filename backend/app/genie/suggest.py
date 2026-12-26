@@ -31,6 +31,23 @@ SUITS: dict[str, tuple[str, ...]] = {
     "comfort": ("North Indian", "South Indian", "Biryani"),
     "sweet": ("Desserts",),
 }
+# The catalogue marks no dish as breakfast or lunch. The hour only decides which kitchens are looked at
+# first when somebody asks for nothing in particular; the rest follows, and nothing is hidden or called a
+# breakfast dish.
+SUITS_HOUR: dict[str, tuple[str, ...]] = {
+    "breakfast": ("South Indian", "Street Food", "Healthy"),
+    "lunch": ("North Indian", "South Indian", "Biryani", "Chinese", "Seafood", "Healthy"),
+    "snack": ("Street Food",),
+    "dinner": ("North Indian", "South Indian", "Biryani", "Chinese", "Seafood", "Healthy"),
+}
+_HOURS = ((5, "breakfast"), (11, "lunch"), (16, "snack"), (19, "dinner"), (23, ""))
+
+
+def part_of_day(hour: int) -> str:
+    """The meal an hour in India usually belongs to; "" at night, when no kitchen is the obvious one."""
+    return next((part for start, part in reversed(_HOURS) if hour >= start), "")
+
+
 _CALLED = {
     "Healthy": "healthy food",
     "Seafood": "seafood",

@@ -1,0 +1,262 @@
+"""The person's own earlier orders in the conversation: "my usual", "same as last time", "something like
+that".
+
+What they ordered comes from the host as plain facts (`_Turn.past`, from services/habits.py): counts and
+names, no model, and only when a message needs it. An earlier order is never placed again as it was. Its
+dishes are read once more from the restaurant's menu over MCP, like any dish Genie offers, so today's price,
+opening, address, diet and allergies decide; then they go through the same steps as every other order:
+limits, the question before another cart is replaced, the summary, the approvals and the person's yes.
+
+Nothing said here is kept for a model: `_Turn.hidden` replaces these sentences in what later prompts may
+quote."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any
+
+from app.genie import leaveout, suggest, usual
+from app.genie import references as refs
+from app.genie.extraction import Intent
+from app.genie.phrases import rupees
+from app.genie.state import Conversation, Option
+from app.genie.suggest import Dish
+
+if TYPE_CHECKING:
+    from app.genie.agent import Genie, _Turn
+
+IST = timezone(timedelta(hours=5, minutes=30))
+OFTEN = 3  # as in domain/habits.py; only said here, never counted
+Basket = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Taste:
+    """What a suggestion may lean on when somebody asks for nothing in particular. It orders, it never
+    hides."""
+
+    kitchen: str = ""  # the kind of food they order most
+    times: int = 0
+    of: int = 0
+    spend: int | None = None
+    recent: frozenset[str] = frozenset()  # dishes of their last orders
+
+    def order(self, found: Sequence[Dish]) -> list[Dish]:
+        """What they had lately goes last. One dish of their favourite kind goes first, and the choice of
+        three different kitchens (suggest.choose) makes the other two something else."""
+        out = sorted(
+            found, key=lambda d: (d.kind in self.recent, self.spend is not None and d.price > self.spend)
+        )
+        first = next((d for d in out if d.kitchen == self.kitchen and d.kind not in self.recent), None)
+        return out if first is None else [first, *(d for d in out if d is not first)]
+
+
+class Again:
+    """The part of `Genie` that knows what this person ordered before."""
+
+    async def _recall(self: "Genie", t: "_Turn", place: str | None = None) -> dict[str, Any] | None:  # type: ignore[misc]
+        """The facts, or None: this host keeps no orders, or they could not be read."""
+        if t.past is None:
+            return None
+        try:
+            facts = await t.past(place)
+        except Exception:  # noqa: BLE001 - suggestions work without them, and an order says so itself
+            return None
+        n = facts["delivered"]
+        if facts["last"] is not None:
+            what = "Looked at your past orders." if n else "Looked at your last order."
+            await t.em.emit("notice", what, check="past_orders", delivered=n)
+        return facts
+
+    async def _past_order(self: "Genie", t: "_Turn", r: usual.Recall) -> str | None:  # type: ignore[misc]
+        """A message about an earlier order. None: nobody can look it up here."""
+        conv = t.conv
+        facts = await self._recall(t, r.place)
+        if facts is None:
+            return None
+        self._decide(t, "past_order", r.what)
+        t.hidden = "(about an earlier order)"
+        if facts["last"] is None:
+            if not facts["any"]:
+                lead = self._say(conv, "no_past_new" if r.what == "new" else "no_past")
+            elif r.place:
+                lead = self._say(conv, "no_past_place", where=r.place.title())
+            else:
+                lead = self._say(conv, "only_cancelled")
+            return await self._suggest(t, {"restaurant_name": r.place} if r.place else {}, lead=lead)
+        if r.what == "new":
+            skip, avoid = facts["all_kinds"], [k for k, _ in facts["kitchens"]]
+            lead = self._say(conv, "past_new")
+            return await self._suggest(t, {}, wishes=["different"], lead=lead, skip=skip, avoid=avoid)
+        if r.what == "similar":
+            repeated = [*facts["usual"], *facts["dish"]]
+            basket = repeated[0] if r.like == "usual" and repeated else facts["last"]
+            which = "usual" if r.like == "usual" and repeated else "last"
+            what = self._and(conv, [x["name"] for x in basket["items"]])
+            lead = self._say(conv, "past_similar", which=self._say(conv, f"word_{which}"), what=what)
+            skip = [refs.base_name(x["name"]) for x in basket["items"]]
+            return await self._suggest(t, {"cuisine": basket["cuisine"]}, lead=lead, skip=skip)
+        if r.what == "last":
+            return await self._offer_again(t, facts["last"], self._when_last(t, facts["last"]), r.wanted)
+        for key, sentence in (("usual", "usual_is"), ("dish", "usual_dish_is")):
+            found = facts[key]
+            if len(found) > 1:
+                return await self._which_usual(t, found[:4], r.wanted)
+            if found:
+                counted = {"times": found[0]["times"], "of": found[0]["of"]}
+                intro = self._say(conv, sentence, **self._named(conv, found[0]), **counted)
+                # One dish out of varied orders is a guess at what "my usual" means: ask first.
+                return await self._offer_again(t, found[0], intro, r.wanted and key == "usual")
+        n = facts["delivered"]
+        orders = self._say(conv, "orders_none" if not n else "orders_one" if n == 1 else "orders_some", n=n)
+        intro = self._say(conv, "usual_none", orders=orders, often=OFTEN)
+        return await self._offer_again(
+            t, facts["last"], f"{intro} {self._when_last(t, facts['last'])}", False
+        )
+
+    def _named(self: "Genie", conv: Conversation, b: Basket) -> dict[str, str]:  # type: ignore[misc]
+        lines = [[x["dish_id"], x["quantity"], x["name"], 0] for x in b["items"]]
+        return {"what": self._lines_text(conv, lines), "where": b["restaurant_name"]}
+
+    def _when_last(self: "Genie", t: "_Turn", b: Basket) -> str:  # type: ignore[misc]
+        day = datetime.fromisoformat(b["placed_at"]).astimezone(IST).date()
+        today: date | None = t.now.date() if t.now else None
+        key = {0: "when_today", 1: "when_yesterday"}.get((today - day).days if today else -1, "when_on")
+        when = self._say(t.conv, key, day=f"{day.day} {day:%B}")
+        return self._say(t.conv, "last_was", **self._named(t.conv, b), when=when)
+
+    # ---------------------------------------------------------------- several at once
+
+    async def _which_usual(self: "Genie", t: "_Turn", baskets: list[Basket], wanted: bool) -> str:  # type: ignore[misc]
+        """Equally often: nobody picks one for them."""
+        conv = t.conv
+        lines = "; ".join(
+            self._say(conv, "past_line", i=i, **self._named(conv, b)) for i, b in enumerate(baskets, 1)
+        )
+        conv.usuals = {"baskets": baskets, "wanted": wanted, "turn": conv.turn}
+        reply = await self._ask(
+            t, self._say(conv, "which_usual", times=baskets[0]["times"], lines=lines), "which_usual"
+        )
+        conv.last_question = "Which of your earlier orders do you mean?"  # what a model may be told about it
+        return reply
+
+    async def _usual_named(self: "Genie", t: "_Turn") -> str | None:  # type: ignore[misc]
+        """The answer to that question, in the next message only."""
+        asked, t.conv.usuals = t.conv.usuals, None
+        if not asked or asked["turn"] != t.conv.turn - 1:
+            return None
+        baskets = asked["baskets"]
+        i = refs.resolve_selection(t.said, len(baskets))
+        if i is None:
+            names = [[b["restaurant_name"], *(x["name"] for x in b["items"])] for b in baskets]
+            fits = [
+                k
+                for k, ns in enumerate(names)
+                if any(refs.mentioned_in(t.said, refs.base_name(n)) for n in ns)
+            ]
+            i = fits[0] if len(fits) == 1 else None
+        if i is None:
+            return None
+        t.hidden = "(about an earlier order)"
+        return await self._offer_again(t, baskets[i], "", asked["wanted"])
+
+    # ---------------------------------------------------------------- one earlier order, as of today
+
+    async def _offer_again(self: "Genie", t: "_Turn", b: Basket, intro: str, wanted: bool) -> str:  # type: ignore[misc]
+        """Check it against today, then add it (`wanted`) or ask. What can't be ordered is never replaced or
+        left out in silence."""
+        conv = t.conv
+        items, rid = b["items"], b["restaurant_id"]
+        self._seen_restaurant(conv, rid)  # their own order named it: its menu may be read
+        then = [
+            Option(i, x["dish_id"], x["name"], x["price_then"], rid, b["restaurant_name"], None, 0)
+            for i, x in enumerate(items, 1)
+        ]
+        limits = await self._apply_limits(t, await self._check_intent(t, Intent(intent="order_food")))
+        if limits is not None:
+            return limits
+        now, trouble = await self._as_of_now(t, then)
+        price = {o.dish_id: o.price for o in now}
+        if not now and trouble and not self._was_read(t):
+            return f"{intro} {trouble}".strip()
+        lines = [
+            [x["dish_id"], x["quantity"], x["name"], price[x["dish_id"]]]
+            for x in items
+            if x["dish_id"] in price
+        ]
+        said = [intro] if intro else []
+        without = [
+            x["name"] for x in items if x["dish_id"] not in price and leaveout.shows(x["name"], conv.left_out)
+        ]
+        if without:
+            said.append(self._say(conv, "past_left_out", names=self._and(conv, without)))
+        gone = [x for x in items if x["dish_id"] not in price and x["name"] not in without]
+        for why in dict.fromkeys(x["problem"] or self._say(conv, "past_gone_limit") for x in gone):
+            names = [x["name"] for x in gone if (x["problem"] or self._say(conv, "past_gone_limit")) == why]
+            said.append(self._say(conv, "past_gone", names=self._and(conv, names), why=why))
+        if not lines:
+            wanted_kind = refs.base_name(items[0]["name"])
+            t.notes += said
+            return await self._suggest(t, {"query": wanted_kind}, lead=self._say(conv, "past_near"))
+        for x in items:
+            today, was = price.get(x["dish_id"], x["price_then"]), x["price_then"]
+            if today != was:
+                said.append(
+                    self._say(conv, "price_was", name=x["name"], now=rupees(today), was=rupees(was)).strip()
+                )
+        conv.authorised += [x[0] for x in lines if x[0] not in conv.authorised]
+        what, total = self._lines_text(conv, lines), rupees(sum(q * p for _, q, _, p in lines))
+        have = [x for x in conv.cart_lines() if x["dish_id"] in price]
+        if t.held is not None and not wanted:  # an order waits for a yes: a second question would drop it
+            return " ".join(said)
+        t.notes += said
+        if gone:
+            question = self._say(conv, "past_rest", what=what, price=total)
+        elif have:
+            names = self._and(conv, [f"{x['quantity']} × {x['name']}" for x in have])
+            question = self._say(conv, "past_in_cart", have=names, what=what)
+        elif not wanted:
+            question = self._say(conv, "shall_i_add", what=what, where=b["restaurant_name"], price=total)
+        else:
+            return await self._order_lines(t, lines, rid)
+        return await self._ask_action(t, "partial_order", {"lines": lines}, question)
+
+    @staticmethod
+    def _was_read(t: "_Turn") -> bool:
+        """The menu came back; so what is missing from it can't be ordered, and nothing failed."""
+        calls = [c for c in t.trace["calls"] if c["tool"] == "get_menu"]
+        return bool(calls) and calls[-1].get("result") == "ok"
+
+    # ---------------------------------------------------------------- leaning on them for a suggestion
+
+    async def _taste(self: "Genie", t: "_Turn", wishes: Sequence[str]) -> Taste | None:  # type: ignore[misc]
+        """For "surprise me" or "I'm hungry", and only then: what somebody asks for now always comes first."""
+        if t.conv.cart_lines() or t.hidden:  # a dish that can join the cart comes first
+            return None
+        facts = await self._recall(t)
+        if facts is None or not facts["delivered"]:
+            return None
+        kitchen, times = facts["favourite"] or ("", 0)
+        if "different" in wishes and times * 2 <= facts["delivered"]:  # nothing they mostly have
+            kitchen = ""
+        return Taste(kitchen, times, facts["delivered"], facts["spend"], frozenset(facts["recent_kinds"]))
+
+    def _why_these(self: "Genie", t: "_Turn", picked: Sequence[Dish], wishes: Sequence[str]) -> str:  # type: ignore[misc]
+        """One sentence on what the order of a suggestion rests on, if it rests on anything."""
+        conv, taste = t.conv, t.taste
+        why = ""
+        if taste is not None:
+            food = suggest.food_of(taste.kitchen) if taste.kitchen else ""
+            liked = [i for i, d in enumerate(picked, 1) if d.kitchen == taste.kitchen]
+            if food and "different" in wishes:
+                why = "" if liked else self._say(conv, "mine_change", food=food)
+            elif food and len(liked) == 1:
+                why = self._say(conv, "mine_kitchen", food=food, times=taste.times, of=taste.of, i=liked[0])
+            elif (
+                taste.spend and all(d.price <= taste.spend for d in picked) and conv.limits.max_total is None
+            ):
+                why = self._say(conv, "mine_spend", n=rupees(taste.spend))
+            t.unsaid = why
+        if not why and t.part in ("breakfast", "snack") and picked[0].kitchen in suggest.SUITS_HOUR[t.part]:
+            why = self._say(conv, f"hour_{t.part}")
+        return why

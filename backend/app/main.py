@@ -73,6 +73,7 @@ def create_app(
                 session_factory=app.state.session_factory,
                 clock=app.state.clock,
                 mcp_url=settings.genie_mcp_url,
+                enforce_hours=settings.enforce_opening_hours,
             )
             try:
                 yield

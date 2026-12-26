@@ -231,6 +231,13 @@ class Talk:
         if not goes_on:  # a new request: how many they wanted of something else says nothing about it
             conv.requested = []
         args, wanted, aside = dict(args), self._suited(wishes, kitchens), ""
+        if not goes_on and not args and not wanted and not set(wishes) - {"surprise", "different"}:
+            t.taste = await self._taste(t, wishes)
+            t.part = suggest.part_of_day(t.now.hour) if t.now and not rd.meal(t.said) else ""
+            if (
+                t.taste is not None and "different" in wishes
+            ):  # a change is a change from what they mostly have
+                avoid = {*avoid, t.taste.kitchen}
         odd = self._unjudged(args, wishes)
         if odd:  # "light Chinese food": Chinese it is, and no claim about light
             wishes = [w for w in wishes if w not in suggest.BY_KITCHEN]
@@ -310,7 +317,8 @@ class Talk:
         if ranked:
             q["sort"] = suggest.SORT[ranked]
         refused = set(conv.looking.get("refused") or [])
-        q["limit"] = 20 if kitchens or skip or avoid or refused or ranked or rd.meal(t.said) else 8
+        leans = bool(t.taste or t.part)
+        q["limit"] = 20 if kitchens or skip or avoid or refused or ranked or rd.meal(t.said) or leans else 8
         named = "cuisine" in q
         if len(kitchens) == 1 and not {"cuisine", "query", "restaurant_name"} & q.keys():
             q["cuisine"] = kitchens[0]  # only where to look: `args` keeps what they said
@@ -349,6 +357,10 @@ class Talk:
             plain = "cuisine" in q or bool(kitchens)
             if "cuisine" not in q:
                 found = self._for_meal(t, found)
+            if t.part and not rid:
+                found.sort(key=lambda d: d.kitchen not in suggest.SUITS_HOUR[t.part])
+            if t.taste is not None:
+                found = t.taste.order(found)
             picked[:] = suggest.choose(
                 found, [*wishes, *(["sweet"] if plain else [])], skip=skip, avoid=avoid, n=n,
                 named="query" in q,
@@ -611,7 +623,8 @@ class Talk:
             "since": conv.turn,
             **({"pick": best} if why else {}),
         }  # fmt: skip
-        return f"{lead}: {lines}.{self._basis(conv, basis)}{aside}{over}{why}{self._say(conv, ask)}"
+        mine = "" if over else self._why_these(t, picked, wishes)
+        return f"{lead}: {lines}.{self._basis(conv, basis)}{aside}{mine}{over}{why}{self._say(conv, ask)}"
 
     @staticmethod
     def _best_of(dishes: Sequence[Dish]) -> int:
