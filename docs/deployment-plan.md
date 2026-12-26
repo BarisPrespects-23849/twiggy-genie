@@ -33,15 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 25 December 2026, after Phase 6 |
+| | 26 December 2026, after the release of Phases 7A to 7C |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `42e618e` since 06:12 UTC, 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `42e618e`, with the log-out fix and the faster pages |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `2b1bc07` since 26 December (`42e618e` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `2b1bc07` |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Phases 7A.1 to 7A.4 (backend), 7B ([report](phase-7b-report.md)) and 7C ([report](phase-7c-report.md)), both web app and backend. No migration, no new variable, no new package, no new or changed tool, input or output field. One new address, `GET /api/me/for-you`. Two visible changes on `/mcp`: some descriptions say that time and spice limits end with the order, and the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
+| Waiting for a push and for Railway | Phase 7C.4 ([results](../evals/results/2026-12-26-phase7c4-corrections.md)): the backend's conversation rules only. No migration, no new variable, package, address or tool, and nothing in the web app. **Rolling Railway back to `2b1bc07` works** without touching the database: saved conversations open, and one open question ("how many of you are there?") is forgotten |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -244,6 +244,10 @@ The limits per person can't be tried live without using up real requests, so the
 details.
 
 ## Before Phase 7: the next push, and the backend 🔒 (30 minutes)
+
+**Done on 26 December** with `2b1bc07`: a plain fast-forward of `main`, both builds together. Live and without a model: `/ready` with four `ok`, the role `twiggy_app`, MCP 18 of 18 with both clients, live checks
+19 of 19, accounts, orders with their approvals, "my usual" after three deliveries, two pages following three orders to their end. The 41 temporary accounts were deleted, and only those. Point 6, real models, was done
+on a local copy of the same commit, not on the live site: [5 of 10 new messages](../evals/results/2026-12-26-phase7c3-live.md). The steps below are kept for the next release.
 
 Everything since `42e618e` goes out together: one push, then Railway at once. Not in parts, because the parts were only tested together.
 

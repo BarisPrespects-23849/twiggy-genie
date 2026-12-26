@@ -1064,7 +1064,7 @@ The policy, with examples, is in [docs/genie-language-policy.md](docs/genie-lang
 
 ## Genie: a conversation, not single requests (Phases 7A.1 and 7A.2)
 
-Built locally on 25 December, corrected on 26 December (Phase 7A.4); not deployed yet. All of it is in `app/genie/`, without a migration, a new tool or a change to the MCP contract.
+Built on 25 December, corrected on 26 December (Phase 7A.4) and live since that day. All of it is in `app/genie/`, without a migration, a new tool or a change to the MCP contract.
 
 **The model reads, code decides.** A model returns one reading per message: an intent, dishes, wishes, the options it thinks are meant. Its *fields* are checked against the person's words, as before. New in 7A.2: its *label* no longer decides on its own what happens. In the live run a model read "the first one, two plates" correctly (option 1, two) but called it a change of the cart. The cart was empty, so Genie did nothing. Now the words, the list on screen and the cart decide, and the label is one more hint.
 
@@ -1104,9 +1104,32 @@ message ─► safety, consent ─► go back to a list? ─► picks an option?
 
 Measured results: [Phase 7A.2](evals/results/2026-12-25-phase7a2-conversation.md), [real models, 7A.3](evals/results/2026-12-26-phase7a3-live.md), [corrections, 7A.4](evals/results/2026-12-26-phase7a4-corrections.md).
 
+### When the words leave room (Phase 7C.4)
+
+Real models read "an aloo paratha each" for two people correctly as two. Our rule read "an", said one, and won. In 81 readings from earlier live runs the rules changed 21 details. 20 of those changes were right or harmless; this one was wrong.
+
+**The cause was a rule that returned a value and hid how sure it was.** So a count now comes in three parts (`counting.py`, pure): the number, whether the words settle it, and what else they can mean.
+
+| The words | What decides |
+|---|---|
+| "two dosas", "a dosa each, we're three" | the words. A model can't change them |
+| "a dosa, and my brother wants one too", "dal for everyone, we're four" | the model's number, if the words can mean it; else the lowest reading |
+| "a dosa each", and nobody said how many people | one question: "How many of you are there?" |
+| an invented number that no word supports | dropped |
+
+Three more rules answered from part of a message, so the model was never asked:
+
+- **An allergy told in two sentences.** "Prawns hate me. My whole face puffs up." `safety.py` looked at one sentence at a time. It now also reads the sentences beside a reaction. The food is avoided only if the words link the two ("one bite", "it was the ...", ill words about the food). If the person likes the food or isn't sure, the food is held back and asked about. If nothing links them, the question stays "which ingredient?", and the second time it is worded differently.
+- **An earlier order with a change.** "Repeat my last order without the vada" lost its first half, because the dislike rule ran first. Now the order is looked up first, and the names of its dishes tell which words are changes (`usual.changes`): left out, another number, one more, doubled. What remains must still be a clear request before anything is added. A food that was not in that order is said, not ignored.
+- **An option described.** "The one with the shortest wait", "jiski rating sabse zyada hai", "beech wala". The same words are now read alike in a choice and in a question.
+
+**Advice** weighs what the menu records and nothing else. A recommendation adds the largest clear drawback ("Number 3 would be here 22 min sooner, though"), and "what's the catch?" lists everything another option does better. For a filling meal, dishes that people order beside a meal (rice, raita, vada) come last. That goes by the dish's name and is our own guess: no menu records portions.
+
+**Trade-offs.** These readers are patterns in English and Hinglish. Another language, or a sentence nobody thought of, falls back to the model or to a question. Two sentences that only seem linked can add an allergy that isn't one; the person sees it announced and can remove it in the preferences.
+
 ## What a person ordered before, and an order on its way (Phase 7C)
 
-Built locally on 26 December; not deployed yet. No migration, no new table, no change to the MCP contract, and no model request.
+Live since 26 December. No migration, no new table, no change to the MCP contract, and no model request.
 
 ### Counting, not learning
 

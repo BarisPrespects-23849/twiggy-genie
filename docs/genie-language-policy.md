@@ -11,7 +11,10 @@ Genie has two readers for every message: rules in code (`app/genie/reading.py`, 
 | Delivery time | The user's number wins | – | The model's time counts only if the message speaks of time |
 | Diet | The user's words win | The model's diet is dropped | The model's diet stands |
 | Spice | The user's words win | The model's wish is dropped | The model's wish stands if the message mentions spice or holds a word the rules can't explain |
+| Quantity | "Two dosas", "a dosa each, we're three": the words win | An invented number is dropped | The model's number stands only if the words can mean it ("a dosa, and one for my brother"); "each" without a number of people is asked about (Phase 7C.4) |
 | Dish, cuisine, restaurant | – | – | Kept only if the user's words contain it |
+
+A rule that finds something must also say how sure the words are. The quantity rule didn't until Phase 7C.4: it took "an ... each" for one and overruled a model that had read it correctly.
 
 "Nothing found" means *no opinion*, not *the user didn't say it*. Phase 4E.2B treated the two as the same for allergens, and that lost real allergies.
 
