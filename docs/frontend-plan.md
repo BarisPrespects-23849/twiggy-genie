@@ -171,7 +171,7 @@ If the secrets or clocks differ, nobody gains anything: all visitors share one l
 
 | Allowed | |
 |---|---|
-| `GET` `/api/me`, `/api/me/addresses`, `/api/cities`, `/api/cart`, `/api/orders`, `/api/orders/{uuid}` | |
+| `GET` `/api/me`, `/api/me/for-you`, `/api/me/addresses`, `/api/cities`, `/api/cart`, `/api/orders`, `/api/orders/{uuid}` | |
 | `PATCH /api/me/profile`; `POST`, `PATCH`, `DELETE` on `/api/me/addresses…` | |
 | `POST /api/catalogue/search`, `GET /api/restaurants/{id}/menu` | |
 | `POST /api/cart/items`, `PATCH` and `DELETE /api/cart/items/{ref}` | `Idempotency-Key` required |
@@ -260,10 +260,11 @@ page not found.
 | Sign-up, log-in, log-out, restored and ended sessions | Password reset, changing the email address (no backend for either) |
 | Chat with streaming, resume, history, deleting a conversation | Behaviour with a live model: tested only with the scripted one |
 | Start page rows, cart, limits, checkout, both approvals | **Known fault:** a cart filled from the start page can't be reviewed as the first thing in a new chat ([audit](phase-5b-requirements-audit.md)) |
-| Orders, tracking by polling, cancelling | Tracking pushed into the chat (the backend streams turns only) |
+| Orders, cancelling; each step of an order in the bar, the chat and a message, asked for when the server said it comes (7C) | A stream for orders: [why not](../ARCHITECTURE.md#an-order-on-its-way) |
+| "Your usual", "Order again", new dishes in the same direction (7C) | |
 | Diet, allergens, budget, addresses, restrictions said in chats | A real phone, VoiceOver, TalkBack |
 | | Restaurants, menus and filters as pages: [phase-5b-requirements-audit.md](phase-5b-requirements-audit.md) |
-| | Voice, group orders, "your usual" (bonus) |
+| | Voice, group orders (bonus) |
 
 Live since 24 December ([deployment-plan.md](deployment-plan.md)). Still open: a long stream and the whole journey with a live model.
 How fast it is and why: [frontend-performance.md](frontend-performance.md).

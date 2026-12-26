@@ -452,7 +452,7 @@ The offsets are divided by `SIM_SPEED`, rounded up and kept strictly increasing.
 
 The routes are thin. `services.checkout.preview_order/place_order/approve_in_app` and `services.orders.track_order/list_orders/cancel_order` take `(db, user_id, …, now=)` and return typed Pydantic models, so the MCP tools call them directly (see "MCP server" below).
 
-For SSE, every order reply includes `next_update_at`, the exact moment its status will next change, so a stream can sleep until then instead of polling.
+For SSE, every order reply includes `next_update_at`, the exact moment its status will next change, so a client can wait until then instead of polling. The web app does that ([Phase 7C](#an-order-on-its-way)).
 
 ### Query budget and latency (local Postgres)
 
@@ -902,7 +902,7 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 - An explicit "cancel my order" runs directly (the server allows it only before preparation); a cancellation inferred by the model asks first.
 - Conversations persist in Postgres since Phase 4D (below), with secrets stored apart.
 - The live deployment has all 13 tools since 24 December.
-- G2 preference memory is not built.
+- G2 preference memory came with Phase 7C ([below](#what-a-person-ordered-before-and-an-order-on-its-way-phase-7c)).
 
 ## Genie chat: persistent conversations and streaming (Phase 4D)
 
@@ -1040,8 +1040,6 @@ On Neon from Singapore each statement costs a few milliseconds; real model laten
 - `genie` token rows accumulate (one per turn, revoked, never deleted: the runtime role has no `DELETE` on `auth_tokens`). A periodic owner-side cleanup is needed for long-lived deployments.
 - In-process MCP calls use the `GENIE_MCP_URL` host (default `127.0.0.1:8000`). It is in the default MCP Host allowlist; a custom `MCP_ALLOWED_HOSTS` must keep `127.0.0.1:*`, or Genie gets 421.
 - Event `at` is the database's clock; turn times use the app clock. They agree in production and differ only under the test clock.
-- The live deployment has neither the 4D migration nor the code. Deploying needs the reviewed migration on Neon, the grants re-applied and a redeploy.
-- No live model has been measured through the API (`GENIE_LLM_ENABLED` is off by default; without a model, Genie runs its deterministic path only).
 
 ## Genie: rules versus model (Phase 4E.2D)
 
@@ -1105,6 +1103,60 @@ message ─► safety, consent ─► go back to a list? ─► picks an option?
 - What decides between asking and acting is a grammar of English and Hinglish requests. Its gaps cost a question, on purpose.
 
 Measured results: [Phase 7A.2](evals/results/2026-12-25-phase7a2-conversation.md), [real models, 7A.3](evals/results/2026-12-26-phase7a3-live.md), [corrections, 7A.4](evals/results/2026-12-26-phase7a4-corrections.md).
+
+## What a person ordered before, and an order on its way (Phase 7C)
+
+Built locally on 26 December; not deployed yet. No migration, no new table, no change to the MCP contract, and no model request.
+
+### Counting, not learning
+
+A person's own orders are the only source. `domain/habits.py` is a pure function: orders in, counts out. Every fact can be said out loud, and one the orders don't support is missing.
+
+| Fact | Counted over delivered orders of the last 90 days, at most 20 |
+|---|---|
+| Last order | the newest that was not cancelled (it may still be on its way) |
+| Usual order | the same dishes from the same restaurant, at least **3 times**. The most frequent amounts count, then the latest. Two equally frequent ones are a tie: Genie asks, the start page shows neither |
+| Usual dish | the same dish, all sizes together, in at least 3 orders, for people who vary the rest. Genie asks before it adds one |
+| Favourite kitchen | in at least 3 orders, and more often than any other |
+| Usual spend | the middle total, only if two thirds of the orders are within 30% of it |
+
+Three is a decision, not a finding: once is a memory, twice can be chance, and people understand "3 of your last 5".
+
+`services/habits.py` reads the orders (2 queries, newest 30) and asks today's policy about each dish (2 queries), with the cart's own function and words (`dish_problems`). An old order says nothing about today's price, opening, address, diet or allergies. `GET /api/me/for-you` gives this to the start page; the same facts reach Genie through `TurnRunner`, which reads them only when a message needs them. Nothing is stored, so nothing can go stale or reach another account.
+
+### Ordering it again
+
+`genie/usual.py` (pure) reads which order is meant: *the usual*, *the last one*, *something like it*, *something new*; whether the person wants it or asks about it; and from which restaurant. As everywhere in Genie, every word has to be explained, else the message goes the normal way. "I usually eat at 9" is no order.
+
+`genie/again.py` then takes the same road as any other order: it reads the dishes from today's menu over MCP, names what is gone and why, says a changed price, and adds. A cart from another restaurant is asked about first; the budget, the ₹2,000 step, the preview and the yes are the usual ones. Asking "what do I normally order?" adds nothing.
+
+### Where history may weigh in
+
+It only sorts, and only in an open request ("something for dinner"). Dishes of the last three orders and dishes above the usual spend go last; among the rest, kitchens that suit the hour come first. **One** dish from the favourite kitchen then leads, and the others come from different kitchens, so that the familiar never fills the list. Genie names one reason, and only one it can count. A dish, a cuisine or a limit in the message switches this off. Diet and allergies are filtered before any of it.
+
+**The hour** (India time): 5–10 breakfast, 11–15 lunch, 16–18 snack, 19–22 dinner; at night, nothing. Kitchens that suit the hour come first (`SUITS_HOUR`). It is our own guess about kinds of kitchen: the catalogue has no meal times. It never removes a dish and never contradicts a request.
+
+### An order on its way
+
+The brief asks for tracking that is pushed into the chat "(SSE)". What the person sees is that: the step appears in the bar, in the conversation and as a short message, without a reload. **How it travels is different, on purpose.** An order's steps are derived from a schedule, and every answer says when the next one comes (`next_update_at`). So the page asks at that moment: one request a step.
+
+| | A stream per page | Ask when the server said (chosen) |
+|---|---|---|
+| A 40-minute order | one function on Vercel open for 40 minutes, restarted at its time limit, with a database look on every heartbeat | about 4 requests, and one every 30 s in the 2 minutes in which it can still be cancelled elsewhere |
+| No order on its way | open all the same, or opened later by another signal | nothing: Neon can sleep |
+| Lost connection | reconnect and catch up | the next look has the truth |
+
+The price: a change nobody announced would be seen late. There is only one, a cancellation, and only before the kitchen starts. If real kitchens replaced the simulator, a stream would be right, and the chat's own SSE is there to carry it.
+
+- **In the conversation** (`lib/chat/updates.ts`): while the exchange that placed the order is the newest, its card moves on. After that, later steps stand between the messages, at the time each happened. They are worked out from the server's times, not stored, so a reload shows the same lines and none can come twice.
+- **The message** comes once for all tabs (`lib/live/told.ts`: order id and step in the browser's storage, per account, deleted at log-out), never for a step that was there when the page opened, and is only read out if the page shows it already. It never changes the page.
+- **It ends** with the last step, with the log-out, and pauses while the tab is hidden.
+
+### Known limits
+
+- Counting starts at three orders. Until then a person gets the same page as a new one, plus "Order again".
+- Kitchens say little about taste: the dataset's cuisine is all there is, and prices are the same for many dishes.
+- Other agents on `/mcp` can't read earlier orders: there is no tool for it. Adding one is a separate decision ([report](docs/phase-7c-report.md#a-tool-for-other-agents-proposal)).
 
 ## Genie: a second provider (Phase 4E.3)
 

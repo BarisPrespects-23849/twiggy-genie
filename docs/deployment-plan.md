@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, tenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4) and the calmer web app (7B) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. **The push now changes the web app too.** Every phase marked 🔒 needs its own approval.
+26 December 2026, eleventh version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4), the calmer web app (7B) and the personal parts with order tracking (7C) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. **The push changes the web app at once: [the steps](#before-phase-7-the-next-push-and-the-backend--30-minutes).** Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -41,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Phases 7A.1 to 7A.4 (backend) and 7B (web app and backend, [report](phase-7b-report.md)). No migration, no new variable, no new or changed tool, input or output field. Two visible changes on `/mcp`: some descriptions say that time and spice limits end with the order, and the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
+| Waiting for a push and for Railway | Phases 7A.1 to 7A.4 (backend), 7B ([report](phase-7b-report.md)) and 7C ([report](phase-7c-report.md)), both web app and backend. No migration, no new variable, no new package, no new or changed tool, input or output field. One new address, `GET /api/me/for-you`. Two visible changes on `/mcp`: some descriptions say that time and spice limits end with the order, and the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -242,6 +242,26 @@ If streaming fails, the app still works: it reads the stored events again. Then 
 
 The limits per person can't be tried live without using up real requests, so they are tested locally only. Google may use what is sent on the free tier to improve its products: use invented
 details.
+
+## Before Phase 7: the next push, and the backend 🔒 (30 minutes)
+
+Everything since `42e618e` goes out together: one push, then Railway at once. Not in parts, because the parts were only tested together.
+
+**Why the web app may go first.** The new web app was tested with the live backend, and the live web app with the new backend: no wrong order, cart change or crash
+([both states](phase-7c-report.md#before-a-deployment)). In between, the personal parts are missing and "Order it again" isn't understood yet. So keep that time short.
+
+1. **You:** be ready in Railway before the push. Nothing to change there: no variable, no path, no migration.
+2. **Claude:** secret scan over all commits, note Neon's row counts, then the local `main` as a **branch with a pull request**, so that the four CI jobs run before anything is live. Vercel
+   may build a preview of it, which nobody needs.
+3. **Claude**, when CI is green: `git push origin main`, a plain fast-forward to the commit CI has tested. Vercel puts the web app live in about two minutes.
+4. **You**, right after: Railway → the service → ⌘K → **Deploy Latest Commit**, not "Redeploy". Look at the commit and the path `/startup`. Tell Claude when it is **Active**.
+5. **Claude:** `/ready` with four `ok`, the role `twiggy_app`, MCP 18 of 18 with both clients, live checks 19 of 19, then in the browser: sign up, order by button, follow the order to its end
+   without a reload, "Order again", cancel one, log out, log in as somebody else. All that needs no model. Its temporary accounts are deleted afterwards, and only those.
+6. **Separately approved:** a few messages to the real model. The conversations of 7A.4 and everything of 7B and 7C have never met one.
+7. **You:** ten minutes later look for `500` and `503` in Railway's log.
+
+**If the new backend misbehaves:** Railway → the deployment before (`42e618e`) → Rollback. The database didn't change, saved conversations open in both versions, and the web app may stay. Railway
+keeps the old image for 24 hours; later, Redeploy on that deployment builds it again. **If the web app misbehaves:** Vercel → Instant Rollback. Never go below `06511a4` with the backend.
 
 ## Phase 7: test logins and hand-in 🔒
 

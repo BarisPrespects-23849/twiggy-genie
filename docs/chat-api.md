@@ -28,9 +28,10 @@ the local server with a scripted model.
 |---|---|
 | Account | `POST /api/auth/signup`, `/login`, `/logout`. Sign-up and log-in return `{token, token_type, expires_at, user}` |
 | Profile | `GET /api/me`, `PATCH /api/me/profile`, `/api/me/addresses…`, `GET /api/cities` |
+| Earlier orders | `GET /api/me/for-you`: the usual, the last order and new ideas, each `null` if the orders don't support it. Asked for only if there are orders |
 | Browsing | `POST /api/catalogue/search`, `GET /api/restaurants/{id}/menu` |
 | Cart buttons | `GET /api/cart`, `POST /api/cart/items`, `PATCH` and `DELETE /api/cart/items/{ref}`. Send an `Idempotency-Key` with each change |
-| Orders | `GET /api/orders`, `GET /api/orders/{id}` (poll it for live tracking), `POST /api/orders/{id}/cancel` |
+| Orders | `GET /api/orders`, `GET /api/orders/{id}` (for live tracking, ask again at `next_update_at`), `POST /api/orders/{id}/cancel` |
 
 - **Place orders through the chat**, not `/api/checkout`, so that the user sees one flow for previews and approvals.
 - After a change made with a cart button, a waiting order in the chat is no longer valid. Genie notices and shows a new preview.
