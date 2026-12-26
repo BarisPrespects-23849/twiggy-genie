@@ -54,6 +54,8 @@ class WaitingLine:
 def create_db_engine(url: str) -> Engine:
     return create_engine(
         url,
+        # An error quotes its statement, and errors are logged. The values are messages, allergies, hashes.
+        hide_parameters=True,
         # Neon scales to zero and drops idle connections: check before use, recycle often.
         pool_pre_ping=True,
         pool_recycle=300,
