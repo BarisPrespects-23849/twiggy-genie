@@ -25,7 +25,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", testIgnore: /(solo|limits|session)\.spec\.ts/, use: { viewport: { width: 1440, height: 900 } } },
-    { name: "phone", testMatch: /(journey|cart|consent|consistency)\.spec\.ts/, use: phone },
+    { name: "phone", testMatch: /(journey|cart|consent|consistency|calm)\.spec\.ts/, use: phone },
     // These change the model or the clock of the whole backend, so nothing else may run beside them.
     { name: "solo", testMatch: "solo.spec.ts", dependencies: ["desktop", "phone"], workers: 1, fullyParallel: false, use: { viewport: { width: 1440, height: 900 } } },
     // Its own app behind https, because the session cookie is another one there.

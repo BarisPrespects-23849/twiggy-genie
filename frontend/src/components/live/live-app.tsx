@@ -12,6 +12,7 @@ import { Workspace } from "@/components/workspace/workspace";
 import type { ConversationSummary, Me } from "@/lib/contracts/rest";
 import type { First } from "@/lib/live/first";
 import { withOutgoing } from "@/lib/live/chat-link";
+import { bringBack, draftKey, dropOthers } from "@/lib/live/draft";
 import { hereAt, listed } from "@/lib/live/places";
 import { LiveStore, type Browser } from "@/lib/live/store";
 import { fromOrder, isOver, isWhole } from "@/lib/orders";
@@ -23,13 +24,14 @@ let others: BroadcastChannel | null = null;
 export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]; start: number; first: Partial<First> }) {
   // Pages change through the history API, which Next.js follows: nothing is loaded again and a running reply goes on.
   const path = usePathname();
-  const [store] = useState(() => new LiveStore(me, browser(path), first));
+  const [store] = useState(() => new LiveStore(me, browser(path, me.id), first));
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const link = useSyncExternalStore(store.link.subscribe, store.link.getSnapshot, store.link.getSnapshot);
   const [now, setNow] = useState(start);
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
 
   useEffect(() => {
+    dropOthers(sessionStorage, me.id);
     store.start();
     const seen = () => document.visibilityState === "visible" && store.wake();
     const lost = () => store.link.lost();
@@ -41,6 +43,7 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
     window.addEventListener("online", store.wake);
     window.addEventListener("offline", lost);
     window.addEventListener("pageshow", shown);
+    window.addEventListener("pagehide", store.keepUnsent);
     if (!navigator.onLine) lost();
     return () => {
       store.stop();
@@ -50,8 +53,9 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
       window.removeEventListener("online", store.wake);
       window.removeEventListener("offline", lost);
       window.removeEventListener("pageshow", shown);
+      window.removeEventListener("pagehide", store.keepUnsent);
     };
-  }, [store]);
+  }, [store, me.id]);
 
   useEffect(() => store.visit(path), [store, path]);
 
@@ -117,7 +121,9 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
         saving={state.saving}
         wanted={state.wanted}
         adding={state.adding}
-        draftKey={`draft ${me.id}`}
+        quietCart={state.quietCart}
+        onShowCart={store.showPanel}
+        draftKey={draftKey(me.id)}
         addresses={{ cities, add: store.addAddress, choose: store.chooseAddress, remove: store.removeAddress }}
         onDropLimit={(limit) => void store.dropLimit(limit)}
         onSave={(patch) => void store.save(patch)}
@@ -158,11 +164,12 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
 }
 
 /** On the server, where the first drawing happens, only the path is known. */
-const browser = (path: string): Browser => ({
+const browser = (path: string, account: string): Browser => ({
   path: () => (typeof window === "undefined" ? path : window.location.pathname),
   push: (to) => window.history.pushState(null, "", to),
   leave: (url) => window.location.assign(url),
   online: () => navigator.onLine,
   visible: () => document.visibilityState === "visible",
   tell: () => others?.postMessage("changed"),
+  draft: (text) => (text === null ? sessionStorage.removeItem(draftKey(account)) : bringBack(sessionStorage, draftKey(account), text)),
 });

@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { bindDraft } from "@/lib/chat/decision";
+import { rejoin } from "@/lib/live/draft";
 
 const MAX = 1000; // the API's limit
 
@@ -28,7 +29,7 @@ export function Composer({
   className,
 }: {
   onSend: (text: string, inReplyTo: string | null) => void;
-  /** Comes back into the box, unless something new was written since. */
+  /** Comes back into the box, above whatever was written since. */
   returned?: Returned | null;
   /** Where the browser keeps an unsent text for this tab, so that a reload or a new log-in does not lose it. */
   draftKey?: string;
@@ -49,9 +50,9 @@ export function Composer({
   const [taken, setTaken] = useState(returned);
   if (returned !== taken) {
     setTaken(returned);
-    if (returned && !text) {
-      setText(returned.text);
-      setTypedUnder(returned.under);
+    if (returned) {
+      setText(rejoin(returned.text, text));
+      if (!text) setTypedUnder(returned.under);
     }
   }
 

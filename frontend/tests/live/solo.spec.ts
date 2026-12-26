@@ -143,11 +143,17 @@ test("without a model Genie says so, keeps the cart and never guesses", async ({
   await expect(accept(page)).toBeEnabled();
   await control("/model?mode=down");
   await tell(page, "I want something with egg");
-  await expect(articles(page).last()).toContainText(/can't understand/i);
+  await expect(articles(page).last()).toContainText(/can't read new requests/i);
+  await expect(articles(page).last()).not.toContainText(/language model/i);
   // What it could not read may have been a change, so the order no longer waits for a yes.
   await expect(accept(page)).toHaveCount(0);
   expect([orders(p), cart(p).length]).toEqual([0, 1]);
   await control("/model?mode=ok");
+  // Sending it again is one press, and then it is read.
+  await turn(page, () => articles(page).last().getByRole("button", { name: "Send it again" }).click());
+  await expect(articles(page).last().locator("h2").first()).toContainText("I want something with egg");
+  await expect(page.getByRole("button", { name: "Send it again" })).toHaveCount(0);
+  expect([orders(p), cart(p).length]).toEqual([0, 1]);
   await turn(page, () => order(page).getByRole("button", { name: "Review order" }).click());
   await expect(accept(page)).toBeEnabled();
 });

@@ -87,6 +87,23 @@ export function OrderPanel({ onClose, ...props }: Props & { onClose: () => void 
   );
 }
 
+/** From the press on "Add" until the server has answered. */
+export function OpeningPanel() {
+  return (
+    <div role="status" className="flex h-full flex-col bg-panel px-6 pt-4 low:pt-3">
+      <h2 className="type-heading flex h-11 items-center text-title">Your cart</h2>
+      <p className="text-small text-soft">Adding your dish</p>
+      <div aria-hidden className="mt-7 flex animate-breathe gap-4">
+        <div className="size-20 shrink-0 rounded-control bg-raised" />
+        <div className="flex-1 space-y-3 pt-1">
+          <div className="h-4 w-3/4 rounded-chip bg-raised" />
+          <div className="h-4 w-1/2 rounded-chip bg-raised" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The same, from below, on small screens. */
 export function OrderSheet({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange: (open: boolean) => void }) {
   const content = parts(props);

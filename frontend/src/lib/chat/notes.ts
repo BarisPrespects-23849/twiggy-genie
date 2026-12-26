@@ -19,9 +19,16 @@ const TONES: Record<string, NoteTone> = {
   comparison: "plain",
   ungrounded: "plain",
   model_output: "plain",
+  no_pending_consent: "plain",
 };
 
-export const noteTone = (note: NoteStep): NoteTone => TONES[note.check ?? ""] ?? "attention";
+/** Nothing was found, or nothing better. Only if diet or allergies are the reason, that is a matter of safety. */
+const guarded = ({ details }: NoteStep): boolean => details.reason === "diet_or_allergens" || Object.keys(details.blocked_for_safety ?? {}).length > 0;
+
+export const noteTone = (note: NoteStep): NoteTone => (note.check === "no_substitution" && !guarded(note) ? "plain" : (TONES[note.check ?? ""] ?? "attention"));
+
+/** Genie's reply says these in its own words. They stay readable in the fold with the other steps. */
+export const inTheReply = (note: NoteStep): boolean => ["no_substitution", "comparison", "no_pending_consent"].includes(note.check ?? "") && noteTone(note) === "plain";
 
 const APPROVED: Record<string, string> = {
   OVER_BUDGET_CONFIRMATION_REQUIRED: "For going above your usual budget",
@@ -77,6 +84,16 @@ export function findings(turn: Turn): { open: string[]; overtaken: string[] } {
 
 /** Restrictions taken over from another chat are told in the reply itself, in a whole sentence: not twice. */
 export const toldInReply = (note: NoteStep, turn: Turn): boolean => note.details.inherited === true && turn.blocks.some((b) => b.kind === "text");
+
+/**
+ * No model answered, so Genie could not read the message and did nothing. Sending it again may work; if a daily limit is
+ * the reason it cannot, and the reply says until when.
+ */
+export const unread = (turn: Turn): boolean => {
+  const failed = turn.trace.filter((s) => s.kind !== "tool" && s.check === "MODEL_UNAVAILABLE");
+  const did = turn.trace.some((s) => s.kind === "tool" && s.tool !== "get_profile" && s.tool !== "view_cart") || turn.blocks.some((b) => b.kind !== "text");
+  return failed.length > 0 && !did && !failed.some((s) => s.kind !== "tool" && /limit/i.test(s.text));
+};
 
 /** What is known after a turn was cut off. If the order was being placed, only the order list knows the outcome. */
 export function cutShort(turn: Turn): string | null {

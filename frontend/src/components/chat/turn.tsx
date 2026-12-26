@@ -1,12 +1,12 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState } from "react";
 
 import { OrderCard, orderLine } from "@/components/order/order-card";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/cn";
-import { answers as answerWords, cutShort, findings, meaning, noteText, noteTone, safetyNotes } from "@/lib/chat/notes";
+import { answers as answerWords, cutShort, findings, meaning, noteText, noteTone, safetyNotes, unread } from "@/lib/chat/notes";
 import type { Block, Turn } from "@/lib/chat/reducer";
 import { condense } from "@/lib/chat/reply";
 import type { DishCard, OrderTimeline } from "@/lib/contracts/chat";
@@ -35,7 +35,8 @@ const isAnswer = (turn: Turn) => turn.inReplyTo !== null && (turn.userText?.leng
 function Said({ turn }: { turn: Turn }) {
   if (!turn.userText) return null;
   const meant = meaning(turn);
-  const dish = meant?.check === "user_selection" ? meant.details.dish : null;
+  // A bare number says nothing further up in the history. Everything else stays as the person wrote it.
+  const dish = meant?.check === "user_selection" && /^\W*\d+\W*$/.test(turn.userText) ? meant.details.dish : null;
   return (
     <div className="flex justify-end">
       <div className="max-w-[min(36rem,86%)] rounded-[22px] rounded-br-[6px] bg-raised px-5 py-3">
@@ -50,8 +51,8 @@ function Said({ turn }: { turn: Turn }) {
 }
 
 /**
- * Genie's words. If something was stopped, did not match or failed, the reason, the reply and the way on share one
- * box: one message, said once.
+ * Genie's words. If something was stopped for safety or failed, the reason, the reply and the way on share one box: one
+ * message, said once. That a dish cannot be had is an ordinary answer and looks like one.
  */
 function Reply({ turn, texts, latest, context }: { turn: Turn; texts: string[]; latest: boolean; context: TurnContext }) {
   const { send } = useChatActions();
@@ -77,11 +78,12 @@ function Reply({ turn, texts, latest, context }: { turn: Turn; texts: string[]; 
     </div>
   );
   const unsafe = question?.kind === "question" && question.topic === "unknown_allergy";
-  if (!warnings.length && !error && !unsafe && !open.length) {
+  if (!warnings.length && !error && !unsafe) {
     return (
       <div className="space-y-3">
         {words}
         {answers}
+        {latest && turn.userText && unread(turn) && <Resend text={turn.userText} />}
       </div>
     );
   }
@@ -143,6 +145,7 @@ export const TurnView = memo(function TurnView({
 }) {
   // What the cards repeat word for word is left out here and stands in full in the fold; nothing else ever is.
   const texts = turn.blocks.flatMap((b) => (b.kind === "text" ? [{ whole: b.text, ...condense(b.text, turn.blocks, !latest) }] : []));
+  const [live] = useState(turn.status === "running"); // its reply arrives while the person watches
   const stopped = cutShort(turn);
   const placing = turn.trace.some((s) => s.kind === "tool" && s.tool === "place_order");
   const searching = turn.status === "running" && turn.trace.some((s) => s.kind === "tool" && s.tool === "search_restaurants") && !turn.blocks.some((b) => b.kind === "options" || b.kind === "text");
@@ -163,7 +166,7 @@ export const TurnView = memo(function TurnView({
     // Focus comes here when the button that was pressed has gone.
     <article tabIndex={-1} aria-busy={turn.status === "running"} className="outline-none">
       <Said turn={turn} />
-      <div className={cn("mt-5 flex flex-col gap-3 short:mt-3 short:gap-2", !latest && "text-soft")}>
+      <div className={cn("mt-5 flex flex-col gap-3 short:mt-3 short:gap-2", live && latest && "[&>*]:animate-appear", !latest && "text-soft")}>
         {latest && activity}
         <Reply turn={turn} texts={texts.map((t) => t.text)} latest={latest} context={context} />
         {searching && <OptionSkeleton />}

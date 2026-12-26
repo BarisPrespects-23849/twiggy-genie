@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 
 import { Mark } from "@/components/brand/logo";
 import { cn } from "@/lib/cn";
-import { meaning, noteText, noteTone, safetyNotes, toldInReply } from "@/lib/chat/notes";
+import { inTheReply, meaning, noteText, noteTone, safetyNotes, toldInReply } from "@/lib/chat/notes";
 import type { ToolStep, TraceStep, Turn } from "@/lib/chat/reducer";
 
 const DID: Record<string, string> = {
@@ -95,10 +95,10 @@ export function Activity({ turn, latest = true, more = [] }: { turn: Turn; lates
   const [open, setOpen] = useState(false);
   const id = useId();
   const tools = turn.trace.filter((s): s is ToolStep => s.kind === "tool");
-  const foldable = turn.trace.filter((s) => s.kind !== "safety");
+  const foldable = turn.trace.filter((s) => s.kind !== "safety" || inTheReply(s));
   const failed = tools.filter((t) => (t.status === "failed" || t.status === "uncertain") && !paused(t)).length;
   const running = turn.status === "running";
-  const notes = safetyNotes(turn).filter((n) => noteTone(n) !== "attention" && n !== meaning(turn) && !toldInReply(n, turn));
+  const notes = safetyNotes(turn).filter((n) => noteTone(n) !== "attention" && n !== meaning(turn) && !toldInReply(n, turn) && !inTheReply(n));
 
   const told = notes.map((note, i) => (
     <p key={i} className={cn("flex items-start gap-2 text-small", noteTone(note) === "protected" ? "text-leaf" : "text-soft")}>

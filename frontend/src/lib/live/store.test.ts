@@ -5,6 +5,7 @@ import { streams } from "../../fixtures/screens.ts";
 import { decide } from "../chat/decision.ts";
 import { foldEvents } from "../chat/reducer.ts";
 import type { CartOut, Me } from "../contracts/rest.ts";
+import { bringBack, draftKey, dropOthers, rejoin } from "./draft.ts";
 import { found, searches, type First } from "./first.ts";
 import { LiveStore } from "./store.ts";
 
@@ -30,6 +31,7 @@ function open(path: string, on: (call: string, body: unknown) => unknown, first:
   let key: string | null = null;
   let told = 0;
   const left: string[] = [];
+  const drafts: (string | null)[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const body = init.body ? (JSON.parse(init.body as string) as unknown) : undefined;
     const call = `${init.method} ${url.replace("/bff/", "")}`;
@@ -50,14 +52,14 @@ function open(path: string, on: (call: string, body: unknown) => unknown, first:
     return Response.json({ dishes: [], restaurants: [] });
   }) as typeof fetch;
   let here = path;
-  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => true, tell: () => told++ }, first);
+  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => true, tell: () => told++, draft: (text) => void drafts.push(text) }, first);
   const go = (to: string) => ((here = to), store.visit(to));
   const until = async (what: () => boolean) => {
     for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 5));
     assert.ok(what(), "it never came to that");
   };
   running.push(store);
-  return { store, asked, go, until, left, told: () => told, key: () => key };
+  return { store, asked, go, until, left, drafts, told: () => told, key: () => key };
 }
 const running: LiveStore[] = [];
 const real = globalThis.fetch;
@@ -261,4 +263,78 @@ test("the start page's searches carry the chat's restrictions, and show one dish
   const from = (id: string, name: string) => ({ restaurant: { id, name, cuisine: "A" } });
   const some = found({ dishes: [dish("Idli (Large)", "1"), dish("Idli", "1"), dish("Dabeli", "2")], restaurants: [from("1", "One"), from("2", "Two")] });
   assert.deepEqual([some.dishes.map((d) => [d.name, d.restaurant_name]), some.cuisines], [[["Idli (Large)", "One"], ["Dabeli", "Two"]], ["A"]]);
+});
+
+test("a cart that comes by itself after the page waits behind its button; one the person made or was shown does not", async () => {
+  const late = open("/", (call) => (call === "GET cart" ? cart(3, 1) : undefined));
+  late.store.start();
+  await late.until(() => late.store.chat().cart !== null);
+  assert.equal(late.store.getSnapshot().quietCart, true);
+  late.store.showPanel();
+  late.store.wake(); // the same cart once more
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(late.store.getSnapshot().quietCart, false);
+
+  const early = open("/", (call) => (call === "GET cart" ? cart(3, 1) : undefined), { cart: cart(3, 1) });
+  early.store.start();
+  early.store.wake();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual([early.store.getSnapshot().quietCart, early.store.chat().cart?.total], [false, 100]);
+
+  const added = open("/", (call) => (call === "POST cart/items" ? cart(2, 1) : undefined));
+  added.store.start();
+  await added.store.addDish({ dish_id: "D", name: "Idli" });
+  assert.deepEqual([added.store.getSnapshot().quietCart, added.store.chat().cart?.total], [false, 100]);
+});
+
+test("a message on its way when the session ends is kept for after the log-in; a log-out keeps nothing", async () => {
+  let over = false;
+  const t = open("/", (call) => {
+    if (call === "POST /session/logout") return new Response(null, { status: 204 });
+    return over ? Response.json({ error: { code: "UNAUTHORIZED", message: "x" } }, { status: 401 }) : undefined;
+  });
+  t.store.start();
+  await t.until(() => t.store.getSnapshot().quick !== null);
+  over = true;
+  void t.store.send("two masala dosas please");
+  await t.until(() => t.left.length > 0);
+  assert.deepEqual([t.left, t.drafts], [["/login?ended=1"], ["two masala dosas please"]]);
+  t.store.keepUnsent(); // the page goes away: not a second time
+  assert.equal(t.drafts.length, 1);
+
+  const out = open("/", (call) => (call === "POST /session/logout" ? new Response(null, { status: 204 }) : undefined));
+  out.store.start();
+  await out.store.logOut();
+  assert.deepEqual([out.left, out.drafts], [["/login"], [null]]);
+});
+
+test("a message about one page is gone on the next", async () => {
+  const t = open("/", () => undefined);
+  t.store.start();
+  await t.until(() => t.store.getSnapshot().rated !== null && t.store.getSnapshot().orders !== null);
+  t.store.say("The order is cancelled.");
+  t.go("/orders");
+  assert.equal(t.store.getSnapshot().toast, null);
+  await new Promise((r) => setTimeout(r, 30));
+});
+
+test("drafts: what comes back stands above what was written since, and another account's are dropped", () => {
+  assert.equal(rejoin("one dosa", null), "one dosa");
+  assert.equal(rejoin("one dosa", "one dosa"), "one dosa");
+  assert.equal(rejoin("one dosa", "and a chai"), "one dosa\nand a chai");
+  assert.equal(rejoin("one dosa", "one dosa\nand a chai"), "one dosa\nand a chai");
+  const kept = new Map<string, string>([[draftKey("a"), "mine"], [draftKey("b"), "secret"], ["other", "x"]]);
+  const store = {
+    get length() {
+      return kept.size;
+    },
+    key: (i: number) => [...kept.keys()][i] ?? null,
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  dropOthers(store, "a");
+  assert.deepEqual([...kept], [[draftKey("a"), "mine"], ["other", "x"]]);
+  bringBack(store, draftKey("a"), "sent");
+  assert.equal(kept.get(draftKey("a")), "sent\nmine");
 });

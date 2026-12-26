@@ -438,7 +438,11 @@ export class SampleBackend {
       restaurants: [],
       no_match: { summary, blocked_for_safety: allergen ? { [`ALLERGEN_CONFLICT:${allergen}`]: all.length } : null, closest: cards },
     });
-    this.emit("agent.activity", `No match for ${wanted}; nothing was added.`, { kind: "safety", check: "no_substitution", details: { wanted } });
+    this.emit("agent.activity", `No match for ${wanted}; nothing was added.`, {
+      kind: "safety",
+      check: "no_substitution",
+      details: { wanted, reason: !than && all.length > 0 && blocked.length === all.length ? "diet_or_allergens" : "limits_not_met" },
+    });
     if (!closest.length) return this.say(`${noted}${summary} I haven't added anything. Would you like to try something else?`);
     this.offer(closest, true, `${noted}${summary} I haven't added anything. Closest options you could have`);
   }

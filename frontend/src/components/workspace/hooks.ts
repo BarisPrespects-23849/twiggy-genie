@@ -56,6 +56,14 @@ export function useFollow(turnId: string | undefined, progress: string) {
     seenTurn.current = turnId;
   }, [turnId, progress, jump]);
 
+  // The keyboard opens, or the order panel does: what was in view stays in view.
+  useEffect(() => {
+    if (!box.current) return;
+    const watcher = new ResizeObserver(() => following.current && jump());
+    watcher.observe(box.current);
+    return () => watcher.disconnect();
+  }, [jump]);
+
   const onScroll = useCallback(() => {
     if (!box.current) return;
     const near = box.current.scrollTop > goal() - NEAR;

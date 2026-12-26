@@ -8,7 +8,9 @@ const SIZES = [
   [1440, 900],
   [1024, 768],
   [768, 1024],
+  [430, 932],
   [390, 844],
+  [360, 800],
 ] as const;
 
 for (const [width, height] of SIZES) {
@@ -51,6 +53,9 @@ for (const [width, height] of SIZES) {
     await page.goto("/c/00000000-0000-4000-8000-000000000000");
     await expect(page.getByRole("heading", { name: "This conversation is gone" })).toBeVisible();
     await look("gone");
+    await page.goto("/no/such/page");
+    await expect(page.getByRole("heading", { name: "There is no page here" })).toBeVisible();
+    await look("no-page");
     expect(errors.filter((e) => !e.includes("404"))).toEqual([]); // the browser reports the missing conversation itself
     await context.close();
   });

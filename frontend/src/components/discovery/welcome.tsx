@@ -152,7 +152,9 @@ function Row({ title, dishes, more, busy, adding, onRetry }: { title: string; di
       <div className="flex items-center justify-between gap-4">
         <h2 className="type-heading text-lead">{title}</h2>
         <button type="button" onClick={() => send(more)} className="-mr-2 flex min-h-11 items-center gap-0.5 rounded-control px-2 text-small text-soft hover:text-ink">
-          Ask Genie for more
+          <span className="whitespace-nowrap">
+            Ask <span className="max-sm:sr-only">Genie </span>for more
+          </span>
           <ChevronRight aria-hidden className="size-[18px]" />
         </button>
       </div>

@@ -202,7 +202,7 @@ export function ReviewActions({ decision, now, offline, saving = false, onEdit }
     <div className="short:flex short:items-center short:gap-5">
       {then && <p className="mb-3 text-small text-soft short:hidden">{then}</p>}
       <div className="flex gap-2.5 short:flex-1">
-        <Button variant="primary" size="lg" className="flex-1 px-4 short:h-11" disabled={off} onClick={() => send(ask.accept.reply, ask.promptId)}>
+        <Button variant="primary" size="lg" className="min-w-0 flex-1 px-4 leading-tight whitespace-normal short:h-11" disabled={off} onClick={() => send(ask.accept.reply, ask.promptId)}>
           {label}
         </Button>
         <Button size="lg" className="px-4 short:h-11" disabled={off} onClick={() => send(ask.decline.reply, ask.promptId)}>

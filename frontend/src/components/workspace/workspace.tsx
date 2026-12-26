@@ -8,7 +8,7 @@ import { useChatActions } from "@/components/chat/actions";
 import { Composer, type Returned } from "@/components/chat/composer";
 import { Facts, Welcome, type RowDishes } from "@/components/discovery/welcome";
 import { OrderPage } from "@/components/order/order-page";
-import { OrderPanel, OrderSheet } from "@/components/order/order-panel";
+import { OpeningPanel, OrderPanel, OrderSheet } from "@/components/order/order-panel";
 import { useOrder } from "@/components/order/use-order";
 import { Orders } from "@/components/pages/orders";
 import { Preferences } from "@/components/pages/preferences";
@@ -16,12 +16,14 @@ import { Loading, Missing } from "@/components/pages/states";
 import type { AddressActions } from "@/components/profile/addresses";
 import { AppShell } from "@/components/shell/app-shell";
 import type { SidebarProps } from "@/components/shell/sidebar";
+import { arrival, type Sight } from "@/lib/chat/arrival";
 import { step, type Decision } from "@/lib/chat/decision";
 import { announcement } from "@/lib/chat/notes";
 import type { ChatState } from "@/lib/chat/reducer";
 import { cn } from "@/lib/cn";
 import type { ChatRestrictions, Limit, ProfilePatch } from "@/lib/contracts/rest";
 import { clock, items, rupees } from "@/lib/format";
+import { bringBack } from "@/lib/live/draft";
 import { STEP } from "@/lib/order-words";
 import { isOver, type ListedOrder, type OrderView } from "@/lib/orders";
 
@@ -62,6 +64,9 @@ export interface WorkspaceProps {
   wanted?: Wanted;
   /** The dish that is being added. */
   adding?: string | null;
+  /** There is a cart that came by itself: it waits behind its button (LiveStore). */
+  quietCart?: boolean;
+  onShowCart?: () => void;
   draftKey?: string;
   addresses?: AddressActions;
   onDropLimit?: (limit: Limit) => void;
@@ -122,6 +127,8 @@ export function Workspace({
   saving = false,
   wanted = null,
   adding = null,
+  quietCart = false,
+  onShowCart,
   draftKey,
   addresses,
   onDropLimit,
@@ -146,20 +153,21 @@ export function Workspace({
   const fresh = !turn && !history;
   useArrive(inChat && fresh ? "new" : `${page} ${conversationId}`);
 
-  // An order that was just placed here opens by itself, once Genie has finished saying so.
-  const bought = running ? null : (chat.bought?.orderId ?? null);
-  // One that is only read back with its conversation does not.
-  const seen = useRef({ conversationId, bought, history });
+  const bought = chat.bought?.orderId ?? null;
+  const reading = history !== undefined;
+  const sight = useRef<Sight>({ conversationId, order: bought, reading, running });
   useEffect(() => {
-    const before = seen.current;
-    seen.current = { conversationId, bought, history };
-    if (inChat && bought && bought !== before.bought && before.conversationId === conversationId && !before.history) go({ order: bought });
-  }, [bought, conversationId, history, inChat, go]);
+    const { seen, open } = arrival(sight.current, { conversationId, order: bought, reading, running });
+    sight.current = seen;
+    if (inChat && open) go({ order: open });
+  }, [bought, conversationId, reading, running, inChat, go]);
 
   const shared = { chat, state, me: sidebar.me, now, offline, saving, wanted, onDropLimit };
   const total = view?.kind === "review" ? view.decision.order.summary.total : view?.cart.total;
   const count = (view?.kind === "review" ? view.decision.order.summary.items : (view?.cart.items ?? [])).reduce((n, i) => n + i.quantity, 0);
-  const shown = inChat && view !== null && hidden !== state.key;
+  const shown = inChat && view !== null && hidden !== state.key && !(quietCart && view.kind === "cart");
+  // The panel opens with the press and not with the answer: a page that moves later is one that jumps.
+  const opening = inChat && view === null && adding !== null;
   // A sheet belongs to the moment it was opened in. Without this the next cart would open it by itself.
   if (sheet && (!view || !inChat)) setSheet(false);
   const followed = orders?.find((o) => !isOver(o) && !(typeof where === "object" && where.order === o.order_id));
@@ -171,7 +179,7 @@ export function Workspace({
       const sent = await send(text, under);
       if (!sent || sent.ok) return;
       setReturned({ text, under });
-      if (draftKey) sessionStorage.setItem(draftKey, text); // if the session ended, the text is there after the log-in
+      if (draftKey) bringBack(sessionStorage, draftKey, text); // if the session ended, the text is there after the log-in
     },
     returned,
     draftKey,
@@ -195,8 +203,9 @@ export function Workspace({
         </>
       ) : (
         <div className={cn("flex min-w-0 flex-1", inChat && "lg:hidden")}>
-          <Facts me={sidebar.me} only="place" className="md:hidden" />
-          <Facts me={sidebar.me} said={restrictions} className="-ml-2.5 max-md:hidden" />
+          {/* All three need the whole width: an order on its way takes a part of it. */}
+          <Facts me={sidebar.me} only="place" className={followed ? "lg:hidden" : "md:hidden"} />
+          <Facts me={sidebar.me} said={restrictions} className={cn("-ml-2.5", followed ? "max-lg:hidden" : "max-md:hidden")} />
         </div>
       )}
       {followed && (
@@ -222,6 +231,7 @@ export function Workspace({
           type="button"
           onClick={() => {
             setHidden(null);
+            onShowCart?.();
             if (!beside) setSheet(true);
             if (!inChat) go("chat");
           }}
@@ -245,7 +255,7 @@ export function Workspace({
       sidebar={{ ...sidebar, active: typeof where === "string" && where !== "chat" ? where : typeof where === "object" ? "orders" : conversationId }}
       bar={bar}
       flush={inChat && fresh}
-      panel={shown ? <OrderPanel {...shared} onClose={() => setHidden(state.key)} /> : null}
+      panel={shown ? <OrderPanel {...shared} onClose={() => setHidden(state.key)} /> : opening ? <OpeningPanel /> : null}
     >
       {link === "offline" && !(inChat && turn) && (
         <div className={cn("mx-auto w-full max-w-[84rem] px-5 pt-3 md:px-8 wide:px-12", inChat && "max-md:hidden")}>

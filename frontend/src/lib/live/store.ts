@@ -40,6 +40,11 @@ export interface LiveState {
   wanted: { dishId: string; quantity: number } | null;
   /** The dish that is being added. */
   adding: string | null;
+  /**
+   * There is a cart the person has not been shown yet: it came by itself, after the page did. The order panel would push
+   * the page aside while they read, so it waits behind its button until they do something.
+   */
+  quietCart: boolean;
   toast: string | null;
   /** A dish from another restaurant waits for the person to give up the cart they have. */
   swap: { dish: Dish; quantity: number; from: string | null; version: number | undefined } | null;
@@ -56,6 +61,8 @@ export interface Browser {
   visible: () => boolean;
   /** Tells the other tabs that something changed. */
   tell: () => void;
+  /** A message the server may not have, for after the next log-in; null drops whatever was written. */
+  draft: (text: string | null) => void;
 }
 
 const WAIT = "Genie is still working on your last message. Try again in a moment.";
@@ -101,6 +108,7 @@ export class LiveStore {
       saving: false,
       wanted: null,
       adding: null,
+      quietCart: false,
       toast: null,
       swap: null,
     };
@@ -108,6 +116,7 @@ export class LiveStore {
     this.link = new ChatLink({ api: this.api, onStart: this.started, onSettled: this.settled, online: browser.online, now: this.now, ...link });
     this.link.subscribe(this.opened);
     if (first.cart) this.showCart(toSnapshot(first.cart));
+    this.state.quietCart = false; // that one came with the page
   }
 
   subscribe = (listener: () => void) => {
@@ -122,6 +131,8 @@ export class LiveStore {
   /** Called for every address the browser shows, the first included. */
   visit(path: string): void {
     const here = hereAt(path);
+    // What was said about the page before does not belong to this one, and a new page may as well come with its panel.
+    if (this.state.toast || this.state.quietCart) this.set({ toast: null, quietCart: false });
     if (!here) return;
     if (here.talk !== undefined && here.talk !== this.link.getSnapshot().id) {
       this.opening = null;
@@ -212,13 +223,17 @@ export class LiveStore {
   /** `own`: the answer to one of the cart buttons. An empty cart then stays on screen, with its offer to undo. */
   private showCart(cart: CartSnapshot, own = false): void {
     if (this.cart && cart.cart_version < this.cart.cart_version) return;
-    this.cart = cart;
     const { chat, loading } = this.link.getSnapshot();
+    const none = !this.cart?.items.length && !(this.state.ready && chat.cart?.items.length); // on screen, that is
+    this.cart = cart;
+    if (!own && none && cart.items.length && !this.busy()) this.state = { ...this.state, quietCart: true };
     // During a turn the stream is ahead of this copy; its end asks again.
     if (loading || this.busy()) return this.emit();
     if (chat.cart && cart.cart_version < chat.cart.cart_version) return;
     this.link.update((c) => (own || c.cart?.cart_version === cart.cart_version ? applyCart(c, cart) : syncCart(c, cart)));
   }
+
+  showPanel = (): void => this.set({ quietCart: false });
 
   private readConversations = () =>
     this.read<{ conversations: ConversationSummary[] }>("conversations", PATHS.conversations, ({ conversations }) => {
@@ -336,6 +351,7 @@ export class LiveStore {
   send = async (text: string, inReplyTo: string | null = null): Promise<Sent> => {
     if (this.state.saving) return this.refuse("Your cart is being changed. Try again in a moment.");
     this.mine = true;
+    this.showPanel();
     const sent = await this.link.send(text, inReplyTo);
     if (!sent.ok) return this.refuse(sent.message);
     this.browser.tell(); // a tab with the same conversation shows the reply as well
@@ -452,7 +468,7 @@ export class LiveStore {
 
   addDish = async (dish: Dish, quantity = 1): Promise<void> => {
     if (this.state.saving) return;
-    this.set({ adding: dish.dish_id });
+    this.set({ adding: dish.dish_id, quietCart: false });
     await this.changeCart("cart/items", { method: "POST", body: { dish_id: dish.dish_id, quantity } }, (error) => {
       if (error.code !== "CART_HAS_OTHER_RESTAURANT") return false;
       const version = typeof error.details.cart_version === "number" ? error.details.cart_version : this.version();
@@ -516,6 +532,7 @@ export class LiveStore {
       const answer = await fetch("/session/logout", { method: "POST" });
       if (!answer.ok) throw new Error();
       this.browser.tell(); // the other tabs ask, and learn that it is over
+      this.browser.draft(null); // the next person at this screen may be another one
       this.leave("/login");
     } catch {
       this.say("You are still signed in: Twiggy can't be reached right now. Try again in a moment.");
@@ -529,7 +546,14 @@ export class LiveStore {
     this.browser.leave(url);
   }
 
+  /** The page goes away while a message is on its way: nobody will be here to learn whether it arrived. */
+  keepUnsent = (): void => {
+    const { outgoing } = this.link.getSnapshot();
+    if (outgoing && !this.left) this.browser.draft(outgoing.text);
+  };
+
   private sessionEnd = (why: "ended" | "changed"): void => {
+    this.keepUnsent();
     const path = this.browser.path();
     // Somebody else signed in here: loading the page again shows theirs, and nothing of this one.
     this.leave(why === "changed" ? "/" : `/login?ended=1${path === "/" ? "" : `&next=${encodeURIComponent(path)}`}`);

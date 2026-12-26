@@ -5,11 +5,11 @@ export const rupees = (amount: number): string => `₹${inr.format(amount)}`;
 /** The server writes "₹3480" in its questions; the same amount stands beside it as "₹3,480". */
 export const grouped = (text: string): string => text.replace(/₹(\d{4,})/g, (_, n: string) => rupees(Number(n)));
 
-/** Clock time in India, from the API's UTC timestamps. */
+/** Clock time in India, from the API's UTC timestamps. Safari writes "PM" where the server and Chrome write "pm". */
 export const clock = (iso: string | number): string =>
-  new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(
-    new Date(iso),
-  );
+  new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })
+    .format(new Date(iso))
+    .replace(/\s?([ap])m$/i, (_, half: string) => ` ${half.toLowerCase()}m`);
 
 const DAY = 86_400_000;
 const dayNumber = (t: number) => Math.floor((t + 19_800_000) / DAY); // days in India

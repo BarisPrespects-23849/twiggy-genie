@@ -3,9 +3,10 @@ import { test } from "node:test";
 
 import { screens, streams, turns } from "../../fixtures/screens.ts";
 import type { CartSnapshot, ChatEvent, EventPayloads } from "../contracts/chat.ts";
-import { grouped } from "../format/index.ts";
+import { clock, grouped } from "../format/index.ts";
+import { arrival, type Sight } from "./arrival.ts";
 import { bindDraft, decide, step } from "./decision.ts";
-import { announcement, answers, cutShort, findings, listingNote, meaning, noteText, noteTone, safetyNotes } from "./notes.ts";
+import { announcement, answers, cutShort, findings, listingNote, meaning, noteText, noteTone, inTheReply, safetyNotes, unread } from "./notes.ts";
 import { applyCart, applyEvent, applyOrder, emptyChat, foldEvents, resume, syncCart, type ChatState } from "./reducer.ts";
 import { condense } from "./reply.ts";
 
@@ -269,4 +270,53 @@ test("a search that failed is history once the dish is in an order after all", (
   const { open, overtaken } = findings(foldEvents(turns(feast, 1)).turns[0]!);
   assert.deepEqual(open, []);
   assert.equal(overtaken.length, 1);
+});
+
+test("a dish that cannot be had is an ordinary answer, unless diet or allergies are the reason", () => {
+  const base = safetyNotes(foldEvents(noodles).turns.at(-1)!)[0]!;
+  const why = (details: Record<string, unknown>) => ({ ...base, details });
+  assert.equal(noteTone(why({ reason: "not_sold_in_city", blocked_for_safety: null })), "plain");
+  assert.equal(noteTone(why({ reason: "over_budget", blocked_for_safety: {} })), "plain");
+  assert.equal(noteTone(why({ reason: "diet_or_allergens" })), "attention");
+  assert.equal(noteTone(why({ reason: "limits", blocked_for_safety: { "ALLERGEN_CONFLICT:soy": 3 } })), "attention");
+  assert.equal(inTheReply(why({ reason: "not_sold_in_city" })), true);
+  assert.equal(inTheReply(why({ reason: "diet_or_allergens" })), false);
+  assert.equal(noteTone({ ...base, check: "something_new" }), "attention");
+});
+
+test("sending again is offered only when no model answered, nothing was done, and no limit stands in the way", () => {
+  const turn = foldEvents(noodles).turns.at(-1)!;
+  const note = (text: string) => ({ kind: "notice" as const, check: "MODEL_UNAVAILABLE", text, details: {} });
+  const step = (tool: string) => ({ kind: "tool" as const, callId: 1, tool, label: "", status: "ok" as const, code: null, ms: 1 });
+  const reply = [{ kind: "text" as const, text: "Please send that again." }];
+  const failed = { ...turn, blocks: reply, trace: [step("get_profile"), note("The AI didn't give a usable answer.")] };
+  assert.equal(unread(failed), true);
+  assert.equal(unread({ ...failed, trace: [step("get_profile")] }), false);
+  assert.equal(unread({ ...failed, trace: [...failed.trace, note("Today's AI limit is reached.")] }), false);
+  assert.equal(unread({ ...failed, trace: [...failed.trace, step("add_to_cart")] }), false);
+});
+
+test("the page of an order opens once, after the reply that placed it, and for nothing said later", () => {
+  const base: Sight = { conversationId: "a", order: null, reading: false, running: false };
+  const walk = (from: Sight, ...then: Partial<Sight>[]) => {
+    let [seen, now] = [from, from];
+    return then.map((change) => {
+      const got = arrival(seen, (now = { ...now, ...change }));
+      seen = got.seen;
+      return got.open;
+    });
+  };
+  // Placed, then thanked, then asked for more.
+  assert.deepEqual(walk(base, { running: true }, { order: "o1" }, { running: false }, { running: true }, { running: false }, { running: true }, { running: false }), [null, null, "o1", null, null, null, null]);
+  // The next order in the same conversation opens as well.
+  assert.deepEqual(walk({ ...base, order: "o1" }, { running: true }, { order: "o2" }, { running: false }), [null, null, "o2"]);
+  // Read back with a conversation, opened again, or left and entered.
+  assert.deepEqual(walk({ ...base, reading: true }, { order: "o1" }, { reading: false }, { running: true }, { running: false }), [null, null, null, null]);
+  assert.deepEqual(walk(base, { conversationId: "b", order: "o1" }, { conversationId: "a", order: null }), [null, null]);
+  // The first message starts the conversation; an order placed in a turn that already ran when it was opened counts.
+  assert.deepEqual(walk({ ...base, conversationId: null }, { running: true }, { conversationId: "a" }, { order: "o1" }, { running: false }), [null, null, null, "o1"]);
+});
+
+test("the time looks the same wherever it was written", () => {
+  assert.equal(clock("2026-12-26T06:43:00Z"), "12:13 pm");
 });

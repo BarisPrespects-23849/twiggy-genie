@@ -167,5 +167,5 @@ test("no match is said honestly, with what is possible instead", async ({ page }
   await expect(page.getByRole("heading", { name: "Instead, you could have" })).toBeVisible();
   expect(cart(p)).toEqual([]);
   await tell(page, "colourless green ideas");
-  await expect(page.locator("main article").last()).toContainText(/can't understand/i); // the model did not read it, and Genie says so
+  await expect(page.locator("main article").last()).toContainText(/can't read new requests/i); // the model did not read it, and Genie says so
 });
