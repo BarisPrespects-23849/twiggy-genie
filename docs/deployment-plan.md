@@ -245,7 +245,7 @@ details.
 
 ## The release of Phase 7D 🔒 (15 minutes)
 
-Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice), 7D.3 (weather) and the corrections of [Phase 8A](phase-8a-report.md). No migration and no new variable. The same steps as for 7C.4 below, and six things of its own:
+Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice), 7D.3 (weather) and the corrections of [Phase 8A](phase-8a-report.md) and [8B](phase-8b-report.md). No migration and no new variable. The same steps as for 7C.4 below, and six things of its own:
 
 - **One allergy on three ways in**, without a model: "my son is allergic to peanuts", "yes", then a peanut dish by button and over MCP. Both refuse it, and Preferences shows it under "next order only".
 - **Any order of the two builds is fine.** A new page with the old backend gets a 404 for the stream and asks as before. An old page never uses the stream. A rollback of either side is harmless for the same reason.
