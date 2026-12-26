@@ -1225,6 +1225,47 @@ The price: one request stays open per visible page while an order is on its way,
 - Kitchens say little about taste: the dataset's cuisine is all there is, and prices are the same for many dishes.
 - Other agents on `/mcp` can't read earlier orders: there is no tool for it. Adding one is a separate decision ([report](docs/phase-7c-report.md#a-tool-for-other-agents-proposal)).
 
+## Voice
+
+Speaking and listening use the browser's own functions (`SpeechRecognition`, `speechSynthesis`). There is no package, no key, no new request to our server and no sound that reaches it. A spoken message is a typed one from the moment it is sent, so nothing about diet, allergies, limits or consent is decided anew.
+
+```
+microphone → browser's recogniser → listen.ts → roman.ts → behind the draft → the person reads, corrects, presses Send
+Genie's reply → spoken.ts (what may be said, and how) → speak.ts → a voice of this device
+```
+
+- **Nothing is sent by itself.** While the microphone is open Send is off and Enter only ends the recording. A spoken "yes" is a word in a box. It answers the question that was on screen when the microphone was pressed; if another one came since, the message is held back once, like a typed one.
+- **What is heard is not the draft yet.** It stands behind it. Stop, or typing, keeps it; Cancel, Escape, another conversation or the log-out drops it, and the draft is as it was.
+- **One recording is one closure** (`listen.ts`). When it is over, whatever the browser still reports for it reaches nobody. It ends after a pause, after 10 seconds without a word, after a minute, or when the tab is hidden.
+- **Hindi is written in Latin letters** (`roman.ts`). Browsers return Devanagari, which Genie's rules for allergies and consent don't read: "मुझे मूंगफली से एलर्जी है" would have depended on the model alone. It becomes "mujhe moongphali se allergy hai", visible and correctable. One list of sentences (`tests/fixtures/spoken_hindi.json`) is checked on both sides: the web app writes them so, and the server's rules find the allergen, the yes and the no.
+- **What is read aloud** is the reply, with prices, amounts and times as words. Steps, links, ids and the street of the address are left out: others may be listening. Never by itself, and the microphone silences it first.
+- **Only voices of the device** are used for reading, because others send the text to a server. For recognition there is no such choice: the browser may use its maker's service. The message box says so before the first use, and only then asks for the microphone.
+
+| Considered | Why not |
+|---|---|
+| A speech API of our own (Whisper, Google) | a key, costs, and sound on our server |
+| Sending after a pause | a misheard "yes" could place an order |
+| Teaching the server's rules Devanagari | the better answer for typed Hindi too, but a change to the safety layer the day before the deadline ([open issue](docs/phase-8a-open-issues.md)) |
+
+**Limits.** Firefox has no recogniser: there the button doesn't appear. Browsers other than Chrome, Edge and Safari may show it without a service behind it; then the box says so. Our tests use a stand-in for the recogniser. They prove what the app does with its events, not what a browser understands.
+
+## Weather
+
+When somebody asks for nothing in particular ("surprise me"), the weather in their city may decide what comes first. The lookup is `app/chat/weather.py`, the rules are `app/genie/weather.py` (pure).
+
+| Now | First | Basis |
+|---|---|---|
+| Rain, drizzle, showers or a storm | street food, then North Indian | kind of kitchen |
+| Feels like 35°C or more | dishes with spice 0 or 1 of 5 | recorded spice |
+| Feels like 18°C or less | North Indian, biryani | kind of kitchen |
+| Anything else | no change, and not a word about it | |
+
+- **It only sorts.** The server has already applied diet, allergies, limits, budget and opening. A dish, a cuisine, a wish, a spice level or a cart switches the weather off. The person's own orders and the time of day count for more. The menus don't say what is warm or refreshing, so Genie doesn't either.
+- **The person's window beats the service.** "It's raining, suggest something" uses their word, and nothing is looked up. "What goes with this weather?" gets the temperature, or "I can't see the weather right now".
+- **Never in the way.** At most 1.5 seconds, once per city in 30 minutes, for everybody together; after a failure nobody asks for 5 minutes. A missing, old or impossible value is no weather. All of this is in memory: no table, no migration.
+- **What leaves our server:** the coordinates of one of six city centres. No address, no person, no text, no name of this project.
+- **Source:** [Open-Meteo](https://open-meteo.com/), without a key, for non-commercial use, 10,000 calls a day, no guarantee. Six cities every half hour are at most 288. Its limits count per address, and our host shares addresses, so it may refuse us; then there is no weather. The licence (CC BY 4.0) asks for a link beside the data: a reply that quotes it carries `source`, and the page draws the link.
+
 ## Genie: a second provider (Phase 4E.3)
 
 Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app uses Gemini only, unless routing is switched on ([Phase 4E.4](#genie-choosing-between-providers-phase-4e4)).

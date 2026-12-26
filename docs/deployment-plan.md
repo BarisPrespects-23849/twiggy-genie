@@ -41,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Branch `release/7d`: Phase 7D.1, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way). One new address, `GET /api/orders/events`. No migration, variable, package or MCP change |
+| Waiting for a push and for Railway | Branch `release/7d`: Phases 7D.1 to 7D.3, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way), [voice](../ARCHITECTURE.md#voice) and [weather](../ARCHITECTURE.md#weather). One new address, `GET /api/orders/events`. No migration, package or MCP change. One new variable, set by the image: `WEATHER_ENABLED=true` |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -245,11 +245,13 @@ details.
 
 ## The release of Phase 7D 🔒 (15 minutes)
 
-Branch `release/7d`, on top of the live `bea19cb`, with whatever 7D.2 (voice) adds. The same steps as for 7C.4 below, and three things of its own:
+Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice) and 7D.3 (weather). The same steps as for 7C.4 below, and five things of its own:
 
 - **Any order of the two builds is fine.** A new page with the old backend gets a 404 for the stream and asks as before. An old page never uses the stream. A rollback of either side is harmless for the same reason.
 - **Look at Vercel's build.** `maxDuration` of `/bff` is now 300 s (150 before). The Hobby plan allows that with Fluid compute; without it the build fails, and the old version stays online.
 - **Watch one order live to its end**, longer than four minutes. That is what no local test can show: whether Vercel keeps a stream open that long. If it cuts it earlier, the page connects again and asks meanwhile, so the person sees the steps either way.
+- **Speak one message on the live page**, in Chrome and on a phone. The microphone needs https, a real person and a permission, so no test of ours covers it ([what to try](phase-7d-report.md#to-try-by-hand)).
+- **Ask "what goes with this weather?" once.** This needs the model. A temperature with a link below it: the service answers our host. "I can't see the weather right now": it doesn't, and nothing else is affected. To turn it off: `WEATHER_ENABLED=false` in Railway.
 
 ## The release of Phase 7C.4 🔒 (15 minutes)
 

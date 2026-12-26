@@ -16,7 +16,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | MCP server | `https://twiggy-genie-production-163af0d8.up.railway.app/mcp` ([get a token](#get-a-test-token-for-graders-and-mcp-clients), [connect a client](#connect-an-mcp-client)) |
 | Running version | `bea19cb` on both hosts since 26 December (Phases 7A to 7C.4), with the language model on since 25 December |
 
-**Not live yet:** order tracking over SSE (Phase 7D.1), on the local branch `release/7d`. What Genie still gets wrong: [known limitations](#known-limitations-of-genie).
+**Not live yet:** order tracking over SSE, voice and weather (Phases 7D.1 to 7D.3), on the local branch `release/7d`. What Genie still gets wrong: [known limitations](#known-limitations-of-genie).
 
 ## Feature status
 
@@ -46,6 +46,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, data model and trade-offs
 | Calmer web app (Phase 7B): a form or message sent too early or too late is kept, the order page opens once, the start page no longer moves, warnings only for real ones; time and spice limits end with the order | ✅ Live since 26 December; checked with a scripted model and, on the live site, without one ([report](docs/phase-7b-report.md)) |
 | Preference memory (G2) and suggestions (Phase 7C): "my usual", "same as last time", "order again", a row of new dishes in the direction of a person's own orders, kitchens that suit the hour. Counted, never guessed, each with its numbers | ✅ Live since 26 December; checked with a scripted model and, on the live site, without one ([report](docs/phase-7c-report.md)) |
 | Live order tracking pushed into the chat over SSE (G3, Phases 7C and 7D.1): each step and each cancellation appears in the bar, the conversation and one short message without a reload; asking at the due moment stays as the fallback | ✅ Built and tested locally on 26 December ([how](ARCHITECTURE.md#an-order-on-its-way)). **The stream is not live yet**; the live site asks at the moment the server named |
+| Voice (bonus, Phase 7D.2): a microphone in the message box and a button that reads a reply aloud, both with the browser's own functions. What is heard stands behind the draft and is sent only by a press | ✅ Built and tested locally on 26 December with a **stand-in** for the browser's recogniser ([how](ARCHITECTURE.md#voice)). **Not tried with a real microphone by us yet, and not live yet.** English (India) and Hindi can be chosen; we claim nothing about how well a browser understands Hinglish |
+| Weather in open suggestions (bonus, Phase 7D.3): "surprise me" on a rainy, hot or cool day starts with something that suits it, says why, and credits the source | ✅ Built and tested locally on 26 December with made-up answers; the real service answered three requests as expected ([how](ARCHITECTURE.md#weather)). **Not live yet** |
 | Evals (M6), Phase 4E.1: harness for the 40 intents and 15 of our own scenarios through the real chat API and MCP server | ✅ Live run 1: 27/40 official, 14/15 supplemental. After corrections, live run 2: **38/40 official, 15/15 supplemental**. 0 safety violations in both. A safety regression found in review is fixed and tested offline only ([below](#phase-4e2d-language-and-safety-hardening-offline-only)) |
 | Neon Postgres (Singapore): migrated, seeded, smoke-tested | ✅ At head (cart + checkout migrations applied 2026-12-21); Phase 2 HTTP smoke test 35/35 (see below) |
 | Deployment of the API | ✅ Live on Railway (Singapore) + Neon since 2026-12-21: `https://twiggy-genie-production-163af0d8.up.railway.app`. Verified in Phase 3C.2 (below) and again on 24 and 25 December ([docs/deployment-plan.md](docs/deployment-plan.md)) |
@@ -563,6 +565,7 @@ The messages name the problem, never the value.
 | `WEB_PROXY_SECRET` | the same random value as the web app's `TWIGGY_PROXY_SECRET`; at least 32 characters (`openssl rand -base64 48`) | Mark it **sealed**. Needed once the web app is deployed: it lets the app's server name each visitor, signed, so that visitors don't share one log-in limit. A shorter value stops the start |
 | `MCP_ALLOWED_HOSTS` | only for a custom domain: `api.example.com,api.example.com:*` | `RAILWAY_PUBLIC_DOMAIN` (set by Railway) is added automatically |
 | `SIM_SPEED`, `EVAL_TOKEN_ENABLED`, rate limits | optional | Defaults: `1`, `true`, 20/min and 120/min per client IP |
+| `WEATHER_ENABLED` | optional | On in the image, off everywhere else. `false` turns the weather off; nothing else depends on it |
 | `GENIE_LLM_ENABLED`, `GEMINI_API_KEY` | optional | Genie uses a model only when both are set (default off: deterministic replies only). Mark the key **sealed** |
 | `CHAT_MESSAGES_PER_MINUTE` | optional | Per signed-in user; default 20 |
 | `GENIE_FALLBACK_MODEL`, `GROQ_API_KEY` | optional | Provider routing, on only when both are set. Use `openai/gpt-oss-120b`. Mark the key **sealed**. The time limits (`GENIE_READ_DEADLINE_S` and others) are explained in `.env.example` |
@@ -718,6 +721,7 @@ As of 26 December, with Phase 7C.4 and the [correction of whose allergy it is](d
 - **Some Hinglish descriptions of an option** aren't understood as a choice: "jo sabse pehle pahunch jaaye uski do plate bhijwa do" brings a new list.
 - **A comparison that also asks for the drawback** ("first or third, and what would I miss?") lists drawbacks and names no choice. New in 7C.4.
 - **Sometimes one question too many:** "same order as last time, except four vada pav" shows the right order and asks before adding it.
+- **Hindi typed in Devanagari is read by the model alone.** Genie's own rules for allergies and for yes and no know English and Hinglish in Latin letters. Speech is written in those letters for that reason; a person who types मूंगफली relies on the model ([open issue](docs/phase-8a-open-issues.md)).
 - **Little reserve if Gemini is down.** Groq's free plan reads about 2 new messages a minute and 75 a day, for everybody together. After that Genie works by its rules alone and says so.
 
 ### End-to-end, live run 1 (2026-12-22): the unmodified baseline
@@ -984,6 +988,10 @@ Of the 15 planned cases, 13 were scored and all 13 passed; 2 were not measured.
 - **Not measured: the Lemon Rice tool decision (T1).** Both requests were rejected with HTTP 400 because our harness replayed a hand-written function call without Gemini 3's thought signature. This was a harness defect, now fixed offline and not yet re-run.
 - **Recommendation, from small samples:** across both runs, 3.5 Flash-Lite had 13 of its 19 planned cases scored and passed 12. 3.1 Flash-Lite had 8 of 16 scored and passed all 8. These are the grounds for Gemini 3.5 Flash-Lite as primary and 3.1 Flash-Lite as fallback. Gemma had 0 of 8 planned cases scored, so there is no evidence for it yet. Nothing here shows end-to-end agent success.
 
+## Credits
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Genie rounds the temperature and turns the values into rain, hot or cool.
+
 ## AI usage log
 
 We use Claude Code (Claude Opus 5.5 and 5.6) as a pair-programmer. We record what it did and what we checked.
@@ -1041,6 +1049,7 @@ We use Claude Code (Claude Opus 5.5 and 5.6) as a pair-programmer. We record wha
 | 2026-12-26 | 7C.3 and 7C.4: ten live messages, and four corrections | Wrote ten new messages, played them with real models against the released code (5 of 10), and looked for the causes. Then corrected counts, allergies told in two sentences, repeated orders with changes, and options that are described, offline. Froze 50 new messages before playing them and played the old code with the same messages. | The team asked why correct model readings were overruled, and wanted the cause corrected, not the sentences. |
 | 2026-12-26 | 7C.5 and 7C.6: a last live check, and the release | Froze ten new messages before Genie's code saw them, tested each stop rule with a wrong expectation, and played them once with Gemini (7 of 10). Replayed the answers through the live version and switched one account between both versions five times. | The team set the stop rules, among them any wrong saved allergy, froze the features after the result, and had the open safety issue written down instead of corrected in a hurry. |
 | 2026-12-26 | Before the release: whose allergy it is | Turned the rule round: the writer has to be recognisable, instead of a list of everybody else. Compared the reading of every message in the tests and scripts before and after, wrote 140 tests that read the saved rows, and played the older message sets with both versions at the same hour. | The team held the release back for this one correction, listed the cases, and ruled out saving somebody else's allergy as well as ignoring it. |
+| 2026-12-26 | 7D.2 and 7D.3: voice and weather | Built both without a package, a key, a table or a change to the MCP tools. Found that spoken Hindi in Devanagari would have passed by the allergy rules, so it is written in Latin letters, checked against the server's rules with one shared list. Read the weather service's terms before choosing it, and assessed group orders without building them. | The team asked for both with their limits: nothing sent by itself, no sound to our server, weather only in open requests and never before a diet or a limit, and no claim about real microphones from simulated ones. |
 | 2026-12-26 | 7C.4 live, and 7D.1: tracking over SSE | Checked the release in production with temporary accounts, then built the stream, the browser's side of it and the fallback, with tests for log-out, isolation, lost connections and the number of queries. | The team deployed on Railway and checked the commit there. It asked for a real stream instead of our argument against one, with asking kept as the fallback and no new infrastructure. |
 
 Mistakes the AI made and corrected during Phase 1B (kept for honesty):
@@ -1215,6 +1224,13 @@ Mistakes the AI made during Phases 7C.5 and 7C.6:
 
 - Its check for the comparison passed an answer that names no choice. Reading the replies by hand showed it.
 - It first reported that 7C.4 hadn't changed the mistake with other people's allergies. Trying more sentences showed two that had become worse.
+
+Mistakes the AI made and corrected during Phases 7D.2 and 7D.3:
+
+- Its reader for prices swallowed the comma after them: "₹3,480, above your budget of ₹500" was to be read as "3480 rupees above your budget". Reading all sample replies as text showed it.
+- A last word of an ended recording could still have reached the next conversation. A unit test caught it.
+- The first place for the listen button pushed the third option off a laptop's screen. An existing browser test failed, and the button moved into the line above.
+- Its first weather rule took "feeling under the weather" for a question about the weather, and "it's raining and I want something to munch on" for nothing but the rain. Our older message sets showed both.
 
 Mistakes the AI made and corrected during Phase 7D.1:
 

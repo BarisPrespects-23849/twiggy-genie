@@ -163,7 +163,7 @@ until the end or replayed as fake progress: a reconnect gets the stored events f
 | `approval.requested` | `ApprovalRequest` | One spending gate (`step` of `of`), with the server's own question |
 | `order.placed` | `OrderTimeline` (`source: placed`) | Order card with a timeline |
 | `order.status` | `OrderTimeline` (`source: track\|cancel`) | Update the timeline |
-| `assistant.message` | `{text, prompt_id}` | The reply bubble |
+| `assistant.message` | `{text, prompt_id, source?}` | The reply bubble. `source: "open-meteo"`: the text quotes their weather data, so show a link to them beside it |
 | `error` | `{code, message, recoverable}` | Inline error; `recoverable: true` means the user can simply try again |
 | `turn.completed` | `{status: completed\|failed\|interrupted, phase, prompt_id}` | End of the turn. Keep `prompt_id` for the next `in_reply_to` |
 

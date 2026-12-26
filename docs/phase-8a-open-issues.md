@@ -95,6 +95,17 @@ place is asked about before any search, order or yes. No contract, tool or table
 - The database row after every message, also in a second conversation and over `/mcp`.
 - The labrador sentence is used up: new sentences for any new claim.
 
+## 2. Allergies typed in Devanagari depend on the model
+
+**Status: open.** Found on 26 December 2026 while building voice. Severity: medium, safety. Not new: it has been so since the first version of Genie.
+
+"मुझे मूंगफली से एलर्जी है" (I'm allergic to peanuts) is not found by `safety.scan`, and "हाँ" is no yes for `consent.read`. Both know English and Hinglish in Latin letters only.
+
+- **What still protects:** the profile and everything the server checks. The model reads Hindi, and the allergens it reports are weighed and saved. So the gap is a message in Devanagari that the model misreads, or one that arrives while no model answers.
+- **Consent errs on the careful side:** a "हाँ" orders nothing.
+- **Voice is not affected:** spoken Hindi is written in Latin letters before it is sent (`frontend/src/lib/voice/roman.ts`).
+- **Proposal:** the same transliteration at the entrance of Genie, for the rules only, with the comparison of all test messages before and after that every allergy rule needs.
+
 ## Known limitations that are no safety issue
 
 | Limitation | Example | Since |
