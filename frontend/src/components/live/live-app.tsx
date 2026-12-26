@@ -17,6 +17,7 @@ import { hereAt, listed } from "@/lib/live/places";
 import { LiveStore, type Browser } from "@/lib/live/store";
 import { firstToTell, forgetTold } from "@/lib/live/told";
 import { fromOrder, isWhole } from "@/lib/orders";
+import { forgetHabits, voice } from "@/lib/voice/voice";
 
 /** To the other tabs. One for this page: a second one would bring its own messages back to it. */
 let others: BroadcastChannel | null = null;
@@ -34,7 +35,8 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
   useEffect(() => {
     dropOthers(sessionStorage, me.id);
     store.start();
-    const seen = () => document.visibilityState === "visible" && store.wake();
+    // Nobody expects a microphone to stay open behind another tab.
+    const seen = () => (document.visibilityState === "visible" ? store.wake() : voice.settle());
     const lost = () => store.lost();
     // A page kept by the browser from before a log-out must not come back to life.
     const shown = (e: PageTransitionEvent) => e.persisted && window.location.reload();
@@ -44,6 +46,7 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
     window.addEventListener("online", store.wake);
     window.addEventListener("offline", lost);
     window.addEventListener("pageshow", shown);
+    window.addEventListener("pagehide", voice.stop);
     window.addEventListener("pagehide", store.keepUnsent);
     if (!navigator.onLine) lost();
     return () => {
@@ -54,11 +57,13 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
       window.removeEventListener("online", store.wake);
       window.removeEventListener("offline", lost);
       window.removeEventListener("pageshow", shown);
+      window.removeEventListener("pagehide", voice.stop);
       window.removeEventListener("pagehide", store.keepUnsent);
     };
   }, [store, me.id]);
 
   useEffect(() => store.visit(path), [store, path]);
+  useEffect(() => voice.leave, [path]);
 
   // Every tick draws the whole page again. Seconds matter only while a price is held.
   const timed = link.chat.pending !== null && !link.chat.pending.void;
@@ -73,9 +78,13 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
 
   const actions = useMemo<ChatActions>(
     () => ({
-      send: store.send,
+      send: (text, inReplyTo) => {
+        voice.silence();
+        return store.send(text, inReplyTo);
+      },
       startWith: (text) => {
         if (window.location.pathname !== "/") window.history.pushState(null, "", "/");
+        voice.leave();
         store.visit("/"); // now, not when Next.js has followed: the message belongs to a new conversation
         void store.send(text);
       },
@@ -185,8 +194,10 @@ const browser = (path: string, account: string): Browser => ({
   tell: () => others?.postMessage("changed"),
   draft: (text) => {
     if (text !== null) return bringBack(sessionStorage, draftKey(account), text);
+    voice.leave(); // before the draft goes, or its last words would come back
     sessionStorage.removeItem(draftKey(account));
     forgetTold(localStorage);
+    forgetHabits(localStorage);
   },
   firstToTell: (order, status) => firstToTell(localStorage, account, order, status, navigator.locks),
 });

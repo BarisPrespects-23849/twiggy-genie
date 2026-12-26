@@ -6,6 +6,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { bindDraft } from "@/lib/chat/decision";
 import { rejoin } from "@/lib/live/draft";
+import { joined, voice } from "@/lib/voice/voice";
+
+import { MicrophoneButton, MicrophoneStatus, useMicrophone } from "./microphone";
 
 const MAX = 1000; // the API's limit
 
@@ -23,7 +26,7 @@ export function Composer({
   returned = null,
   draftKey,
   promptId = null,
-  placeholder = "Tell Genie what you want to eat",
+  placeholder = "What do you want to eat?",
   disabled = false,
   large = false,
   className,
@@ -76,15 +79,36 @@ export function Composer({
     else sessionStorage.removeItem(draftKey);
   };
 
+  const button = useRef<HTMLButtonElement>(null);
+  const written = useRef(text);
+  useEffect(() => {
+    written.current = text;
+  }, [text]);
+  const mic = useMicrophone(id, draftKey ?? "", button, (heard) => {
+    const value = joined(written.current, heard).slice(0, MAX);
+    setText(value);
+    keep(value);
+    setTypedUnder(promptId); // the question on screen when the microphone was pressed
+  });
+  // What is being heard stands behind the draft, and becomes part of it when the recording is over.
+  const shown = mic.ear ? joined(text, mic.ear.heard).slice(0, MAX) : text;
+  useEffect(
+    () => () => {
+      if (voice.getSnapshot().ear?.owner === id) voice.cancel();
+    },
+    [id],
+  );
+
   useEffect(() => {
     const el = area.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-  }, [text]);
+  }, [shown]);
 
-  const ready = text.trim().length > 0 && !disabled;
+  const ready = text.trim().length > 0 && !disabled && !mic.ear;
   const submit = () => {
+    if (mic.ear) return voice.finish(); // speech is never sent: the next press is
     if (!ready) return;
     const { replyTo, moved } = bindDraft(typedUnder, promptId);
     if (moved) {
@@ -94,6 +118,7 @@ export function Composer({
     }
     setText("");
     keep("");
+    voice.forgive();
     onSend(text.trim(), replyTo);
     setHeld(null);
   };
@@ -104,12 +129,19 @@ export function Composer({
         e.preventDefault();
         submit();
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && mic.ear) mic.cancel();
+      }}
       className={cn("min-w-0 flex-1", className)}
     >
       <p role="status" className={cn("text-small text-saffron", held !== null && held === promptId && "pb-2")}>
         {held !== null && held === promptId && "Genie asked something new while you were writing. Read it, then send again."}
       </p>
-      <div className={cn("flex items-end gap-2 rounded-stage border border-edge/60 bg-raised transition-colors focus-within:border-citrus", large ? "p-2.5 pl-6" : "p-1.5 pl-5")}>
+      <div className={cn("rounded-stage border border-edge/60 bg-raised transition-colors focus-within:border-citrus", large ? "p-2.5 pl-6" : "p-1.5 pl-5")}>
+        <div className="relative">
+          <MicrophoneStatus mic={mic} large={large} />
+        </div>
+        <div className="flex items-end gap-2">
         <label htmlFor={id} className="sr-only">
           Message Genie
         </label>
@@ -117,11 +149,13 @@ export function Composer({
           id={id}
           ref={area}
           rows={1}
-          value={text}
+          value={shown}
           maxLength={MAX}
           placeholder={placeholder}
           enterKeyHint="send"
           onChange={(e) => {
+            voice.cancel(); // whoever types takes over, with everything that is in the box
+            voice.forgive();
             setText(e.target.value);
             keep(e.target.value);
             setTypedUnder(promptId);
@@ -132,8 +166,9 @@ export function Composer({
               submit();
             }
           }}
-          className={cn("scroll-quiet min-h-11 flex-1 resize-none bg-transparent py-[8.500px] outline-none placeholder:text-faint short:max-h-11", large && "text-lead leading-[1.6875rem]")}
+          className={cn("scroll-quiet min-h-11 flex-1 resize-none bg-transparent py-[8.500px] outline-none placeholder:truncate placeholder:text-faint short:max-h-11", large && "text-lead leading-[1.6875rem]")}
         />
+        {mic.there && <MicrophoneButton mic={mic} ref={button} />}
         <button
           type="submit"
           disabled={!ready}
@@ -142,6 +177,7 @@ export function Composer({
         >
           <ArrowUp aria-hidden className="size-5" strokeWidth={2.25} />
         </button>
+        </div>
       </div>
     </form>
   );

@@ -194,10 +194,10 @@ export function Workspace({
     disabled: running || offline || history !== undefined,
     placeholder:
       decision && "promptId" in decision
-        ? "Or tell Genie what to change"
+        ? "Or change something"
         : chat.phase === "choosing"
           ? "1, 2, 3 or something else"
-          : "Tell Genie what you want to eat",
+          : "What do you want to eat?",
   };
 
   const bar = (

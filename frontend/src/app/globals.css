@@ -85,6 +85,18 @@
     }
   }
 
+  /* Three bars beside "Listening". They show that the microphone is open, not how loud it is. */
+  --animate-hear: hear 900ms ease-in-out infinite;
+  @keyframes hear {
+    0%,
+    100% {
+      transform: scaleY(0.35);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
   --animate-late: late 1ms 350ms both;
   @keyframes late {
     from {

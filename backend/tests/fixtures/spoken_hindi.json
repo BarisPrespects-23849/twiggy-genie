@@ -1,0 +1,15 @@
+[
+  {"hindi": "मुझे मूंगफली से एलर्जी है", "roman": "mujhe moongphali se allergy hai", "avoid": ["peanut"]},
+  {"hindi": "मुझे मूँगफली से एलर्जी है।", "roman": "mujhe moongphali se allergy hai.", "avoid": ["peanut"]},
+  {"hindi": "मुझे दूध से एलर्जी है", "roman": "mujhe doodh se allergy hai", "avoid": ["dairy"]},
+  {"hindi": "मुझे अंडे से एलर्जी है", "roman": "mujhe ande se allergy hai", "avoid": ["egg"]},
+  {"hindi": "मुझे गेहूं से एलर्जी है", "roman": "mujhe gehu se allergy hai", "avoid": ["gluten"]},
+  {"hindi": "मुझे सोया से एलर्जी है", "roman": "mujhe soya se allergy hai", "avoid": ["soy"]},
+  {"hindi": "मुझे काजू से एलर्जी है", "roman": "mujhe kaju se allergy hai", "avoid": ["tree_nut"]},
+  {"hindi": "मुझे झींगा से एलर्जी है", "roman": "mujhe jhinga se allergy hai", "avoid": ["shellfish"]},
+  {"hindi": "मुझे मछली से एलर्जी है", "roman": "mujhe machhli se allergy hai", "avoid": ["fish"]},
+  {"hindi": "हाँ", "roman": "haan", "answer": "yes"},
+  {"hindi": "जी हां", "roman": "ji haan", "answer": "yes"},
+  {"hindi": "ठीक है", "roman": "theek hai", "answer": "yes"},
+  {"hindi": "नहीं", "roman": "nahi", "answer": "no"}
+]
