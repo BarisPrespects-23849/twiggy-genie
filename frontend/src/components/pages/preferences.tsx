@@ -50,7 +50,8 @@ export function Preferences({
         className="mt-8 grid gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,1fr)_20rem]"
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ diet, allergens, default_budget: amount });
+          const other = String(new FormData(e.currentTarget).get("other_allergen")).trim().toLowerCase(); // typed, but not added yet
+          onSave({ diet, allergens: other && !allergens.includes(other) ? [...allergens, other] : allergens, default_budget: amount });
         }}
       >
         <div className="space-y-10">

@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, X } from "lucide-react";
-import { useId, useState, type ComponentProps } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -58,6 +58,9 @@ const pill = "flex h-11 cursor-pointer items-center gap-2 rounded-full bg-panel 
 /** `value` holds both kinds: the seven the catalogue lists and whatever else the person named. */
 export function AllergensField({ value, onChange }: { value: string[]; onChange: (allergens: string[]) => void }) {
   const [other, setOther] = useState("");
+  const typed = useRef<HTMLInputElement>(null);
+  // Written before the scripts ran: the next drawing would empty the box.
+  useEffect(() => setOther(typed.current!.value), []);
   const id = useId();
   const own = value.filter((a) => !ALLERGENS.includes(a));
   const add = () => {
@@ -74,7 +77,7 @@ export function AllergensField({ value, onChange }: { value: string[]; onChange:
           const on = value.includes(a);
           return (
             <label key={a} className={cn(pill, on && "bg-ink font-[620] text-ground hover:bg-soft")}>
-              <input type="checkbox" checked={on} onChange={() => onChange(on ? value.filter((x) => x !== a) : [...value, a])} className="sr-only" />
+              <input type="checkbox" name="allergen" value={a} checked={on} onChange={() => onChange(on ? value.filter((x) => x !== a) : [...value, a])} className="sr-only" />
               {on && <Check aria-hidden className="size-4" strokeWidth={3} />}
               <span className="first-letter:uppercase">{allergenName(a)}</span>
             </label>
@@ -95,6 +98,8 @@ export function AllergensField({ value, onChange }: { value: string[]; onChange:
           </label>
           <input
             id={id}
+            ref={typed}
+            name="other_allergen"
             value={other}
             maxLength={40}
             placeholder="Sesame"
@@ -131,6 +136,7 @@ export function BudgetField({ value, onChange }: { value: string; onChange: (bud
           <span className="sr-only">Usual budget in rupees</span>
           <input
             inputMode="numeric"
+            name="budget"
             value={value}
             onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
             aria-invalid={!valid}
@@ -179,7 +185,7 @@ export function CityField({ cities, value, onChange }: { cities: string[]; value
       <label htmlFor={id} className="text-small font-[620]">
         City
       </label>
-      <select id={id} required value={value} onChange={(e) => onChange(e.target.value)} className={cn(box, "appearance-auto")}>
+      <select id={id} name="city" required value={value} onChange={(e) => onChange(e.target.value)} className={cn(box, "appearance-auto")}>
         <option value="" disabled>
           Choose a city
         </option>

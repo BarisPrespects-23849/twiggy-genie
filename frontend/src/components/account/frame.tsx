@@ -1,16 +1,21 @@
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 
 import { Logo } from "@/components/brand/logo";
 import { Picture, PreloadPicture } from "@/components/food/picture";
+import { EARLY } from "@/lib/early";
 import { hero } from "@/lib/food/photos";
 
 /** As wide as a 3:2 picture of the window's height. */
 const SIZES = "150vh";
 
 /** Log-in and sign-up: the form, and on wide screens the dish of the start page beside it. */
-export function AccountFrame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+export async function AccountFrame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,40vw)]">
+      {/* Browsers hide the nonce from scripts, so the two drawings never agree about it. */}
+      <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY }} />
       <main className="px-5 pt-6 pb-16 md:px-12 lg:pt-10">
         <div className="mx-auto max-w-[38rem]">
           <Logo />

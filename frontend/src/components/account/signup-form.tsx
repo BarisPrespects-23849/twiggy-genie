@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { AllergensField, BudgetField, CityField, DietField, TextField, validBudget } from "@/components/profile/fields";
-import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import type { Diet } from "@/lib/contracts/rest";
 import { enter, type Refused } from "@/lib/live/account";
+
+import { SubmitButton, useEarlySubmit } from "./submit";
 
 /** One page, because Genie can check no dish before it knows all of this. Nothing is chosen for the person. */
 export function SignupForm({ next, cities }: { next: string; cities: string[] }) {
@@ -18,22 +19,32 @@ export function SignupForm({ next, cities }: { next: string; cities: string[] })
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
   const wrong = refused?.fields ?? {};
+  const form = useEarlySubmit((el) => {
+    const given = new FormData(el);
+    setDiet(given.get("diet") as Diet | null);
+    setAllergens(given.getAll("allergen").map(String));
+    setBudget(String(given.get("budget")));
+    setCity(String(given.get("city") ?? ""));
+  });
   return (
     <form
+      ref={form}
       method="post"
-      className="mt-8 space-y-10"
+      suppressHydrationWarning // the mark of an early submit
+      className="group/form mt-8 space-y-10"
       onSubmit={async (e) => {
         e.preventDefault();
         if (busy || !diet || !validBudget(budget)) return;
-        const form = new FormData(e.currentTarget);
-        const text = (name: string) => String(form.get(name)).trim();
+        const given = new FormData(e.currentTarget);
+        const text = (name: string) => String(given.get(name)).trim();
+        const other = text("other_allergen").toLowerCase(); // typed, but "Add" was not pressed: it counts
         setBusy(true);
         const answer = await enter("signup", {
           email: text("email"),
-          password: String(form.get("password")),
+          password: String(given.get("password")),
           display_name: text("name"),
           diet,
-          allergens,
+          allergens: other && !allergens.includes(other) ? [...allergens, other] : allergens,
           default_budget: Number(budget),
           address: { label: text("label") || "Home", line1: text("line1"), city },
         });
@@ -72,9 +83,7 @@ export function SignupForm({ next, cities }: { next: string; cities: string[] })
         </div>
       </fieldset>
       <div>
-        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy || !validBudget(budget)}>
-          {busy ? "Creating your account" : "Create account"}
-        </Button>
+        <SubmitButton text="Create account" doing="Creating your account" busy={busy} disabled={!validBudget(budget)} />
         <p className="mt-5 text-soft">
           Already have one?{" "}
           <Link href="/login" className="hit inline-block py-1 text-ink underline decoration-edge underline-offset-4 hover:decoration-citrus">
