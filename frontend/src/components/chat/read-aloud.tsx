@@ -19,19 +19,19 @@ export function ReadAloud({ turn }: { turn: Turn }) {
   const reading = now === "reading";
   const Icon = reading ? Square : Volume2;
   return (
-    <div className="flex items-center gap-2 text-small">
+    <>
       <button
         type="button"
+        aria-label={reading ? "Stop reading" : "Listen to this reply"}
+        title={reading ? "Stop reading" : "Listen to this reply"}
         onClick={() => (reading ? voice.silence() : voice.read(turn.id, aloud(turn)))}
-        className="hit relative -my-1 flex h-7 items-center gap-2 text-faint transition-colors hover:text-ink"
+        className="-ml-2 grid size-11 shrink-0 place-items-center rounded-full text-faint transition-colors hover:bg-raised hover:text-ink"
       >
-        <Icon aria-hidden className={reading ? "size-3.5 fill-citrus text-citrus" : "size-4"} />
-        {reading ? "Stop" : "Listen"}
-        <span className="sr-only"> {reading ? "reading" : "to this reply"}</span>
+        <Icon aria-hidden className={reading ? "size-3.5 fill-citrus text-citrus" : "size-[18px]"} />
       </button>
-      <span role="status" className="text-saffron">
+      <span role="status" className="text-small text-saffron">
         {now === "mute" && "Your device has no voice for this."}
       </span>
-    </div>
+    </>
   );
 }

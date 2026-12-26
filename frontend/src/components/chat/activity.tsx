@@ -8,6 +8,8 @@ import { cn } from "@/lib/cn";
 import { inTheReply, meaning, noteText, noteTone, safetyNotes, toldInReply } from "@/lib/chat/notes";
 import type { ToolStep, TraceStep, Turn } from "@/lib/chat/reducer";
 
+import { ReadAloud } from "./read-aloud";
+
 const DID: Record<string, string> = {
   get_profile: "read your profile",
   search_restaurants: "searched restaurants",
@@ -132,6 +134,8 @@ export function Activity({ turn, latest = true, more = [] }: { turn: Turn; lates
                 <ChevronDown aria-hidden className={cn("size-[18px] shrink-0 transition-transform duration-200", open && "rotate-180")} />
               </button>
             )}
+            {/* In this line it takes no height: the choices below stay in view. */}
+            <ReadAloud turn={turn} />
           </div>
           {told}
         </div>

@@ -14,7 +14,6 @@ import type { DishCard, OrderTimeline } from "@/lib/contracts/chat";
 import { useChatActions } from "./actions";
 import { Activity } from "./activity";
 import { OptionSkeleton } from "./option-cards";
-import { ReadAloud } from "./read-aloud";
 import { Menu, Options, RestaurantNotes, Restaurants } from "./results";
 
 export interface TurnContext {
@@ -172,7 +171,6 @@ export const TurnView = memo(function TurnView({
       <div className={cn("mt-5 flex flex-col gap-3 short:mt-3 short:gap-2", live && latest && "[&>*]:animate-appear", !latest && "text-soft")}>
         {latest && activity}
         <Reply turn={turn} texts={texts.map((t) => t.text)} latest={latest} context={context} />
-        <ReadAloud turn={turn} />
         {searching && <OptionSkeleton />}
         {turn.blocks.map((block, i) => (
           <BlockView key={i} block={block} turn={turn} latest={latest} picked={picked} context={context} />
