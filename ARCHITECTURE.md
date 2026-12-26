@@ -1096,7 +1096,7 @@ message ─► safety, consent ─► go back to a list? ─► picks an option?
 - Words that name an option are recognised by patterns in English and Hinglish. A pick in quite different words needs the model, and if only the model saw it, Genie asks first.
 - Interest costs one more message than adding at once. We prefer that to a cart nobody asked for.
 - `agent.py` stays the largest file (3,689 lines). New behaviour went into modules of its own; splitting the rest is a separate job.
-- `from_dict` now ignores fields it doesn't know, so *later* versions can be rolled back to this one. The version live today can't open conversations saved by this one.
+- **Rolling back is safe.** Conversations are loaded with `from_record`, which has dropped unknown fields since the first version of the chat, so the version live today opens conversations saved by this one. It forgets what it doesn't know: the lists shown earlier and what they were for. Tested in both directions with real servers ([7A.3 report](evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). An earlier edition of this page said the opposite. What an older version could *not* handle is a new **value** in a field it knows, such as a new kind of open question: teach the reader first, and write it one version later.
 
 Measured results: [evals/results/2026-12-25-phase7a2-conversation.md](evals/results/2026-12-25-phase7a2-conversation.md).
 
