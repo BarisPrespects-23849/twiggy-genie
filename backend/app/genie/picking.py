@@ -184,7 +184,12 @@ class Picking:
                 return None
         elif c.that and not self._focus(conv) and len(about) == 1:
             c = changed(c, act="like", places=about, that=False)
-        elif not c.whole and not (acts or intent.intent == "unclear") and about != c.places:
+        elif (
+            not c.whole
+            and not (acts or intent.intent == "unclear")
+            and about != c.places
+            and (about or not c.places or c.act != "like")
+        ):  # a remark about an option in the person's own words goes on: Genie only asks
             return None
         return await self._choose(t, c, screen) if self._about_list(conv, c) else None
 
@@ -217,6 +222,9 @@ class Picking:
             pool = pair if c.pair else list(range(n))
             dishes = self._on_screen(conv, screen)
             known = pool and (c.by != "rating" or all(dishes[i].rating for i in pool))
+            if known and c.second:
+                first = suggest.winners([dishes[i] for i in pool], c.by)
+                pool = [x for k, x in enumerate(pool) if k not in first] or pool
             places = [pool[k] for k in suggest.winners([dishes[i] for i in pool], c.by)] if known else []
         elif c.pair:
             places = pair
@@ -265,7 +273,10 @@ class Picking:
         else:
             self._back_on_screen(conv)
         names = self._either_or(conv, [f"{o.index}) {o.name}" for o in among])
-        return await self._ask(t, first + self._say(conv, "which_option", names=names), "which_option")
+        question = self._say(conv, "which_option", names=names)
+        if question in (conv.last_question or ""):  # asked in the same words just before
+            question = self._say(conv, "which_option_again", names=names)
+        return await self._ask(t, first + question, "which_option")
 
     def _back_on_screen(self, conv: Conversation) -> None:
         """The list shown last can be picked from again."""

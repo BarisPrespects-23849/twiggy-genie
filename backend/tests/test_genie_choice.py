@@ -45,6 +45,81 @@ def test_the_winner_on_something(text: str, by: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "by"),
+    [("the one with the shortest wait please", "eta_minutes"), ("get me whichever takes the least time", "eta_minutes"),  # noqa: E501
+     ("jisme sabse kam time lage wo wala mangwa do", "eta_minutes"), ("the one that has the best rating, add it", "rating"),  # noqa: E501
+     ("jiski rating sabse zyada hai woh dedo", "rating"), ("highest rated one please", "rating"),
+     ("I'll have the one with the lowest price", "price"), ("sabse kam daam wala bhej do", "price")],
+)  # fmt: skip
+def test_the_winner_described(text: str, by: str) -> None:
+    c = choice.read(text, SHOWN)
+    assert c is not None and (c.act, c.by, c.second, c.whole) == ("take", by, False, True)
+
+
+@pytest.mark.parametrize("text", ["the middle one", "I'll take the one in the middle", "beech wala bhej do"])
+def test_the_middle_one(text: str) -> None:
+    c = choice.read(text, SHOWN)
+    assert c is not None and (c.act, c.places) == ("take", (1,))
+    assert choice.read(text, SHOWN[:2]) is None  # nothing is in the middle of two
+
+
+def test_a_description_that_only_sounds_like_a_choice() -> None:
+    c = choice.read("the second cheapest one please", SHOWN)
+    assert c is not None and (c.by, c.second, c.places) == ("price", True, ())
+    for text in (
+        "the middle one looks nice",
+        "wow, the second one is basically my childhood",
+        "the second tastes like summer holidays",
+    ):  # noqa: E501
+        c = choice.read(text, SHOWN)
+        assert c is not None and (c.act, c.places) == ("like", (1,)), text
+    for text in (
+        "which has the shortest wait?",
+        "not the middle one",
+        "I hate the middle one",
+        "is the middle one spicy?",
+        "shortest wait",
+    ):  # noqa: E501
+        assert choice.read(text, SHOWN) is None, text
+
+
+@pytest.mark.parametrize(
+    ("text", "about"),
+    [("what's the catch with the second one?", (1,)), ("what am I giving up if I take that?", ()),
+     ("isme kami kya hai?", ()), ("any downside to the middle one?", (1,))],
+)  # fmt: skip
+def test_a_question_about_what_speaks_against_it(text: str, about: tuple[int, ...]) -> None:
+    f = fu.read(text, 3)
+    assert f is not None and (f.kind, f.about) == ("catch", about)
+    assert not fu.catch("I give up") and choice.read(text, SHOWN) is None
+
+
+def dish(name: str, price: int, eta: int, rating: float) -> suggest.Dish:
+    return suggest.Dish(name, name, price, eta, 1, rating, "North Indian", name, 4.0)
+
+
+def test_a_meal_is_not_a_side_dish() -> None:
+    rice, dal, biryani = (
+        dish("Jeera Rice", 90, 20, 4.9), dish("Dal Makhani", 250, 40, 4.4), dish("Veg Biryani", 260, 45, 4.5),
+    )  # fmt: skip
+    assert suggest.choose([rice, dal, biryani], ["filling"])[-1] is rice
+    assert suggest.choose([rice, dal, biryani])[0] is rice
+    assert suggest.pick([rice, dal, biryani]) == 0 and suggest.pick([rice, dal, biryani], ["filling"]) != 0
+    assert suggest.pick([rice], ["filling"]) == 0
+
+
+def test_what_another_option_does_better() -> None:
+    some = [dish("A", 300, 50, 4.6), dish("B", 180, 45, 4.5), dish("C", 290, 25, 4.0)]
+    assert suggest.ahead(some, 0) == [("eta_minutes", 2), ("price", 1)]
+    assert suggest.ahead(some, 0, clearly=True) == [("eta_minutes", 2), ("price", 1)]
+    near = [dish("A", 300, 50, 4.6), dish("B", 290, 45, 4.5)]
+    assert suggest.ahead(near, 0, clearly=True) == [] and len(suggest.ahead(near, 0)) == 2
+    assert (
+        suggest.ahead([dish("A", 100, 0, 0), dish("B", 100, 0, 0)], 0) == []
+    )  # nothing recorded, nothing said  # noqa: E501
+
+
+@pytest.mark.parametrize(
     "text", ["number 2 sounds lovely", "teesra accha lag raha hai", "the dosa looks yummy"]
 )
 def test_praise_chooses_nothing(text: str) -> None:

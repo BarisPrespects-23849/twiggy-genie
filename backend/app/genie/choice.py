@@ -19,9 +19,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from app.genie import counting, stance
 from app.genie import followups as fu
 from app.genie import reading as rd
-from app.genie import stance
 from app.genie.evidence import own_words
 from app.genie.fastpath import normalise
 from app.genie.references import base_name, dish_key
@@ -36,6 +36,7 @@ class Choice:
     by: fu.Aspect | None = None  # "the cheapest one": the option that wins on this
     pair: bool = False  # "of the two": between the options compared last
     that: bool = False  # "that one": whichever was talked about last
+    second: bool = False  # "the second cheapest": next after the one that wins
     count: int | None = None
     named: bool = False  # by its dish name
     explicit: bool = False  # "option 2", "number 2": can only be a place in a list
@@ -58,6 +59,7 @@ _PLACE = {
 # "Whichever is the cheapest" is no question, and "no need to confirm" turns no option down (nor does it
 # confirm anything: app/genie/consent.py).
 _WHICHEVER = re.compile(r"\b(?:whichever|whatever)(?: (?:one|dish|option))?(?: (?:is|are|has))?(?: the)?\b")
+_THE_ONE = re.compile(r"\b(one|option|dish) which\b")
 _UNASKED = re.compile(
     r"\b(?:(?:there's |there is )?no need (?:to|for)|don't|dont|do not|without|skip(?: the)?|bina) "
     r"(?:ask\w*|confirm\w*|check\w*|pooch\w*|puch\w*)(?: (?:me|again|it|first|anything|ke|kiye))*\b|"
@@ -109,7 +111,10 @@ _BETTER: dict[fu.Aspect, str] = {
     "spicy": r"(?:spicier|hotter|zyada (?:teekh|tikh)\w*)",
     "rating": r"(?:better|higher)[- ]rated",
 }
+_WINNER = {key: rf"(?:{fu.TOP[key]}|{rx})" if key in fu.TOP else rx for key, rx in _WINNER.items()}
 _ONE = r"(?:one|option|dish|wal[aei]|ho\w*)"
+# "The one with the shortest wait", "whichever has ...", "jiski rating sabse zyada hai".
+_WITH = r"(?:(?:the )?(?:(?:one|option|dish) )?(?:with|having|that(?:'s| is| has| was)?|has|is|jis(?:me(?:in)?|k[aei]|se)?) )?"
 _IT = re.compile(
     r"\b(?:(?:that|this) (?:one|dish)|that|this|it|those|these|them|(?:wah|woh|wh|yah|yeh)i(?: wal[aei])?|"
     r"(?:woh|wo|yeh|ye) wal[aei]|us(?:ko|e|i)|is(?:ko|e|i)|the same(?: one)?)\b"
@@ -140,7 +145,7 @@ _ASIDE = re.compile(
     r"asap|quickly|fast|jaldi|right away)\b"
 )
 _AGAINST = re.compile(  # "looks too oily", "the first is boring": nobody wants to be asked whether to add that
-    r"\btoo (?!$)\w+|\b(?:boring|bland|awful|gross|bad|meh|dull|disgusting|bekaa?r|bakwas|worse|worst|nah)\b"
+    r"\btoo (?!$)\w+|\b(?:hate|dislike|can't stand|boring|bland|awful|gross|bad|meh|dull|disgusting|bekaa?r|bakwas|worse|worst|nah)\b"
 )
 _INSTEAD = re.compile(
     r"\b(?:instead(?: of (?:that|it|this))?|(?:(?<='d )|(?<=would ))rather(?: have| take| get| go (?:for|with))?|"
@@ -150,12 +155,18 @@ _INSTEAD = re.compile(
 _LOOKING = re.compile(
     r"\b(?:show\w*|see|dikh\w*|bata\w*|tell|compare|difference|more about|about|options|others?|else|alag|similar|like)\b"
 )
+_REMINDS = re.compile(
+    r"\b(?:smell|taste|feel|look|sound|seem)(?:s|ed)? (?:\w+ )?like\b"
+)  # says what it is like
 _ASKS = re.compile(
     r"\b(?:what|what's|which|why|how|when|where|who|is|are|does|do you|did|kya|kaun\w*|kon\w*|kyun?|kyon|kitn\w*|kais\w*|kab)\b"
 )
 
 
-_TOLD = re.compile(r"\b(?:my|our) (?:\w+ ){1,3}?(?:is|are)\b")  # "my card is saved": told, not asked
+# "My card is saved", "the second one is my childhood": told, not asked.
+_TOLD = re.compile(
+    rf"\b(?:my|our) (?:\w+ ){{1,3}}?(?:is|are)\b|\b(?:the {_NTH}|{_NTH} (?:one|option|dish)|middle one|{_LISTED} \d|(?:that|this) one) (?:is|are)\b"
+)
 
 
 def _words(text: str) -> frozenset[str]:
@@ -187,7 +198,8 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
     if _AGAINST.search(t):
         return None
     plain = _UNASKED.sub(" ", t)
-    unasked, t = plain != t, _WHICHEVER.sub("the", plain)
+    unasked, t = plain != t, _WHICHEVER.sub("the", _THE_ONE.sub(r"\1 that", plain))
+    second, t = fu.second_best(t)
     instead = bool(_INSTEAD.search(t))
     if not instead and fu.excepts(t):  # "anything but the first one", "not the second"
         return None
@@ -222,10 +234,12 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
     pair_m = _PAIR.search(rest)
     for key, rx in {**_WINNER, **(_BETTER if pair_m or _AMONG.search(rest) else {})}.items():
         for found in (rx, _WINNER[key]):
-            m = re.search(rf"\b(?:the |jo )?{found}(?: {_ONE})?\b", rest)
+            m = re.search(rf"\b{_WITH}(?:the |jo )?{found}(?: {_ONE})?\b", rest)
             if m:
                 definite = (
-                    m.group(0).startswith(("the ", "jo ")) or re.search(rf" {_ONE}$", m.group(0)) or pair_m
+                    re.match(r"(?:the|jo|one|option|dish|that|jis\w*)\b", m.group(0))
+                    or re.search(rf" {_ONE}$", m.group(0))
+                    or pair_m
                 )
                 if not definite and not _TAKING.search(rest):
                     return None  # "cheapest", "sabse sasta": they may want to see it
@@ -235,6 +249,10 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             break
     if pair_m:
         pair, rest = True, _PAIR.sub(" ", rest)
+    if by is None and fu.MIDDLE.search(rest):
+        if n < 3 or n % 2 == 0:
+            return None  # nothing is in the middle
+        places, rest = [n // 2], fu.MIDDLE.sub(" ", rest)
     for rx, how in _POINTS:
         for m in list(rx.finditer(rest)):
             if how == "span":
@@ -273,7 +291,10 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             words = {w for i in hits for w in dish_key(base_name(names[i]))}
             rest = " ".join(w for w in rest.split() if not set(dish_key(w)) & words)
             if count is None:
-                count = next((q for i in hits[:1] if (q := rd.quantity_for(raw, base_name(names[i])))), None)
+                said_n = counting.read(raw, base_name(names[hits[0]]))
+                if said_n.per_head:
+                    return None  # "a dosa each": how many people is asked first
+                count = said_n.n
                 rest = re.sub(rf"^\s*{_N}\b", " ", rest) if count else rest
     bare_digits = False
     if not places and by is None and not pair:
@@ -288,12 +309,14 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
             that = bare = True
         else:
             return None
+    if second and by is None:  # second best at something Genie doesn't compare
+        return None
     if any(not 0 <= i < n for i in places):
         return None
     likes = bool(_LIKING.search(rest))
     rest = _LIKING.sub(" ", rest)
     takes = bool(_TAKING.search(rest))
-    if _LOOKING.search(rest):
+    if _LOOKING.search(_REMINDS.sub(" ", rest)):
         return None
     unsettled = unsettled or likes and not asks
     left = [w for w in _INSTEAD.sub(" ", _AMONG.sub(" ", _TAKING.sub(" ", rest))).split() if w not in _SMALL]
@@ -317,6 +340,7 @@ def read(text: str, names: Sequence[str]) -> Choice | None:
         by,
         pair,
         that,
+        second and by is not None,
         count,
         named,
         listed,

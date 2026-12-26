@@ -75,6 +75,8 @@ class Talk:
                 return await self._compare(t, f.about, f.on)
             if f is not None and f.kind == "explain":
                 return await self._explain(t, f.about)
+            if f is not None and f.kind == "catch":
+                return await self._catch(t, f.about)
             if f is not None and f.kind == "better":
                 return await self._refine_options(t, ("better",))
             if f is not None:
@@ -95,6 +97,8 @@ class Talk:
         n = len(conv.options) if conv.phase == "choosing" else 0
         about = fu.options_named(t.said, n) or tuple(i - 1 for i in intent.about_options if 1 <= i <= n)
         follow, wishes = intent.follow_up, self._wishes(t, intent)
+        if n and not intent.items and fu.catch(t.said) and (follow or kind in ("question", "unclear")):
+            return await self._catch(t, about)
         if n and not intent.items and follow == "compare":
             return await self._compare(t, about, fu.aspect(t.said))
         if n and not intent.items and follow == "explain":
@@ -605,7 +609,7 @@ class Talk:
             Option(i, d.id, d.name, d.price, d.place, d.where, d.eta or None, d.spice)
             for i, d in enumerate(picked, 1)
         ])  # fmt: skip
-        best = self._best_of(picked)
+        best = suggest.pick(picked, wishes)
         why = "" if over or len(picked) < 2 else self._recommend(conv, picked, best, wishes)
         own = {*fu.wishes(t.said), *(look.get("own") or [])}
         basis = next((w for w in wishes if w in suggest.BY_KITCHEN and w not in told), "")
@@ -626,17 +630,30 @@ class Talk:
         mine = "" if over else self._why_these(t, picked, wishes)
         return f"{lead}: {lines}.{self._basis(conv, basis)}{aside}{mine}{over}{why}{self._say(conv, ask)}"
 
-    @staticmethod
-    def _best_of(dishes: Sequence[Dish]) -> int:
-        return (
-            suggest.balance(dishes) if all(d.rating for d in dishes) else suggest.winners(dishes, "price")[0]
-        )
-
     def _recommend(  # type: ignore[misc]
         self: "Genie", conv: Conversation, dishes: Sequence[Dish], i: int, wishes: Sequence[str]
     ) -> str:
-        """ "I'd go for 2: the best rated of these (4.6)"."""
-        return self._say(conv, "pick", i=i + 1, why=self._reason(conv, dishes, i, wishes))
+        """ "I'd go for 2: the best rated of these (4.6). It takes 25 min longer than number 1"."""
+        said = self._say(conv, "pick", i=i + 1, why=self._reason(conv, dishes, i, wishes))
+        cost = suggest.ahead(dishes, i, clearly=True)[:1]
+        return said + "".join(self._other(conv, dishes, i, on, k, k + 1, "but") for on, k in cost)
+
+    def _other(  # type: ignore[misc]
+        self: "Genie",
+        conv: Conversation,
+        dishes: Sequence[Dish],
+        i: int,
+        on: str,
+        k: int,
+        number: int,
+        key: str,
+    ) -> str:
+        """What option `k` does better than `i`, as the menu records it."""
+        d, x = dishes[i], dishes[k]
+        n = {"rating": x.rating, "price": rupees(x.price), "eta_minutes": x.eta}[on]
+        return self._say(
+            conv, f"{key}_{on}", i=number, n=n, less=d.eta - x.eta, price=rupees(x.price), rating=x.rating
+        )
 
     def _reason(
         self: "Genie", conv: Conversation, dishes: Sequence[Dish], i: int, wishes: Sequence[str] = ()
@@ -784,7 +801,12 @@ class Talk:
             won(i)
             cheapest = self._say(conv, "cmp_price", i=idx[i] + 1, name=some[i].name, n=rupees(some[i].price))
             return instead + cheapest
-        i = suggest.balance(some, time=on != "value")
+        value = on == "value"
+        i = (
+            suggest.balance(some, time=False)
+            if value
+            else suggest.pick(some, conv.looking.get("wishes") or [])
+        )
         won(i)
         d, reply = some[i], instead
         if len(about) > 1:
@@ -795,22 +817,38 @@ class Talk:
             )
         else:
             reply += self._say(conv, "cmp_pick", i=idx[i] + 1, name=d.name, why=self._reason(conv, some, i))
-        if len(about) < 2:  # what speaks for another one
-            for key in ("rating", "price") if on == "value" else ("rating", "price", "eta_minutes"):
-                best = suggest.winners(some, key)
-                if i not in best:
-                    x = some[best[0]]
-                    n = {"rating": x.rating, "price": rupees(x.price), "eta_minutes": x.eta}[key]
-                    reply += self._say(
-                        conv,
-                        f"cmp_other_{key}",
-                        i=idx[best[0]] + 1,
-                        n=n,
-                        price=rupees(x.price),
-                        rating=x.rating,
-                    )
-                    break
+        for key, k in suggest.ahead(some, i)[:2]:  # what speaks for another one
+            if on != "value" or key != "eta_minutes":
+                reply += self._other(conv, some, i, key, k, idx[k] + 1, "cmp_other")
         return reply + self._say(conv, "say_number", i=idx[i] + 1)
+
+    async def _catch(self: "Genie", t: "_Turn", about: tuple[int, ...]) -> str:  # type: ignore[misc]
+        """What speaks against an option: everything another one does better, and nothing the menu doesn't say."""  # noqa: E501
+        conv = t.conv
+        dishes, focus = self._on_screen(conv), self._focus(conv)
+        on = fu.aspect(t.said)
+        if not about and on and on != "value":  # "the catch with the cheapest one"
+            about = tuple(suggest.winners(dishes, on)[:1])
+        i = next(
+            iter((*about[:1], *focus[:1], *([conv.looking["pick"]] if "pick" in conv.looking else []))), None
+        )
+        if i is None or not 0 <= i < len(dishes):
+            i = suggest.pick(dishes)
+        self._decide(t, "answer", "catch")
+        await self._show(t, conv.options, same=True)
+        self._talked_about(conv, i)
+        d = dishes[i]
+        name = {"i": i + 1, "name": d.name}
+        found = suggest.ahead(dishes, i)
+        if len(dishes) < 2:
+            return self._say(conv, "catch_alone") + self._line(conv, i + 1, d)
+        if not found:
+            return self._say(conv, "catch_none", **name) + self._say(conv, "say_number", i=i + 1)
+        said = self._say(conv, "catch", **name) + "".join(
+            self._other(conv, dishes, i, on, k, k + 1, "cmp_other") for on, k in found
+        )
+        good = suggest.strengths(dishes, i)
+        return said + (self._say(conv, "catch_still", why=self._reason(conv, dishes, i)) if good else "")
 
     def _line(self: "Genie", conv: Conversation, i: int, d: Dish) -> str:  # type: ignore[misc]
         return self._say(

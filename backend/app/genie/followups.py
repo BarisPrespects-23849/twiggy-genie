@@ -15,7 +15,7 @@ from app.genie.earlier import goes_back as goes_back  # the lists shown before
 from app.genie.evidence import own_words
 from app.genie.fastpath import normalise
 
-Kind = Literal["more", "different", "explain", "compare", "better"]
+Kind = Literal["more", "different", "explain", "compare", "better", "catch"]
 Aspect = Literal["price", "eta_minutes", "rating", "mild", "spicy", "value"]
 
 # ---------------------------------------------------------------- wishes
@@ -130,18 +130,48 @@ _WHICH = re.compile(
     r"\b(?:which(?: one)?|what's the|whats the|what is the|kaun ?s[aei]|kon ?s[aei]|compare|difference|diff|versus|vs|"
     r"better than|isme(?:in)? se|inme(?:in)? se)\b"
 )
+# The best on something the list shows, said with a noun: "the shortest wait", "sabse kam time lage", "rating
+# sabse zyada". Read alike in a choice (app/genie/choice.py) and in a question.
+_TIME = (
+    r"(?:(?:wait|waiting|delivery|travel|cooking)(?: times?| period)?|eta|time|samay|intezaa?r|der|minutes)"
+)
+_MOST = r"(?:zyada|jyada|high|achh?i|acch?i|badhiya|unch[ai]|oonch[ai]|best)"
+TOP: dict[Aspect, str] = {
+    "rating": rf"(?:best|highest|top)[- ](?:rated|ratings?|stars?)|most stars|rat(?:ed|es) (?:the )?(?:best|highest)|"
+              rf"sabse {_MOST} (?:rating|stars?)|rating (?:sabse {_MOST}|(?:is )?(?:the )?(?:best|highest))",
+    "price": r"lowest[- ](?:priced?|cost)|costs? (?:me )?(?:the )?least|sabse kam (?:daam|price|paise|mein|me|ka)|"
+             r"(?:daam|price) (?:sabse kam|(?:is )?(?:the )?lowest)",
+    "eta_minutes": rf"(?:shortest|least|lowest|smallest|minimum) {_TIME}|(?:takes?|waits?) (?:the )?(?:least|shortest)(?: {_TIME})?|"
+                   rf"sabse kam {_TIME}(?: (?:lag\w*|le\w*|mein|me))*|{_TIME} (?:sabse kam(?: (?:lag\w*|hai))?|(?:is )?(?:the )?(?:shortest|lowest))|"
+                   r"earliest|(?:(?:gets?|comes?|arrives?|is) )?(?:at|to|reach\w*) my door (?:first|soonest|fastest)",
+}  # fmt: skip
+_RANKED = re.compile(
+    r"\b(?:second|2nd|next|d[ou]+sr[aei]) (?=(?:most |least |best|high|low|cheap|fast|quick|short|sabse))"
+)
+MIDDLE = re.compile(r"\b(?:the )?(?:middle|centre|center)(?![- ](?:priced?|range|eastern))(?: (?:one|option|dish))?\b|"
+                    r"\b(?:one )?in (?:the )?(?:middle|centre|center)\b|\bbeech (?:wal[aei]|ka|ki)\b")  # fmt: skip
 _ASPECTS: dict[Aspect, re.Pattern[str]] = {
     "value": re.compile(r"\b(?:worth(?: it| the (?:money|price))?|(?:best |better )?(?:value|deal)(?: for money)?|"
                         r"paisa vasool|bang for (?:the|my) buck)\b"),
-    "rating": re.compile(r"\b(?:(?:best|highest|top|better)[- ]?rat(?:ed|ing)|rating|(?:sabse )?(?:acch?i|zyada) rating)\b"),
-    "price": re.compile(r"\b(?:cheap(?:er|est)?|least expensive|lowest price|costs? (?:the )?(?:less|least)|"
+    "rating": re.compile(rf"\b(?:{TOP['rating']}|(?:best|highest|top|better)[- ]?rat(?:ed|ing)|rating|(?:sabse )?(?:acch?i|zyada) rating)\b"),
+    "price": re.compile(rf"\b(?:{TOP['price']}|cheap(?:er|est)?|least expensive|lowest price|costs? (?:the )?(?:less|least)|"
                         r"(?:sabse )?sast[aei]|(?:sabse )?kam (?:daam|price|paise))\b"),
-    "eta_minutes": re.compile(r"\b(?:fast(?:er|est)?|quick(?:er|est)?|soon(?:er|est)?|earl(?:y|ier|iest)|"
+    "eta_minutes": re.compile(rf"\b(?:{TOP['eta_minutes']}|fast(?:er|est)?|quick(?:er|est)?|soon(?:er|est)?|earl(?:y|ier|iest)|"
                               r"(?:arriv\w*|reach\w*|com(?:e|es|ing)|deliver\w*|gets?) (?:here |to me |me )?(?:the )?(?:first|soonest|fastest)|"
                               r"(?:sabse )?(?:jaldi|pehle)(?: (?:aa\w+|mil\w+|pahunch\w+|deliver\w*))?)\b"),
     "mild": re.compile(r"\b(?:mild(?:er|est)?|(?:less|least) (?:spicy|hot)|(?:sabse )?kam (?:teekh|tikh)\w*)\b"),
     "spicy": re.compile(r"\b(?:spic(?:y|ier|iest)|hott?(?:er|est)?|most spicy|(?:sabse )?(?:zyada )?(?:teekh|tikh)\w*)\b"),
 }  # fmt: skip
+# "What's the catch?", "what am I giving up?": what speaks against one option.
+_CATCH = re.compile(
+    r"\b(?:(?:the )?(?:catch|down ?sides?|draw ?backs?|trade[- ]?offs?|weak(?:est)? (?:spots?|points?|sides?)|cons|minus points?|"
+    r"disadvantages?)|giv(?:e|ing) up|(?:am i|do i|would i|i'd be|i'm) (?:los\w+|miss\w*|sacrific\w*)|"
+    r"(?:kya )?(?:miss|lose) kar\w*|kam[iz]o?ri|kami|nuks[aou]*n|ghaat[ae]|gadbad)\b"
+)
+_CATCHING = _set("""
+    if with by what's whats what kya konsi koi any main mai mein raha rahi hoon hun loon lun lu loonga lungi lunga lene se isme
+    usme iska uska iski uski go going choose choosing agar if choose pick picking take taking order ordering there's instead over compared
+""")
 _BEST = re.compile(r"\b(?:best|better|(?:sabse )?(?:acch?a|acch?i|badhiya))\b")
 _CHOOSING = _set("""
     pick picked choose chose chosen recommend recommended recommending suggest suggested select selected order take
@@ -181,8 +211,8 @@ def options_named(text: str, count: int) -> tuple[int, ...]:
         t,
     ):
         t = re.sub(r"\bfirst\b", " ", t)  # "which arrives first" names no option
-    found: list[int] = []
-    for w in re.findall(r"[a-z0-9]+", t):
+    found: list[int] = [count // 2] if count % 2 and count > 2 and MIDDLE.search(t) else []
+    for w in re.findall(r"[a-z0-9]+", _RANKED.sub(" ", t)):
         n = _ORDINALS.get(w)
         i = count - 1 if n == -1 else (n or 0) - 1
         if n is not None and 0 <= i < count and i not in found:
@@ -202,11 +232,15 @@ def read(text: str, count: int) -> FollowUp | None:
     if not t or count <= 0 or re.search(r"\d{2,}|₹", t):
         return None
     about = options_named(t, count)
+    if about and MIDDLE.search(t):
+        t = MIDDLE.sub(" ", t)
     places = frozenset(w for w in re.findall(r"[a-z0-9]+", t) if w in _ORDINALS)
     if _WHY.search(t):
         if not leftover(t, [_WHY], _CHOOSING | places):
             return FollowUp("explain", about)
         return None
+    if catch(text) and not leftover(t, [_CATCH, *_ASPECTS.values()], _CATCHING | _CHOOSING | places):
+        return FollowUp("catch", about)
     if _DIFFERENT.search(t) and not leftover(t, [_DIFFERENT, _MORE], _ROUNDING):
         return None if about else FollowUp("different")
     if not about and _BETTER.search(t) and not leftover(t, [_BETTER], _CHOOSING):
@@ -229,6 +263,10 @@ _BETTER = re.compile(
     r"\b(?:(?:any ?thing|something|kuch|koi|any(?: options?)?) (?:else )?(?:better|(?:zyada|aur) (?:acch?a|badhiya))|"
     r"[iu](?:n|s)?se (?:better|behtar|(?:zyada |aur )?(?:acch?a|badhiya))|(?:better|higher)[- ]rat(?:ed|ings?))\b"
 )
+
+
+def catch(text: str) -> bool:
+    return asks(text) and bool(_CATCH.search(normalise(own_words(text))))
 
 
 def better(text: str) -> bool:
@@ -321,6 +359,11 @@ def rejects(text: str) -> bool:
 _EXCEPT = re.compile(
     r"\b(?:but|except|besides|other than|apart from|instead of|rather than|(?:ke )?(?:alawa|siva))\b"
 )
+
+
+def second_best(text: str) -> tuple[bool, str]:
+    """ "The second cheapest" is not the cheapest, and not option two. Also the text without that word."""
+    return bool(_RANKED.search(text)), _RANKED.sub(" ", text)
 
 
 def excepts(text: str) -> bool:

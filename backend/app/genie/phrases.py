@@ -81,6 +81,9 @@ PHRASES: dict[str, tuple[str, str]] = {
     "lead_beyond": ("Looking beyond {left} for {what}", "{left} ke alawa, {what}"),
     # ---- the recommendation and its reason
     "pick": (" I'd go for number {i}: {why}.", " Mera suggestion number {i}: {why}."),
+    "but_rating": (" Number {i} is rated higher, though ({n}).", " Par number {i} ki rating zyada hai ({n})."),
+    "but_price": (" Number {i} costs less, though (₹{n}).", " Par number {i} sasta hai (₹{n})."),
+    "but_eta_minutes": (" Number {i} would be here {less} min sooner, though.", " Par number {i} {less} min pehle aa jayega."),
     "why_rating": ("the best rated of these ({n})", "inme sabse achhi rating ({n})"),
     "why_price": ("the cheapest", "sabse sasta"),
     "why_eta_minutes": ("the first to arrive (about {n} min)", "sabse pehle aane wala (lagbhag {n} min)"),
@@ -154,6 +157,10 @@ PHRASES: dict[str, tuple[str, str]] = {
     ),
     "swap_choice_other": ("In place of your {name}: {lines}. Which one?", "{name} ki jagah: {lines}. Kaunsa?"),
     # ---- choosing from a list
+    "which_option_again": (
+        "I still need to know which one: {names}. A number is enough, or say 'none of them'.",
+        "Bas yeh batao kaunsa: {names}. Sirf number bolo, ya 'inme se koi nahi'.",
+    ),
     "which_option": ("Which one shall I add: {names}?", "Kaunsa add karun: {names}?"),
     "nothing_waiting": ("There's nothing waiting for a yes yet. ", "Abhi kisi haan ka intezaar nahi hai. "),
     "shall_i_add": ("Shall I add {what} from {where} (₹{price}) to your cart?", "{where} se {what} (₹{price}) cart mein daal doon?"),
@@ -228,7 +235,14 @@ PHRASES: dict[str, tuple[str, str]] = {
     ),
     "cmp_other_rating": (" Option {i} is rated higher ({n}), for ₹{price}.", " Option {i} ki rating zyada hai ({n}), ₹{price} mein."),
     "cmp_other_price": (" Option {i} costs less (₹{n}), rated {rating}.", " Option {i} sasta hai (₹{n}), rating {rating}."),
-    "cmp_other_eta_minutes": (" Option {i} gets here sooner (about {n} min).", " Option {i} jaldi aayega (lagbhag {n} min)."),
+    "cmp_other_eta_minutes": (" Option {i} gets here {less} min sooner (about {n} min).", " Option {i} {less} min pehle aayega (lagbhag {n} min)."),
+    "catch": ("With option {i}, {name}, you give up this:", "Option {i}, {name}, mein yeh kami hai:"),
+    "catch_none": (
+        "None that the menu shows: nothing here is cheaper, faster or rated higher than option {i}, {name}.",
+        "Menu ke hisaab se koi nahi: option {i}, {name}, se sasta, jaldi ya behtar rating wala yahan kuch nahi.",
+    ),
+    "catch_alone": ("There is nothing here to compare it with. ", "Compare karne ke liye yahan aur kuch nahi hai. "),
+    "catch_still": (" What speaks for it: it's {why}.", " Iske haq mein: yeh {why} hai."),
     "cmp_line": (
         "{i}) {name}: ₹{price}, rated {rating}, spice {spice} out of 5, about {eta} min.",
         "{i}) {name}: ₹{price}, rating {rating}, teekhapan 5 mein se {spice}, lagbhag {eta} min.",

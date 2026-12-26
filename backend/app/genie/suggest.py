@@ -84,6 +84,21 @@ def food_of(kitchen: str) -> str:
     return _CALLED.get(kitchen, f"{kitchen} food")
 
 
+# Dishes people order beside a meal or between meals, by what they are called. Only their order in a
+# suggestion depends on it, and nothing is said about the size of a portion: no menu records one.
+_ON_THE_SIDE = re.compile(
+    r"^(?:(?:plain|steamed|boiled|white|jeera|cumin) )?rice$|\b(?:raita|papad|pickle|achaar|chutney|curd|dahi|lassi|chaas|"  # noqa: E501
+    r"buttermilk|juice|tea|chai|coffee|soda|shake|salad|soup|chikki|vada|samosa|pakora|bhajiya|cutlet|puri|chaat|naan|roti|"
+    r"kulcha|bread|fries)s?\b",
+    re.IGNORECASE,
+)
+MEALS = frozenset({"filling", "comfort"})  # wishes for a meal
+
+
+def on_the_side(name: str) -> bool:
+    return bool(_ON_THE_SIDE.search(base_name(name)))
+
+
 SORT = {"cheap": "cheapest", "quick": "fastest", "top_rated": "top_rated", "hidden_gem": "top_rated"}
 BY_KITCHEN = frozenset({"light", "filling", "comfort", "healthy"})  # wishes no menu records
 
@@ -128,6 +143,8 @@ def choose(
         pool.sort(key=lambda d: (-(d.rating - d.place_rating) if d.rating >= 4 else 9, -d.rating, d.price))
     if "sweet" not in wishes:  # asked for a meal or for nothing in particular: dessert is the last idea
         pool.sort(key=lambda d: d.kitchen == "Desserts")
+    if MEALS & set(wishes) and not named:  # somebody very hungry is not helped by a bowl of plain rice
+        pool.sort(key=lambda d: on_the_side(d.name))
     ranked = any(w in SORT for w in wishes)  # "the cheapest": then the order counts more than variety
     rules: list[Callable[[Dish, list[Dish]], bool]] = [
         lambda d, out: all(d.kind != x.kind and d.kitchen != x.kitchen and d.place != x.place for x in out),
@@ -162,6 +179,33 @@ def balance(dishes: Sequence[Dish], *, time: bool = True) -> int:
         by.append(lambda d: d.eta)
     behind = [sum(v(x) < v(d) for v in by for x in dishes) for d in dishes]
     return min(range(len(dishes)), key=lambda i: (behind[i], -dishes[i].rating, dishes[i].price, i))
+
+
+def pick(dishes: Sequence[Dish], wishes: Sequence[str] = ()) -> int:
+    """The one Genie would take: the best all-rounder, for a meal among the dishes that are one."""
+    idx = list(range(len(dishes)))
+    if MEALS & set(wishes):
+        idx = [i for i in idx if not on_the_side(dishes[i].name)] or idx
+    some = [dishes[i] for i in idx]
+    return idx[balance(some) if all(d.rating for d in dishes) else winners(some, "price")[0]]
+
+
+def ahead(dishes: Sequence[Dish], i: int, *, clearly: bool = False) -> list[tuple[str, int]]:
+    """What another option does better than `i`: ("eta_minutes", 2) means that option 2 is the fastest. Biggest
+    difference first. `clearly`: only differences worth a sentence of their own: a quarter of an hour, a third
+    and ₹80 of the price, 0.4 of the rating."""  # noqa: E501
+    d, found = dishes[i], []
+    gap: dict[str, Callable[[Dish], float]] = {
+        "rating": lambda x: (x.rating - d.rating) / 0.4 if x.rating and d.rating else 0,
+        "price": lambda x: min((d.price - x.price) / 80, (d.price - x.price) / max(d.price, 1) / 0.3),
+        "eta_minutes": lambda x: (d.eta - x.eta) / 15 if x.eta and d.eta else 0,
+    }
+    for on, by in gap.items():
+        k = winners(dishes, on)[0]
+        size = round(by(dishes[k]), 6)
+        if size >= 1 or (size > 0 and not clearly):
+            found.append((size, on, k))
+    return [(on, k) for size, on, k in sorted(found, key=lambda x: -x[0])]
 
 
 def strengths(dishes: Sequence[Dish], i: int) -> list[str]:
