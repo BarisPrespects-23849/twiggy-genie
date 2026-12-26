@@ -354,7 +354,7 @@ async def test_an_outage_never_claims_an_empty_cart_is_saved(server: SimpleNames
     genie, _ = genie_with(Brain({"hello there friend": down, good: I(items=[{"dish": "masala dosa"}])}))
     async with Chat(server, genie, token_for(server)) as chat:
         r = await chat.say("hello there friend")
-        assert "model is unavailable" in r.reply and "again" in r.reply
+        assert "the AI I use isn't answering" in r.reply and "again" in r.reply
         assert "cart" not in r.reply and "option" not in r.reply
         await chat.say(good)
         r = await chat.say("hello there friend")

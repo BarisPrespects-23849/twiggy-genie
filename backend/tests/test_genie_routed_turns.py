@@ -194,7 +194,7 @@ async def test_all_providers_down_keeps_everything_and_simple_steps_work(server:
     async with Chat(server, genie, token_for(server)) as chat:
         await chat.say(DOSA)
         r = await chat.say(VADA)
-        assert "model is unavailable" in r.reply and tools(r) == []
+        assert "the AI I use isn't answering" in r.reply and tools(r) == []
         assert [i["quantity"] for i in (await chat.tool("view_cart"))["items"]] == [1]
         assert tools(await chat.say("yes")) == []  # the vada was not understood: don't order without it
         assert tools(await chat.say("make it two")) == ["update_cart_item", "preview_order"]
@@ -210,7 +210,9 @@ async def test_the_reading_never_outlasts_its_limit(server: SimpleNamespace) -> 
         t0 = time.perf_counter()
         r = await chat.say(DOSA)
         took = time.perf_counter() - t0
-        assert 1.4 < took < 2.0 and "model is unavailable" in r.reply and "add_to_cart" not in tools(r)
+        assert (
+            1.4 < took < 2.0 and "the AI I use isn't answering" in r.reply and "add_to_cart" not in tools(r)
+        )
         assert len(models.lite.bodies) == len(models.oss.bodies) == 1 and models.old.bodies == []
 
 

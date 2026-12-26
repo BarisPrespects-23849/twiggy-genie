@@ -722,7 +722,7 @@ async def test_both_models_down_degrades_but_deterministic_turns_work(server: Si
         await chat.say(good)
         cart_before = await chat.tool("view_cart")
         r = await chat.say("and a gulab jamun")
-        assert "language model is unavailable" in r.reply and len(events(r, "error")) == 2
+        assert "Today's AI limit is used up" in r.reply and len(events(r, "error")) == 2
         assert (await chat.tool("view_cart"))["items"] == cart_before["items"]
         assert chat.conv.phase == "awaiting_confirmation" or chat.conv.preview is None
         r = await chat.say("make it two")  # no model needed

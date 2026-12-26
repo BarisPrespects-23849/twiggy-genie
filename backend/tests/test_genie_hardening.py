@@ -783,7 +783,7 @@ async def test_every_model_down_degrades_and_keeps_the_cart(server: SimpleNamesp
     async with Chat(server, genie, token_for(server)) as chat:
         await chat.say(ONE)
         r = await chat.say(Q)
-        assert "model is unavailable" in r.reply and await cart_of(chat) == {"Idli Sambar": 1}
+        assert "the AI I use isn't answering" in r.reply and await cart_of(chat) == {"Idli Sambar": 1}
         # Genie could not read the message. It may have been a change, so a yes no longer places the order;
         # the way back needs no model either.
         assert chat.conv.phase == "idle" and "Say 'checkout' to see it again" in r.reply

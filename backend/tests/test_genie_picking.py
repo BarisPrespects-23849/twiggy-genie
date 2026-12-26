@@ -130,6 +130,24 @@ async def test_the_count_survives_the_question_which_one(server: SimpleNamespace
         assert cart(chat) == {third: 1}, r.reply
 
 
+@pytest.mark.parametrize("text", ["yes", "gimme three of those", "1 and 3 please"])
+async def test_a_question_about_the_cards_leaves_their_buttons_working(
+    server: SimpleNamespace, text: str
+) -> None:
+    """Each card answers the question it was shown under. "Which one shall I add?" used to be a new question,
+    so the cards right above it were closed (found in Phase 7B's look at every screen)."""
+    async with await opened(server) as chat:
+        await chat.say(ASK)
+        r = await chat.say(text)
+        assert not CHANGES & set(tools(r)) and r.phase == "choosing", r.reply
+        cards = [e for e in r.events if e.type == "options"][-1].data["prompt_id"]
+        asked = [e for e in r.events if e.type == "clarification"][-1].data["prompt_id"]
+        assert cards == asked == chat.conv.prompt_id
+        second = chat.conv.options[1].dish_id
+        await chat.say("2", in_reply_to=cards)
+        assert set(cart(chat)) == {second}
+
+
 async def test_that_one_is_the_one_last_talked_about(server: SimpleNamespace) -> None:
     async with await opened(server) as chat:
         await chat.say(ASK)

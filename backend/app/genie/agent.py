@@ -93,25 +93,24 @@ _T: dict[str, tuple[str, str]] = {
                         "Abhi confirm karne ke liye kuch nahi hai. Batao kya mangwana hai?"),
     "declined": ("Okay, I haven't placed it. Your cart is still saved.",
                  "Theek hai, order place nahi kiya. Cart save hai."),
-    "degraded": ("I can't understand new requests right now because the language model is unavailable, so I "
-                 "haven't done anything. Please send that again in a minute.",
-                 "Abhi main nayi request samajh nahi pa raha (model available nahi hai), isliye kuch nahi "
+    "degraded": ("I can't read new requests right now because the AI I use isn't answering, so I haven't "
+                 "done anything. Please send that again in a minute.",
+                 "Abhi main nayi request samajh nahi pa raha (AI jawab nahi de raha), isliye kuch nahi "
                  "kiya. Ek minute baad phir bhejo."),
     # A daily limit is reached (app/genie/pacing.py). What still works follows, in "without_model".
-    "limit_personal": ("You've used today's messages that need the language model, so I can't work out "
-                       "new requests in your own words until {at}.",
-                       "Aaj ke liye language model wale aapke messages khatam ho gaye, isliye apne "
-                       "shabdon mein likhi nayi request main {at} tak samajh nahi paunga."),
-    "limit_reserved": ("Today's shared limit for the language model is nearly used up, and the rest is "
-                       "kept for people who have used it less. I can't work out new requests in your own "
-                       "words until {at}.",
-                       "Language model ki aaj ki saajha limit lagbhag khatam hai, aur baaki un logon ke "
-                       "liye hai jinhone kam use kiya hai. Apne shabdon mein likhi nayi request main {at} "
-                       "tak samajh nahi paunga."),
-    "limit_day": ("The language model is unavailable because today's limit is used up, so I can't work out "
-                  "new requests in your own words. There will be more after {at}.",
-                  "Language model ki aaj ki limit khatam ho gayi hai, isliye apne shabdon mein likhi nayi "
-                  "request main abhi samajh nahi sakta. {at} ke baad phir chalega."),
+    "limit_personal": ("You've used today's messages that need AI, so I can't work out new requests in "
+                       "your own words until {at}.",
+                       "Aaj ke liye AI wale aapke messages khatam ho gaye, isliye apne shabdon mein "
+                       "likhi nayi request main {at} tak samajh nahi paunga."),
+    "limit_reserved": ("Today's shared AI limit is nearly used up, and the rest is kept for people who "
+                       "have used it less. I can't work out new requests in your own words until {at}.",
+                       "AI ki aaj ki saajha limit lagbhag khatam hai, aur baaki un logon ke liye hai "
+                       "jinhone kam use kiya hai. Apne shabdon mein likhi nayi request main {at} tak "
+                       "samajh nahi paunga."),
+    "limit_day": ("Today's AI limit is used up, so I can't work out new requests in your own words. There "
+                  "will be more after {at}.",
+                  "AI ki aaj ki limit khatam ho gayi hai, isliye apne shabdon mein likhi nayi request main "
+                  "abhi samajh nahi sakta. {at} ke baad phir chalega."),
     "without_model": (" Nothing was added or ordered. You can still browse restaurants and change your cart "
                       "in the app, and 'checkout', 'track my order' and 'cancel my order' work here as "
                       "usual.",
@@ -572,6 +571,7 @@ class _Turn:
     facts: dict[str, Dish] = field(default_factory=dict)  # every dish a search returned in this turn
     kitchens: list[str] = field(default_factory=list)  # where the model would look for something similar
     capped: bool = False  # this message set or tightened the spending limit
+    shown: str | None = None  # the question the options shown in this turn stand under
     missing_here: str = ""  # the dish the cart's restaurant doesn't have: why another one is offered
     # What was read, decided and called, for evaluation runs: no free text from the model, no credentials.
     trace: dict[str, Any] = field(default_factory=lambda: {"signals": [], "dropped": [], "calls": []})
@@ -1644,12 +1644,13 @@ class Genie(Talk, Picking):
         else:
             alternative = any(o.alternative for o in conv.options)
         conv.phase = "choosing"
+        t.shown = self._new_prompt(conv)
         await t.em.emit(
             "options",
             "Alternatives (not added)." if alternative else f"{len(conv.options)} options.",
             options=[o.__dict__ for o in conv.options],
             alternative=alternative,
-            prompt_id=self._new_prompt(conv),
+            prompt_id=t.shown,
         )
         return "; ".join(self._fmt(o) for o in conv.options)
 
@@ -1687,9 +1688,9 @@ class Genie(Talk, Picking):
 
     async def _model_trouble(self, t: _Turn, kind: str, model: str | None = None, /, **more: Any) -> None:
         """For the user: that a model did not help, never which one or what its provider said."""
-        said = "The language model didn't give a usable answer."
+        said = "The AI didn't give a usable answer."
         if kind in ("personal_limit", "daily_limit"):
-            said = "Today's limit for the language model is reached."
+            said = "Today's AI limit is reached."
         await t.em.emit("error", said,
                         code="MODEL_" + kind.upper(), model=model, **more)  # fmt: skip
 
@@ -3362,11 +3363,14 @@ class Genie(Talk, Picking):
         return self._say(conv, "cancelled", restaurant=r.data["restaurant_name"])
 
     async def _ask(self, t: _Turn, question: str, why: str) -> str:
+        """A question under options this turn just showed shares their id. With one of its own it would close
+        them, and their buttons would answer nothing."""
         self._decide(t, "ask", why)
         t.conv.last_question = question
         if t.conv.phase not in ("choosing",):
             t.conv.phase = "clarifying"
-        prompt = self._new_prompt(t.conv)
+        about_cards = t.conv.phase == "choosing" and t.shown is not None and t.shown == t.conv.prompt_id
+        prompt = t.shown if about_cards else self._new_prompt(t.conv)
         await t.em.emit("clarification", question, prompt_id=prompt)
         return question
 

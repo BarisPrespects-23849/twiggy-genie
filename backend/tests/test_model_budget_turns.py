@@ -105,10 +105,7 @@ async def test_a_used_up_day_is_explained_without_naming_a_provider(server: Simp
     genie.llm.pacer.ledger.attempts = [Attempt(SEVEN_PM - 99, m, "t", 1, "x") for m in (LITE, OLD, OSS)]
     async with Chat(server, genie, token_for(server)) as chat:
         r = await chat.say(DOSA)
-        assert (
-            "The language model is unavailable because today's limit is used up" in r.reply
-            and sent(models) == 0
-        )
+        assert "Today's AI limit is used up" in r.reply and sent(models) == 0
         assert "after 13:30 IST tomorrow" in r.reply and tools(r) == ["get_profile"]
         assert not PROVIDER_WORDS.search(r.reply + str([e.summary for e in r.events]))
 
@@ -155,10 +152,7 @@ async def test_a_limit_only_the_provider_knows_about_is_explained_too(server: Si
     for model in (LITE, OLD, OSS):
         genie.llm.health.failed(model, _used_up())
     async with Chat(server, genie, token_for(server)) as chat:
-        assert (
-            "The language model is unavailable because today's limit is used up"
-            in (await chat.say(DOSA)).reply
-        )
+        assert "Today's AI limit is used up" in (await chat.say(DOSA)).reply
         assert sent(models) == 0
 
 
