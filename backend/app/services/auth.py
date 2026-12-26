@@ -175,6 +175,21 @@ def create_eval_user(db: Session, settings: Settings, data: EvalTokenIn) -> str:
     return raw
 
 
+def still_signed_in(db: Session, principal: Principal) -> bool:
+    """For what outlasts the request whose token was checked: whether that token still counts."""
+    return (
+        db.scalar(
+            select(AuthToken.id).where(
+                AuthToken.id == principal.token_id,
+                AuthToken.user_id == principal.user_id,
+                AuthToken.revoked_at.is_(None),
+                AuthToken.expires_at > _now(),
+            )
+        )
+        is not None
+    )
+
+
 def revoke_token(db: Session, principal: Principal) -> None:
     db.execute(
         update(AuthToken)

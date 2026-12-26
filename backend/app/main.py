@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
-from app.api.routes import auth, cart, catalogue, checkout, conversations, eval, me, meta
+from app.api.routes import auth, cart, catalogue, checkout, conversations, eval, me, meta, tracking
 from app.chat.factory import build_genie
 from app.chat.runner import TurnRunner
 from app.core.clock import Clock, SystemClock
@@ -23,6 +23,7 @@ from app.core.ratelimit import RateLimiter
 from app.core.security import Passwords
 from app.genie.agent import Genie
 from app.mcp.server import build_mcp_server
+from app.services.tracking import OrderFeed
 
 
 class MCPEndpoint:
@@ -65,6 +66,7 @@ def create_app(
             ),
         )
         app.state.line = WaitingLine()  # it belongs to the event loop it is used in
+        app.state.order_feed.start()
         async with mcp_server.session_manager.run():
             app.state.mcp_http = mcp_http
             app.state.runner = TurnRunner(
@@ -81,6 +83,7 @@ def create_app(
                 await app.state.runner.shutdown()  # running turns are recorded as interrupted
                 app.state.runner = None
                 app.state.mcp_http = None
+                app.state.order_feed.stop()
         engine.dispose()
 
     app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
@@ -91,6 +94,7 @@ def create_app(
     app.state.passwords = Passwords(settings.password_hash_profile)
     app.state.rate_limiter = RateLimiter()
     app.state.clock = clock or SystemClock()
+    app.state.order_feed = OrderFeed(app.state.session_factory, app.state.clock)
     app.state.genie = genie or build_genie(settings)
     app.state.runner = None
     app.state.started_at = None  # when this process first passed the readiness check (GET /startup)
@@ -117,6 +121,7 @@ def create_app(
         eval.router,
         catalogue.router,
         cart.router,
+        tracking.router,  # before /api/orders/{order_id}
         checkout.router,
         conversations.router,
         conversations.restrictions_router,

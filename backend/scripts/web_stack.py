@@ -186,7 +186,7 @@ def main() -> None:
         f"Control  http://127.0.0.1:{args.port + 1}   known messages, model mode, clock",
         flush=True,
     )
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning", timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import DB, AppSettings, CurrentPrincipal, PasswordHasher
 from app.core.ratelimit import rate_limited, visitor_ip
@@ -29,9 +29,10 @@ def login(
 
 
 @router.post("/logout", status_code=204)
-def logout(principal: CurrentPrincipal, db: DB, all: bool = False) -> Response:  # noqa: A002
+def logout(principal: CurrentPrincipal, db: DB, request: Request, all: bool = False) -> Response:  # noqa: A002
     """Revoke the presented token, or with ?all=true every session token of this user."""
     if all:
         auth_service.revoke_all_tokens(db, principal.user_id, ("session",))
     auth_service.revoke_token(db, principal)
+    request.app.state.order_feed.changed(principal.user_id)  # its open streams end now
     return Response(status_code=204)

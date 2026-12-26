@@ -15,7 +15,7 @@ import binascii
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -126,6 +126,28 @@ def track_order(db: Session, user_id: uuid.UUID, order_id: str, *, now: datetime
         order = _owned(db, user_id, order_id)
         _record_events(db, order, order_progress(order, now))
         out = order_out(db, order, now)
+        db.commit()
+        return out
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def on_the_way(db: Session, user_id: uuid.UUID, *, now: datetime, since: datetime) -> list[OrderOut]:
+    """This person's orders that are still under way, and those that ended after `since`. Like track_order,
+    it writes down the steps reached so far."""
+    delivered = Order.placed_at + func.make_interval(0, 0, 0, 0, 0, 0, Order.schedule_seconds[4])
+    stmt = (
+        select(Order)
+        .where(Order.user_id == user_id, func.coalesce(Order.cancelled_at, delivered) > since)
+        .order_by(Order.placed_at.desc())
+        .limit(20)
+    )
+    try:
+        orders = db.scalars(stmt).all()
+        for order in orders:
+            _record_events(db, order, order_progress(order, now))
+        out = [order_out(db, order, now) for order in orders]
         db.commit()
         return out
     except BaseException:
