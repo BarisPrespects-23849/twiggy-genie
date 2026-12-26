@@ -62,7 +62,7 @@ const ANSWERS: Record<string, { no: string; yes: string }> = {
   switch_restaurant: { no: "Keep my cart", yes: "Replace my cart" },
   raise_limit: { no: "Keep my limit", yes: "Raise my limit" },
   cancel_order: { no: "Keep the order", yes: "Cancel the order" },
-  partial_order: { no: "Not now", yes: "Add them" },
+  partial_order: { no: "Not now", yes: "Add to cart" },
   unknown_allergy: { no: "Leave it out", yes: "Add it anyway" },
 };
 export const answers = (kind: string | null) => ANSWERS[kind ?? ""] ?? { no: "No", yes: "Yes" };

@@ -21,11 +21,11 @@ import { step, type Decision } from "@/lib/chat/decision";
 import { announcement } from "@/lib/chat/notes";
 import type { ChatState } from "@/lib/chat/reducer";
 import { cn } from "@/lib/cn";
-import type { ChatRestrictions, Limit, ProfilePatch } from "@/lib/contracts/rest";
+import type { ChatRestrictions, ForYou, Limit, ProfilePatch } from "@/lib/contracts/rest";
 import { clock, items, rupees } from "@/lib/format";
 import { bringBack } from "@/lib/live/draft";
 import { STEP } from "@/lib/order-words";
-import { isOver, type ListedOrder, type OrderView } from "@/lib/orders";
+import { isLatestThere, isOver, type ListedOrder, type OrderView } from "@/lib/orders";
 
 import { Conversation } from "./conversation";
 import { useBeside } from "./hooks";
@@ -45,6 +45,8 @@ export interface WorkspaceProps {
   /** The kinds of food that can be had at this address. Null: not known yet. */
   cuisines?: string[] | null | "failed";
   onRetryRows?: () => void;
+  /** What the person's own orders support, for the welcome page. */
+  forYou?: ForYou | null;
   /** Null: not known yet. */
   orders: ListedOrder[] | null;
   onMoreOrders?: () => void;
@@ -117,6 +119,7 @@ export function Workspace({
   rated,
   cuisines,
   onRetryRows,
+  forYou,
   orders,
   onMoreOrders,
   order,
@@ -170,7 +173,11 @@ export function Workspace({
   const opening = inChat && view === null && adding !== null;
   // A sheet belongs to the moment it was opened in. Without this the next cart would open it by itself.
   if (sheet && (!view || !inChat)) setSheet(false);
-  const followed = orders?.find((o) => !isOver(o) && !(typeof where === "object" && where.order === o.order_id));
+  const onTheWay = orders?.filter((o) => !isOver(o)) ?? [];
+  const others = onTheWay.filter((o) => !(typeof where === "object" && where.order === o.order_id));
+  const followed = others[0];
+  const several = others.length > 1;
+  const next = several ? others.map((o) => o.estimated_delivery_at).filter((at) => at !== null).sort()[0] : followed?.estimated_delivery_at;
   const shortcuts = running || history ? [] : followUps(chat, followed !== undefined);
 
   const composer = {
@@ -211,18 +218,22 @@ export function Workspace({
       {followed && (
         <button
           type="button"
-          onClick={() => go({ order: followed.order_id })}
+          onClick={() => go(several ? "orders" : { order: followed.order_id })}
           className="figures flex h-11 shrink-0 items-center gap-2.5 rounded-full bg-raised px-4 text-small hover:bg-lifted max-sm:gap-2 max-sm:px-3"
         >
           <span aria-hidden className="size-2.5 shrink-0 animate-breathe rounded-full bg-citrus" />
-          {followed.estimated_delivery_at && (
+          {next && (
             <span aria-hidden className="sm:hidden">
-              {clock(followed.estimated_delivery_at)}
+              {several ? `${others.length} orders` : clock(next)}
             </span>
           )}
           <span className="max-sm:sr-only">
-            {STEP[followed.status]}
-            {followed.estimated_delivery_at && <span className="text-soft">, around {clock(followed.estimated_delivery_at)}</span>}
+            {several ? `${others.length} orders` : STEP[followed.status]}
+            {next && (
+              <span className="text-soft">
+                , {several && "first "}around {clock(next)}
+              </span>
+            )}
           </span>
         </button>
       )}
@@ -269,12 +280,12 @@ export function Workspace({
       )}
       {typeof where === "object" && order === null && <Loading what="your order" />}
       {typeof where === "object" && order === "missing" && <Missing title="No such order" text="It may belong to another account." action="All orders" onAction={() => go("orders")} />}
-      {typeof where === "object" && order !== null && order !== "missing" && <OrderPage order={order} now={now} hasChat={chat.order?.order_id === order.id} offline={offline} note={orderNote} />}
+      {typeof where === "object" && order !== null && order !== "missing" && <OrderPage order={order} now={now} hasChat={chat.order?.order_id === order.id} offline={offline} note={orderNote} again={isLatestThere(orders ?? [], order.id)} />}
       {inChat && history === "loading" && <Loading what="this conversation" />}
       {inChat && history === "missing" && <Missing title="This conversation is gone" text="It was deleted, or it belongs to another account." action="Start a new one" onAction={() => go("new")} />}
       {inChat && history === "outdated" && <Missing title="Twiggy Genie was updated" text="This page is older than the server. Your conversation is kept." action="Load the new version" onAction={() => window.location.reload()} />}
       {inChat && turn && (!history || history === "checking") && <Conversation key={conversationId} chat={chat} />}
-      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} onRetry={onRetryRows} busy={saving || offline} adding={adding} composer={composer} />}
+      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} forYou={forYou} onItsWay={onTheWay.length > 0} onRetry={onRetryRows} busy={saving || offline} adding={adding} composer={composer} />}
 
       <p className="sr-only" role="status">
         {inChat && announcement(turn)}

@@ -14,6 +14,8 @@ export interface ChatActions {
    * without the right one.
    */
   send: (text: string, inReplyTo?: string | null) => void | Promise<Sent>;
+  /** Says it in a conversation of its own. */
+  startWith: (text: string) => void;
   setQuantity: (dishId: string, quantity: number) => void;
   /** `replace`: start a new cart, after the person agreed to lose the old one. */
   addDish: (dish: { dish_id: string; name: string }, quantity?: number, replace?: boolean) => void;

@@ -197,7 +197,10 @@ test("an order moves on by itself until it is delivered, and can't be cancelled 
   await expect(page.getByText("The kitchen has already started, so this order can no longer be cancelled.").first()).toBeVisible();
   await expect(h1).toHaveText(/Cooking|On the way/);
   expect(one(`select cancelled_at is null from orders where user_id = '${p.id}'`)).toBe("t");
+  // The page asks when the server said the next step comes. A clock that jumps breaks that promise, so here the page is
+  // looked at again; tests/live/past.spec.ts waits for real steps without any help.
   await control("/clock?minutes=30");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(h1).toHaveText("Delivered", { timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
   expect(db(`select 1 from orders where user_id = '${p.id}'`)).toHaveLength(1);

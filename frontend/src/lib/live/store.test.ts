@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 
 import { streams } from "../../fixtures/screens.ts";
 import { decide } from "../chat/decision.ts";
 import { foldEvents } from "../chat/reducer.ts";
-import type { CartOut, Me } from "../contracts/rest.ts";
+import type { CartOut, ForYou, Me, Order } from "../contracts/rest.ts";
 import { bringBack, draftKey, dropOthers, rejoin } from "./draft.ts";
 import { found, searches, type First } from "./first.ts";
-import { LiveStore } from "./store.ts";
+import { type Browser, LiveStore } from "./store.ts";
+import { firstToTell, forgetTold, isNew } from "./told.ts";
 
 const [A, B] = ["5d098406-1111-4222-8333-444455556666", "5d098406-1111-4222-8333-444455557777"];
 const { dinner } = streams;
@@ -26,7 +27,7 @@ const cart = (version: number, quantity: number): CartOut => ({
 });
 
 /** A store on a server that answers with `on`, after `ms`. Everything asked is written down. */
-function open(path: string, on: (call: string, body: unknown) => unknown, first: Partial<First> = {}) {
+function open(path: string, on: (call: string, body: unknown) => unknown, first: Partial<First> = {}, tell: Browser["firstToTell"] = () => Promise.resolve(true)) {
   const asked: string[] = [];
   let key: string | null = null;
   let told = 0;
@@ -52,7 +53,7 @@ function open(path: string, on: (call: string, body: unknown) => unknown, first:
     return Response.json({ dishes: [], restaurants: [] });
   }) as typeof fetch;
   let here = path;
-  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => true, tell: () => told++, draft: (text) => void drafts.push(text) }, first);
+  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => true, tell: () => told++, draft: (text) => void drafts.push(text), firstToTell: tell }, first);
   const go = (to: string) => ((here = to), store.visit(to));
   const until = async (what: () => boolean) => {
     for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 5));
@@ -337,4 +338,164 @@ test("drafts: what comes back stands above what was written since, and another a
   assert.deepEqual([...kept], [[draftKey("a"), "mine"], ["other", "x"]]);
   bringBack(store, draftKey("a"), "sent");
   assert.equal(kept.get(draftKey("a")), "sent\nmine");
+});
+
+// ---- Orders on their way ----------------------------------------------------------------------------------------------
+
+const O = "5d098406-1111-4222-8333-444455558888";
+const orderAt = (status: Order["status"], nextInMs: number | null, more: Partial<Order> = {}): Order => ({
+  order_id: O,
+  status,
+  cancellable: status === "PLACED" || status === "ACCEPTED",
+  placed_at: "2026-12-26T10:00:00Z",
+  restaurant: { id: "R", name: "Cafe" },
+  items: [],
+  item_count: 1,
+  total: 100,
+  eta_minutes: 20,
+  estimated_delivery_at: null,
+  delivery_address: { label: "Home", line1: "1", city: "Pune" },
+  timeline: [],
+  next_update_at: nextInMs === null ? null : new Date(Date.now() + nextInMs).toISOString(),
+  ...more,
+});
+const summary = (o: Order) => ({ order_id: o.order_id, status: o.status, placed_at: o.placed_at, restaurant: o.restaurant, total: o.total, item_count: 1, estimated_delivery_at: null });
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const reads = (asked: string[]) => asked.filter((a) => a === `GET orders/${O}`).length;
+/** These tests are about time, so it is a simulated one: nobody waits for it. */
+const clock = (t: TestContext) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  return async (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 5) {
+      t.mock.timers.tick(5);
+      for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+    }
+  };
+};
+
+test("an order on its way is read when the server said it moves on, told once, and then left alone", async (ctx) => {
+  const wait = clock(ctx);
+  const steps = [orderAt("PREPARING", 2500), orderAt("OUT_FOR_DELIVERY", 4500), orderAt("DELIVERED", null)];
+  let n = 0;
+  const t = open("/", (call) => (call.startsWith("GET orders?") ? { orders: [summary(steps[0]!)], next_cursor: null } : call === `GET orders/${O}` ? steps[Math.min(n++, 2)] : undefined));
+  t.store.start();
+  await wait(1800);
+  assert.equal(reads(t.asked), 1); // what the list does not say
+  assert.equal(t.store.getSnapshot().news, null); // it was so before the page came
+  await wait(1300);
+  assert.equal(reads(t.asked), 2);
+  assert.deepEqual(t.store.getSnapshot().news, { order: O, text: "Your food has left Cafe.", shown: false });
+  await wait(2200);
+  assert.equal(reads(t.asked), 3);
+  assert.match(t.store.getSnapshot().news!.text, /^Your order from Cafe is delivered/);
+  const all = t.asked.length;
+  await wait(1700);
+  assert.equal(t.asked.length, all, "nothing is asked after the end");
+});
+
+test("nobody is asked about orders if none is on its way, and nothing goes on after the page has gone", async (ctx) => {
+  const wait = clock(ctx);
+  const t = open("/", (call) => (call.startsWith("GET orders?") ? { orders: [summary(orderAt("DELIVERED", null))], next_cursor: null } : undefined));
+  t.store.start();
+  await wait(1800);
+  assert.equal(reads(t.asked), 0);
+  const active = open("/", (call) => (call.startsWith("GET orders") ? (call.includes("?") ? { orders: [summary(orderAt("PLACED", 10))], next_cursor: null } : orderAt("PLACED", 10)) : undefined));
+  active.store.start();
+  await wait(100);
+  assert.equal(active.store.getSnapshot().orders?.length, 1);
+  active.store.stop();
+  await wait(1800);
+  assert.equal(reads(active.asked), 0);
+});
+
+test("a step that another tab told already is not told again, and one the page shows is only read out", async (ctx) => {
+  const wait = clock(ctx);
+  const run = async (path: string, told?: Browser["firstToTell"]) => {
+    let now = orderAt("PREPARING", 60_000);
+    const t = open(path, (call) => (call.startsWith("GET orders?") ? { orders: [summary(now)], next_cursor: null } : call === `GET orders/${O}` ? now : undefined), {}, told);
+    t.store.start();
+    await wait(1600);
+    now = orderAt("OUT_FOR_DELIVERY", 60_000);
+    t.store.wake();
+    await wait(50);
+    assert.equal(t.store.getSnapshot().orders![0]!.status, "OUT_FOR_DELIVERY");
+    return t.store.getSnapshot().news;
+  };
+  assert.equal(await run("/", () => Promise.resolve(false)), null);
+  assert.equal((await run("/"))!.shown, false);
+  assert.equal((await run(`/orders/${O}`))!.shown, true);
+});
+
+test("why a cancellation was refused stays on screen when the order's new step arrives with it", async () => {
+  let now = orderAt("ACCEPTED", 60_000);
+  const t = open(`/orders/${O}`, (call) => {
+    if (call.startsWith("GET orders?")) return { orders: [summary(now)], next_cursor: null };
+    if (call === `GET orders/${O}`) return now;
+    if (!call.endsWith("/cancel")) return undefined;
+    now = orderAt("PREPARING", 60_000);
+    return Response.json({ error: { code: "CANCEL_NOT_ALLOWED", message: "No." } }, { status: 409 });
+  });
+  t.store.start();
+  t.store.visit(`/orders/${O}`);
+  await t.until(() => "timeline" in (t.store.getSnapshot().orders?.[0] ?? {}));
+  await t.store.cancelOrder(O);
+  await t.until(() => t.store.getSnapshot().orders![0]!.status === "PREPARING" && t.store.getSnapshot().news !== null);
+  assert.match(t.store.getSnapshot().toast!, /^The kitchen has already started/);
+  t.store.said();
+  assert.deepEqual([t.store.getSnapshot().toast, t.store.getSnapshot().news!.shown], [null, true]);
+});
+
+test("what tabs have told is kept for each account apart, holds only ids, and ends with the log-out", async (ctx) => {
+  const kept = new Map<string, string>();
+  const shelf = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k), key: (i: number) => [...kept.keys()][i] ?? null, get length() { return kept.size; } };
+  assert.equal(isNew(shelf, "a", O, "ACCEPTED"), true);
+  assert.equal(isNew(shelf, "a", O, "ACCEPTED"), false);
+  assert.equal(isNew(shelf, "a", O, "PREPARING"), true);
+  assert.equal(isNew(shelf, "b", O, "PREPARING"), true);
+  kept.set("told a", "not json");
+  assert.equal(isNew(shelf, "a", O, "PREPARING"), true);
+  for (let i = 0; i < 30; i++) isNew(shelf, "a", `order ${i}`, "PLACED");
+  assert.equal(Object.keys(JSON.parse(kept.get("told a")!) as object).length, 10);
+  kept.set("draft a", "hello");
+  forgetTold(shelf);
+  assert.deepEqual([...kept.keys()], ["draft a"]);
+  // Two tabs in the same instant, before either sees what the other wrote: the lock lets one of them tell it.
+  const held = new Set<string>();
+  const locks = { request: (name: string, _: unknown, work: (lock: unknown) => unknown) => Promise.resolve(work(held.has(name) ? null : (held.add(name), {}))) } as unknown as LockManager;
+  const empty = { ...shelf, length: 0, getItem: () => null, setItem: () => {} };
+  ctx.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.deepEqual(await Promise.all([1, 2].map(() => firstToTell(empty, "a", O, "DELIVERED", locks))), [true, false]);
+});
+
+test("earlier orders are looked at only if there are any, once, and again when one ends", async () => {
+  const none = open("/", () => undefined);
+  none.store.start();
+  await none.until(() => none.store.getSnapshot().orders !== null);
+  await pause(30);
+  assert.ok(!none.asked.some((a) => a.includes("for-you")));
+
+  const forYou: ForYou = { delivered: 1, usual: null, last: null, ideas: null };
+  let now = orderAt("PREPARING", 60_000);
+  const t = open("/", (call) => (call === "GET me/for-you" ? forYou : call.startsWith("GET orders?") ? { orders: [summary(now)], next_cursor: null } : call === `GET orders/${O}` ? now : undefined));
+  const asks = () => t.asked.filter((a) => a.includes("for-you")).length;
+  t.store.start();
+  await t.until(() => t.store.getSnapshot().forYou !== null);
+  t.store.wake();
+  t.store.wake();
+  await pause(60);
+  assert.equal(asks(), 1);
+  now = orderAt("DELIVERED", null);
+  t.store.wake();
+  await t.until(() => asks() === 2);
+});
+
+test("a server that does not know earlier orders yet costs one question and shows nothing", async () => {
+  const t = open("/", (call) => (call === "GET me/for-you" ? Response.json({ detail: "Not Found" }, { status: 404 }) : call.startsWith("GET orders?") ? { orders: [summary(orderAt("DELIVERED", null))], next_cursor: null } : undefined));
+  t.store.start();
+  await t.until(() => t.asked.some((a) => a.includes("for-you")));
+  await pause(30);
+  t.store.wake();
+  await pause(60);
+  assert.equal(t.asked.filter((a) => a.includes("for-you")).length, 1);
+  assert.deepEqual([t.store.getSnapshot().forYou, t.store.getSnapshot().toast], [null, null]);
 });

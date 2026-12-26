@@ -19,8 +19,8 @@ const minutes = (until: string, now: number) => Math.max(1, Math.round((Date.par
  * One order, for as long as it matters: where it is and when it comes first, then what is in it. There is no map and no
  * courier here, because the server knows neither.
  */
-export function OrderPage({ order: o, now, hasChat, offline, note }: { order: OrderView; now: number; hasChat: boolean; offline: boolean; note?: ReactNode }) {
-  const { go, cancelOrder } = useChatActions();
+export function OrderPage({ order: o, now, hasChat, offline, note, again = false }: { order: OrderView; now: number; hasChat: boolean; offline: boolean; note?: ReactNode; /** "My last order from there" means this one. */ again?: boolean }) {
+  const { go, cancelOrder, startWith } = useChatActions();
   const [asking, setAsking] = useState(false);
   const from = o.restaurant ?? "the restaurant";
   const over = isOver(o);
@@ -125,9 +125,16 @@ export function OrderPage({ order: o, now, hasChat, offline, note }: { order: Or
             !over && <p className="text-small text-soft">The kitchen has started, so this order can no longer be cancelled.</p>
           )}
           {over && (
-            <Button variant="primary" onClick={() => go("new")}>
-              Order something else
-            </Button>
+            <div className="flex flex-wrap gap-2.5">
+              {again && o.restaurant && (
+                <Button variant="primary" disabled={offline} onClick={() => startWith(`Repeat my last order from ${o.restaurant}`)}>
+                  Order it again
+                </Button>
+              )}
+              <Button variant={again ? "outline" : "primary"} onClick={() => go("new")}>
+                Order something else
+              </Button>
+            </div>
           )}
         </section>
       </div>

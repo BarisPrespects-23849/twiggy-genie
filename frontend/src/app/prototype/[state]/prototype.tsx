@@ -54,6 +54,7 @@ export function Prototype({ name }: { name: ScreenName }) {
         document.documentElement.dataset.sent = JSON.stringify({ text, in_reply_to: inReplyTo ?? null });
         setToast(HERE);
       },
+      startWith: () => setToast(HERE),
       setQuantity: (dishId, quantity) => {
         const line = chat.cart?.items.find((i) => i.dish_id === dishId);
         if (line && quantity === 0) setRemoved((r) => ({ ...r, [dishId]: line }));

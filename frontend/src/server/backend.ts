@@ -52,15 +52,18 @@ export async function firstAnswers(me: Promise<Me | null>): Promise<Partial<Firs
     const answer = who && restrictions && (await ask<Parameters<typeof found>[0]>("catalogue/search", searches(who, restrictions)[name]));
     return answer && found(answer);
   };
-  const [cart, conversations, orders, restrictions, quick, rated] = await Promise.all([
+  const ordered = ask<Answers["orders"]>(PATHS.orders);
+  const past = async () => ((await ordered)?.orders.length ? ask<Answers["forYou"]>(PATHS.forYou) : null);
+  const [cart, conversations, orders, restrictions, quick, rated, forYou] = await Promise.all([
     ask<Answers["cart"]>(PATHS.cart),
     ask<Answers["conversations"]>(PATHS.conversations),
-    ask<Answers["orders"]>(PATHS.orders),
+    ordered,
     said,
     row("quick"),
     row("rated"),
+    past(),
   ]);
-  return { cart, conversations, orders, restrictions, quick, rated };
+  return { cart, conversations, orders, restrictions, quick, rated, forYou };
 }
 
 let cities: { names: string[]; until: number } | null = null;

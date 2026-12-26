@@ -89,3 +89,28 @@ export const cart = (p: Person) =>
   db(`select i.dish_id, i.quantity from cart_items i join carts c on c.id = i.cart_id where c.user_id = '${p.id}' order by i.position`).map(([dish, n]) => ({ dish, quantity: Number(n) }));
 export const turns = (p: Person) => Number(one(`select count(*) from conversation_turns where user_id = '${p.id}'`));
 export const talk = (page: Page) => /\/c\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? "";
+
+/**
+ * An order of this person's own, `ago` seconds in the past: a copy of their newest real one, made in the database because
+ * nobody can wait for days. `steps`: after how many seconds it is accepted, cooked, on its way and delivered.
+ */
+export function earlier(p: Person, ago: number, { steps, cancelled = false, from }: { steps?: [number, number, number, number]; cancelled?: boolean; from?: string } = {}): string {
+  const at = `now() - interval '${ago} seconds'`;
+  const source = from ?? one(`select id from orders where user_id = '${p.id}' order by placed_at desc limit 1`);
+  return one(`
+    with o as (select * from orders where id = '${source}'),
+    c as (
+      insert into checkout_previews
+      select (jsonb_populate_record(null::checkout_previews, to_jsonb(v) || jsonb_build_object('id', gen_random_uuid(), 'confirmation_hash', md5(random()::text), 'used_at', now()))).*
+      from checkout_previews v join o on v.id = o.preview_id returning id
+    ),
+    n as (
+      insert into orders
+      select (jsonb_populate_record(null::orders, to_jsonb(o) || jsonb_build_object('id', gen_random_uuid(), 'preview_id', c.id, 'placed_at', ${at},
+        'cancelled_at', ${cancelled ? `${at} + interval '1 second'` : "null::timestamptz"}
+        ${steps ? `, 'schedule_seconds', to_jsonb(array[${steps.join(",")}]), 'sim_speed', 1` : ""}))).*
+      from o, c returning id
+    ),
+    i as (insert into order_items select (jsonb_populate_record(null::order_items, to_jsonb(i) || jsonb_build_object('order_id', n.id))).* from order_items i, n where i.order_id = '${source}')
+    select id from n`);
+}

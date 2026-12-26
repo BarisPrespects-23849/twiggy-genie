@@ -10,6 +10,10 @@ export const STEP: Record<OrderStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
+/** The same as a step the order has just reached, told to somebody who is doing something else. */
+export const reachedNow = (status: OrderStatus, restaurant: string): string =>
+  status === "DELIVERED" ? `Your order from ${restaurant} is delivered. Enjoy your meal.` : status === "CANCELLED" ? `Your order from ${restaurant} is cancelled.` : meansNow(status, restaurant);
+
 /** What that means for the person. Only what the status itself says: we know no courier and no location. */
 export function meansNow(status: OrderStatus, restaurant: string): string {
   switch (status) {

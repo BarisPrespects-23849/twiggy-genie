@@ -89,6 +89,13 @@ export function Demo({ onRestart }: { onRestart: () => void }) {
       setWhere("chat");
     };
     return {
+      startWith: (text) => {
+        if (busy) return wait();
+        const { id, events } = backend.send(null, text, null);
+        setTalk(id);
+        setWhere("chat");
+        void play(events);
+      },
       send: (text, inReplyTo) => {
         if (busy) return wait();
         const { id, events } = backend.send(talk, text, inReplyTo ?? null);

@@ -13,11 +13,14 @@ import { Picture, PreloadPicture } from "@/components/food/picture";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import type { DishCard } from "@/lib/contracts/chat";
-import type { CatalogueDish, ChatRestrictions, Me } from "@/lib/contracts/rest";
+import type { CatalogueDish, ChatRestrictions, ForYou, Me } from "@/lib/contracts/rest";
 import { askFor, cuisinesFor } from "@/lib/food/cuisines";
 import { hero } from "@/lib/food/photos";
 import { allergenName, rupees } from "@/lib/format";
+import { ideasRow, offers, UNTRIED } from "@/lib/past";
 import { greeting, suggestions } from "@/lib/suggestions";
+
+import { PastOrders } from "./past";
 
 const DIET = { veg: "Vegetarian", jain: "Jain", eggetarian: "Vegetarian and egg", nonveg: "All dishes" } as const;
 
@@ -113,7 +116,7 @@ const HERO = "(min-width: 1024px) max(38vw, 700px), 100vw";
 /** `null`: the server has not answered yet. "failed": it did not answer. */
 export type RowDishes = CatalogueDish[] | null | "failed";
 
-function Row({ title, dishes, more, busy, adding, onRetry }: { title: string; dishes: RowDishes; more: string; busy: boolean; adding: string | null; onRetry?: () => void }) {
+function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: string; /** What it rests on, if it is about this person. */ why?: string; dishes: RowDishes; more: string; busy: boolean; adding: string | null; onRetry?: () => void }) {
   const { send } = useChatActions();
   if (dishes === "failed") {
     return (
@@ -158,6 +161,7 @@ function Row({ title, dishes, more, busy, adding, onRetry }: { title: string; di
           <ChevronRight aria-hidden className="size-[18px]" />
         </button>
       </div>
+      {why && <p className="figures max-w-[68ch] text-small text-soft">{why}</p>}
       {/* A phone scrolls it sideways, with the next dish showing; wider screens fit it in. */}
       <ul className="scroll-quiet -mx-5 mt-3 flex snap-x scroll-px-5 gap-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 @4xl:grid-cols-4">
         {dishes.slice(0, 4).map((d, i) => (
@@ -175,6 +179,8 @@ export function Welcome({
   cuisines,
   quick,
   rated,
+  forYou = null,
+  onItsWay = false,
   onRetry,
   busy = false,
   adding = null,
@@ -189,6 +195,10 @@ export function Welcome({
   /** Both from the catalogue search, already filtered by the server for this person. Empty hides the row. */
   quick: RowDishes;
   rated: RowDishes;
+  /** What their own orders support. Null, and everything in it that is null, leaves the page as it is for a new person. */
+  forYou?: ForYou | null;
+  /** An order is on its way: nobody has to be offered it again. */
+  onItsWay?: boolean;
   onRetry?: () => void;
   /** The cart is being changed: one change at a time. */
   busy?: boolean;
@@ -198,6 +208,10 @@ export function Welcome({
 }) {
   const { send } = useChatActions();
   const half = rupees(Math.max(100, Math.round(me.profile.default_budget / 2 / 50) * 50));
+  const again = forYou ? offers(forYou, now, onItsWay) : [];
+  const ideas = forYou && ideasRow(forYou);
+  const chips = suggestions(me, now, cuisines, said.allergens);
+  if (forYou?.delivered) chips.splice(-1, 1, UNTRIED);
   return (
     <div className="scroll-quiet @container min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[84rem] px-5 pb-16 md:px-8 wide:px-12">
@@ -216,7 +230,7 @@ export function Welcome({
             <p className="mt-3 max-w-[34ch] text-lead text-soft">Say what you feel like eating. Genie finds it, checks it and orders it.</p>
             <Composer {...composer} large className="mt-7 flex-none max-md:hidden" />
             <ul aria-label="Examples" className="mt-5 flex flex-wrap gap-2 md:mt-4 @3xl:mb-auto">
-              {suggestions(me, now, cuisines, said.allergens).map((text) => (
+              {chips.map((text) => (
                 <li key={text}>
                   <button type="button" onClick={() => send(text)} className="min-h-11 rounded-full bg-raised px-4 py-2 text-left text-small leading-snug text-soft transition-colors hover:bg-lifted hover:text-ink">
                     {text}
@@ -228,6 +242,8 @@ export function Welcome({
         </div>
 
         <Facts me={me} said={said} only="rules" className="mt-4 -ml-2.5 md:hidden" />
+
+        {again.length > 0 && <PastOrders offers={again} busy={busy} />}
 
         <section className="mt-12 md:mt-10">
           <h2 className="type-heading text-lead">In the mood for</h2>
@@ -250,8 +266,9 @@ export function Welcome({
           </ul>
         </section>
 
+        {ideas && <Row {...ideas} dishes={forYou!.ideas!.dishes} busy={busy} adding={adding} />}
         <Row title={`Quickest to ${me.default_address?.label ?? "you"}`} dishes={quick} busy={busy} adding={adding} onRetry={onRetry} more="Something that arrives within 30 minutes" />
-        <Row title={`Top rated under ${half}`} dishes={rated} busy={busy} adding={adding} onRetry={onRetry} more={`The best rated dish under ${half}`} />
+        {!ideas && <Row title={`Top rated under ${half}`} dishes={rated} busy={busy} adding={adding} onRetry={onRetry} more={`The best rated dish under ${half}`} />}
 
         <p className="mt-14 text-small text-faint">
           The pictures show the kind of dish, not a restaurant&apos;s own.{" "}

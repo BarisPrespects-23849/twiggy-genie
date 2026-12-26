@@ -53,7 +53,7 @@ const nothing = () => {};
 export function DesignSystem() {
   const [count, setCount] = useState(2);
   return (
-    <ChatActionsProvider value={{ send: nothing, setQuantity: nothing, addDish: nothing, cancelOrder: nothing, go: nothing }}>
+    <ChatActionsProvider value={{ send: nothing, startWith: nothing, setQuantity: nothing, addDish: nothing, cancelOrder: nothing, go: nothing }}>
       <main className="scroll-quiet h-full overflow-y-auto" tabIndex={0} aria-label="Design system">
         <div className="mx-auto max-w-[76rem] px-5 pb-16 md:px-10">
           <header className="py-12">

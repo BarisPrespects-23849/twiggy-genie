@@ -25,6 +25,12 @@ export const isWhole = (o: ListedOrder): o is Order => "timeline" in o;
 
 export const isOver = (o: Pick<OrderView, "status">) => o.status === "DELIVERED" || o.status === "CANCELLED";
 
+/** Whether "my last order from there" means this one: delivered, and nothing newer from the same restaurant. */
+export const isLatestThere = (orders: ListedOrder[], id: string): boolean => {
+  const one = orders.find((o) => o.order_id === id);
+  return one?.status === "DELIVERED" && !orders.some((o) => o.restaurant.id === one.restaurant.id && o.status !== "CANCELLED" && o.placed_at > one.placed_at);
+};
+
 /** Once an order is cancelled, the steps that never happened are gone, not pending. */
 const happened = <S extends { reached: boolean }>(status: OrderStatus, steps: S[]): S[] =>
   status === "CANCELLED" ? steps.filter((s) => s.reached) : steps;

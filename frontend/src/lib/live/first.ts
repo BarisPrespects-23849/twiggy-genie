@@ -3,10 +3,10 @@
  * so that nothing has to wait until the scripts have run. The browser asks in the same way later (LiveStore), and at
  * once for an answer that is missing.
  */
-import type { CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, Me, OrderSummary } from "../contracts/rest.ts";
+import type { CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, ForYou, Me, OrderSummary } from "../contracts/rest.ts";
 import { splitName } from "../format/index.ts";
 
-export const PATHS = { cart: "cart", conversations: "conversations?limit=50", orders: "orders?limit=20", restrictions: "chat/restrictions" } as const;
+export const PATHS = { cart: "cart", conversations: "conversations?limit=50", orders: "orders?limit=20", restrictions: "chat/restrictions", forYou: "me/for-you" } as const;
 
 export interface Answers {
   cart: CartOut;
@@ -15,6 +15,8 @@ export interface Answers {
   restrictions: ChatRestrictions;
   quick: Found;
   rated: Found;
+  /** Asked for only if there are orders: a new person has nothing to look back on. */
+  forYou: ForYou;
 }
 
 /** Null: it failed or took too long. */

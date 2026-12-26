@@ -4,8 +4,10 @@ import { ArrowDown } from "lucide-react";
 import { useMemo } from "react";
 
 import { TurnView } from "@/components/chat/turn";
+import { OrderUpdates } from "@/components/order/order-updates";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "@/lib/chat/reducer";
+import { updates } from "@/lib/chat/updates";
 
 import { useFollow, useKeepFocus } from "./hooks";
 
@@ -25,7 +27,8 @@ const NONE: string[] = [];
 
 export function Conversation({ chat }: { chat: ChatState }) {
   const last = chat.turns.at(-1);
-  const { box, newest, onScroll, unseen, jump } = useFollow(last?.id, `${last?.blocks.length}/${last?.status}`);
+  const lines = useMemo(() => updates(chat.turns, chat.order), [chat.turns, chat.order]);
+  const { box, newest, onScroll, unseen, jump } = useFollow(last?.id, `${last?.blocks.length}/${last?.status}`, last ? lines[last.id]?.length : 0);
   useKeepFocus(last?.id, newest);
 
   const { dishes, promptId, phase, cart, order, turns } = chat;
@@ -53,6 +56,7 @@ export function Conversation({ chat }: { chat: ChatState }) {
               return (
                 <div key={turn.id} ref={latest ? newest : undefined}>
                   <TurnView turn={turn} latest={latest} picked={chat.turns[i + 1]?.added ?? NONE} context={context} />
+                  {lines[turn.id] && <OrderUpdates order={order!} lines={lines[turn.id]!} />}
                 </div>
               );
             })}

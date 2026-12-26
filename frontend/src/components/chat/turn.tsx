@@ -113,13 +113,15 @@ function BlockView({ block, turn, latest, picked, context }: { block: Block; tur
   switch (block.kind) {
     case "options":
       return <Options data={block.data} known={context.dishes} cart={context.cart} live={open(block.data.prompt_id)} picked={picked} />;
+    // Dishes are drawn once: as options, in the order or in Genie's own question if those exist.
     case "restaurants": {
-      // Dishes are drawn once: as options or in the order if those exist, and only when the turn is through.
+      // Only when the turn is through.
       const elsewhere = turn.blocks.some((b) => b.kind === "options" || b.kind === "checkout");
       return turn.status === "completed" && !elsewhere ? <Restaurants data={block.data} /> : null;
     }
     case "menu":
-      return <Menu data={block.data} />;
+      // Genie also reads a menu to check a dish it then asks about or orders. The question has its own button for it.
+      return turn.blocks.some((b) => b.kind === "checkout" || (b.kind === "question" && b.topic === "partial_order")) ? null : <Menu data={block.data} />;
     case "order":
       // The card stands where it is current, with the state the order has now; further up, one line keeps the history.
       return latest ? <OrderCard order={context.order?.order_id === block.data.order_id ? context.order : block.data} /> : <p className="text-small text-faint">{orderLine(block.data)}</p>;

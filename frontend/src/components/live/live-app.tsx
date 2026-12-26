@@ -15,7 +15,8 @@ import { withOutgoing } from "@/lib/live/chat-link";
 import { bringBack, draftKey, dropOthers } from "@/lib/live/draft";
 import { hereAt, listed } from "@/lib/live/places";
 import { LiveStore, type Browser } from "@/lib/live/store";
-import { fromOrder, isOver, isWhole } from "@/lib/orders";
+import { firstToTell, forgetTold } from "@/lib/live/told";
+import { fromOrder, isWhole } from "@/lib/orders";
 
 /** To the other tabs. One for this page: a second one would bring its own messages back to it. */
 let others: BroadcastChannel | null = null;
@@ -59,8 +60,8 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
 
   useEffect(() => store.visit(path), [store, path]);
 
-  // Every tick draws the whole page again. Seconds matter only while a price is held or an order is on its way.
-  const timed = (link.chat.pending !== null && !link.chat.pending.void) || (state.orders?.some((o) => !isOver(o)) ?? false);
+  // Every tick draws the whole page again. Seconds matter only while a price is held.
+  const timed = link.chat.pending !== null && !link.chat.pending.void;
   useEffect(() => {
     const tick = () => setNow(store.now());
     const [soon, timer] = [setTimeout(tick), setInterval(tick, timed ? 1000 : 30_000)];
@@ -73,6 +74,11 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
   const actions = useMemo<ChatActions>(
     () => ({
       send: store.send,
+      startWith: (text) => {
+        if (window.location.pathname !== "/") window.history.pushState(null, "", "/");
+        store.visit("/"); // now, not when Next.js has followed: the message belongs to a new conversation
+        void store.send(text);
+      },
       setQuantity: store.setQuantity,
       addDish: (dish, quantity) => void store.addDish(dish, quantity),
       cancelOrder: (id) => void store.cancelOrder(id),
@@ -110,6 +116,7 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
         chat={chat}
         quick={state.quick}
         rated={state.rated}
+        forYou={state.forYou}
         cuisines={state.cuisines}
         onRetryRows={store.retryRows}
         orders={state.orders}
@@ -158,7 +165,12 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
           </div>
         </Dialog>
       )}
-      <Toast text={state.toast} onDone={() => store.say(null)} />
+      <Toast
+        text={state.toast ?? state.news?.text ?? null}
+        quiet={!state.toast && state.news?.shown}
+        action={state.toast || !state.news ? undefined : { label: "View order", onPress: () => actions.go({ order: state.news!.order }) }}
+        onDone={store.said}
+      />
     </ChatActionsProvider>
   );
 }
@@ -171,5 +183,10 @@ const browser = (path: string, account: string): Browser => ({
   online: () => navigator.onLine,
   visible: () => document.visibilityState === "visible",
   tell: () => others?.postMessage("changed"),
-  draft: (text) => (text === null ? sessionStorage.removeItem(draftKey(account)) : bringBack(sessionStorage, draftKey(account), text)),
+  draft: (text) => {
+    if (text !== null) return bringBack(sessionStorage, draftKey(account), text);
+    sessionStorage.removeItem(draftKey(account));
+    forgetTold(localStorage);
+  },
+  firstToTell: (order, status) => firstToTell(localStorage, account, order, status, navigator.locks),
 });

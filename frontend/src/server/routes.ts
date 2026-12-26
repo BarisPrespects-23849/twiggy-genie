@@ -24,6 +24,7 @@ const path = (text: string) => new RegExp(`^${text.replaceAll("{uuid}", UUID)}$`
 
 const RULES: Rule[] = [
   { method: "GET", path: path("me") },
+  { method: "GET", path: path("me/for-you") },
   { method: "PATCH", path: path("me/profile") },
   { method: "POST", path: path("me/addresses"), query: { make_default: TRUE } },
   { method: "PATCH", path: path("me/addresses/{uuid}") },

@@ -3,9 +3,10 @@
  * newest answer and tells the screen. It never works out a price, a safety check or the state of an order.
  */
 import { applyCart, applyOrder, emptyChat, syncCart, withdraw, type ChatState } from "../chat/reducer.ts";
-import type { CartSnapshot } from "../contracts/chat.ts";
-import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
+import type { CartSnapshot, OrderStatus } from "../contracts/chat.ts";
+import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, ForYou, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
 import { allergenName } from "../format/index.ts";
+import { reachedNow } from "../order-words.ts";
 import { isOver, isWhole, type ListedOrder } from "../orders.ts";
 import { ApiError, createApi, passing, type Api, type Call } from "./api.ts";
 import { ChatLink, isRunning, type LinkOptions, type Sent } from "./chat-link.ts";
@@ -31,6 +32,8 @@ export interface LiveState {
   restrictions: ChatRestrictions;
   quick: Row;
   rated: Row;
+  /** What the person's own orders support. Null: none, not known yet, or a server that doesn't say. */
+  forYou: ForYou | null;
   /** Kinds of food that somebody delivers to this address and that fit this person, from the same search. */
   cuisines: string[] | null | "failed";
   /** The open conversation is complete, and the cart beside it is the one the server has now. */
@@ -46,6 +49,8 @@ export interface LiveState {
    */
   quietCart: boolean;
   toast: string | null;
+  /** An order just reached this step. `shown`: the page they are on shows it already, so it is only read out. */
+  news: { order: string; text: string; shown: boolean } | null;
   /** A dish from another restaurant waits for the person to give up the cart they have. */
   swap: { dish: Dish; quantity: number; from: string | null; version: number | undefined } | null;
 }
@@ -63,6 +68,8 @@ export interface Browser {
   tell: () => void;
   /** A message the server may not have, for after the next log-in; null drops whatever was written. */
   draft: (text: string | null) => void;
+  /** Whether no tab has told the person about this step yet. From now on one has. */
+  firstToTell: (order: string, status: OrderStatus) => Promise<boolean>;
 }
 
 const WAIT = "Genie is still working on your last message. Try again in a moment.";
@@ -83,6 +90,8 @@ export class LiveStore {
   private again: { timer: ReturnType<typeof setTimeout>; at: number } | null = null;
   private tracker: ReturnType<typeof setTimeout> | null = null;
   private rowsFor = "";
+  private pastFor = "";
+  private running = false;
   private mine = false;
   /** The conversation whose history is there while its cart is still being asked for. */
   private opening: string | null = null;
@@ -104,12 +113,14 @@ export class LiveStore {
       quick: first.quick?.dishes ?? null,
       rated: first.rated?.dishes ?? null,
       cuisines: first.quick?.cuisines ?? null,
+      forYou: first.forYou ?? null,
       ready: !hereAt(browser.path())?.talk,
       saving: false,
       wanted: null,
       adding: null,
       quietCart: false,
       toast: null,
+      news: null,
       swap: null,
     };
     this.api = createApi(me.id, { onSessionEnd: this.sessionEnd, onServerTime: this.serverTime });
@@ -132,7 +143,7 @@ export class LiveStore {
   visit(path: string): void {
     const here = hereAt(path);
     // What was said about the page before does not belong to this one, and a new page may as well come with its panel.
-    if (this.state.toast || this.state.quietCart) this.set({ toast: null, quietCart: false });
+    if (this.state.toast || this.state.news || this.state.quietCart) this.set({ toast: null, news: null, quietCart: false });
     if (!here) return;
     if (here.talk !== undefined && here.talk !== this.link.getSnapshot().id) {
       this.opening = null;
@@ -156,6 +167,7 @@ export class LiveStore {
   }
 
   start(): void {
+    this.running = true;
     const talk = hereAt(this.browser.path())?.talk ?? null;
     this.opening = null;
     this.set({ ready: talk === null });
@@ -165,6 +177,11 @@ export class LiveStore {
 
   stop(): void {
     this.link.close();
+    this.quiet();
+  }
+
+  private quiet(): void {
+    this.running = false;
     if (this.again) clearTimeout(this.again.timer);
     if (this.tracker) clearTimeout(this.tracker);
     this.again = this.tracker = null;
@@ -185,6 +202,7 @@ export class LiveStore {
     void this.read<ChatRestrictions>("restrictions", PATHS.restrictions, (restrictions) => {
       this.set({ restrictions });
       this.readRows();
+      this.readPast();
     });
   };
 
@@ -268,6 +286,18 @@ export class LiveStore {
     void row("rated");
   }
 
+  /** Read again only when an order began or ended, or when what can be offered to this person changed. */
+  private readPast(): void {
+    const { me, restrictions, orders } = this.state;
+    if (!orders?.length) return; // nothing to look back on
+    const now = JSON.stringify([me.profile, me.default_address, restrictions, orders.slice(0, 30).map((o) => [o.order_id, isOver(o) && o.status])]);
+    if (now === this.pastFor) return;
+    this.pastFor = now;
+    void this.read<ForYou>("forYou", PATHS.forYou, (forYou) => this.set({ forYou })).then((how) => {
+      if (how === "failed") this.pastFor = "";
+    });
+  }
+
   // ---- Orders ------------------------------------------------------------------------------------------------------
 
   private readOrders = () =>
@@ -282,7 +312,13 @@ export class LiveStore {
       this.set({ orders: [...first, ...older], ...(older.length === 0 && { cursor: next_cursor }) });
       this.fillOrders();
       this.track();
-      for (const o of newest) if ((whole.get(o.order_id)?.status ?? o.status) !== o.status) void this.readOrder(o.order_id);
+      this.readPast();
+      for (const o of newest) {
+        const before = old.find((k) => k.order_id === o.order_id);
+        if (!before || before.status === o.status) continue;
+        if (isWhole(before)) void this.readOrder(o.order_id);
+        else void this.tellStep(o);
+      }
     });
 
   moreOrders = async (): Promise<void> => {
@@ -302,9 +338,10 @@ export class LiveStore {
     for (const o of this.state.orders ?? []) if (!isWhole(o)) void this.readOrder(o.order_id);
   }
 
-  private async readOrder(id: string): Promise<void> {
+  private async readOrder(id: string) {
     const how = await this.read<Order>(`order ${id}`, `orders/${id}`, this.putOrder);
     if (how instanceof ApiError && how.status === 404) this.set({ missingOrder: id });
+    return how;
   }
 
   private putOrder = (order: Order): void => {
@@ -312,26 +349,50 @@ export class LiveStore {
     const at = known.findIndex((o) => o.order_id === order.order_id);
     const orders = at < 0 ? [...known, order].sort((a, b) => b.placed_at.localeCompare(a.placed_at)) : known.with(at, order);
     this.set({ orders });
-    this.link.update((c) => applyOrder(c, toTimeline(order, order.status === "CANCELLED" ? "cancel" : "track")));
+    if (at >= 0 && known[at]!.status !== order.status) void this.tellStep(order);
+    this.showInChat(order);
     this.track();
+    this.readPast();
   };
 
-  /** Asks again when the server said the order would move on. */
+  private showInChat = (order: Order): void => this.link.update((c) => applyOrder(c, toTimeline(order, order.status === "CANCELLED" ? "cancel" : "track")));
+
+  /** An order moved on while this page was open. Told once in all tabs, and never by going anywhere. */
+  private async tellStep({ order_id, status, restaurant }: ListedOrder): Promise<void> {
+    const inChat = () => this.link.getSnapshot().chat.order;
+    const said = inChat()?.order_id === order_id && inChat()!.status === status; // Genie did, in its reply
+    if (!(await this.browser.firstToTell(order_id, status)) || said || !this.running) return;
+    const mine = inChat()?.order_id === order_id;
+    const where = hereAt(this.browser.path())?.where;
+    const shown = where === "orders" || (where === "chat" ? mine : typeof where === "object" && where.order === order_id);
+    this.set({ news: { order: order_id, text: reachedNow(status, restaurant.name), shown } });
+  }
+
+  /**
+   * The server says when each order moves on, and nothing but a cancellation can come before that. So each step costs one
+   * request. Between them only this device's own clock is looked at, because its timers stand still while it sleeps.
+   * While an order can still be cancelled, perhaps on another device, it is read every half minute.
+   */
   private track(): void {
     if (this.tracker) clearTimeout(this.tracker);
     this.tracker = null;
     const active = (this.state.orders ?? []).filter((o) => !isOver(o));
-    if (!active.length || !this.browser.visible()) return;
-    const due = Math.min(...active.map((o) => (isWhole(o) && o.next_update_at ? Date.parse(o.next_update_at) - this.now() : 0)));
+    if (!this.running || !active.length || !this.browser.visible()) return;
+    const due = (o: ListedOrder) => (isWhole(o) && o.next_update_at ? Date.parse(o.next_update_at) - this.now() : 0);
     this.tracker = setTimeout(() => {
       this.tracker = null;
-      void Promise.all(active.map((o) => this.readOrder(o.order_id))).then(() => this.tracker ?? this.track());
-    }, clamp(due + 300, 1500, 15_000));
+      if (!this.browser.visible()) return; // `wake` goes on from here
+      const now = active.filter((o) => due(o) <= 0 || (isWhole(o) && o.cancellable));
+      void Promise.all(now.map((o) => this.readOrder(o.order_id))).then((how) => {
+        if (!this.tracker && !how.includes("failed")) this.track(); // what failed is asked again by `later`
+      });
+    }, clamp(Math.min(...active.map(due)) + 300, 1500, 30_000));
   }
 
   cancelOrder = async (id: string): Promise<void> => {
     try {
       this.putOrder(await this.api.json<Order>(`orders/${id}/cancel`, { method: "POST" }));
+      this.set({ news: null }); // they did it themselves
       this.say("The order is cancelled.");
       this.browser.tell();
     } catch (error) {
@@ -377,8 +438,18 @@ export class LiveStore {
       this.opening = null;
       if (this.cart) this.showCart(this.cart); // it came before the history did
       this.set({ ready: true });
+      this.catchUp();
     });
   };
+
+  /** The history ends where the conversation did. Its order may have moved on since. */
+  private catchUp(): void {
+    const { order } = this.link.getSnapshot().chat;
+    if (!order || isOver(order)) return;
+    const known = this.state.orders?.find((o) => o.order_id === order.order_id);
+    if (known && isWhole(known)) this.showInChat(known);
+    else void this.readOrder(order.order_id);
+  }
 
   /** After a turn everything it can change is read again. Reading a history changes nothing. */
   private settled = (changed: boolean): void => {
@@ -543,6 +614,7 @@ export class LiveStore {
     if (this.left) return;
     this.left = true;
     this.link.forget(); // the next page may take a moment
+    this.quiet();
     this.browser.leave(url);
   }
 
@@ -566,7 +638,9 @@ export class LiveStore {
 
   // ---- Telling the screen ------------------------------------------------------------------------------------------
 
-  say = (toast: string | null): void => this.set({ toast });
+  say = (toast: string): void => this.set({ toast });
+  /** The message has been there long enough. What the person did comes before what an order did, and hides none of it. */
+  said = (): void => this.set(this.state.toast ? { toast: null } : { news: null });
 
   private words(error: unknown, unreachable = UNREACHABLE): string {
     if (passing(error)) return unreachable;

@@ -30,9 +30,10 @@ const NEAR = 96;
 
 /**
  * Keeps the newest exchange in view: its start if it is taller than the screen, its end otherwise. As soon as the
- * person scrolls away to read, it stops, and says so when something new has come.
+ * person scrolls away to read, it stops, and says so when something new has come. `below`: lines about an order that came
+ * after it. They are followed too, but are no news from Genie.
  */
-export function useFollow(turnId: string | undefined, progress: string) {
+export function useFollow(turnId: string | undefined, progress: string, below = 0) {
   const box = useRef<HTMLDivElement>(null);
   const newest = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -55,6 +56,10 @@ export function useFollow(turnId: string | undefined, progress: string) {
     else setUnseen(true);
     seenTurn.current = turnId;
   }, [turnId, progress, jump]);
+
+  useLayoutEffect(() => {
+    if (following.current) jump();
+  }, [below, jump]);
 
   // The keyboard opens, or the order panel does: what was in view stays in view.
   useEffect(() => {

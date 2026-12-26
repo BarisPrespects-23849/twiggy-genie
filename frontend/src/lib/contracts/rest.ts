@@ -128,6 +128,29 @@ export interface CartOut {
 /** One item of GET /api/orders. The dishes and the timeline are only in GET /api/orders/{id}. */
 export type OrderSummary = Pick<Order, "order_id" | "status" | "placed_at" | "restaurant" | "total" | "item_count" | "estimated_delivery_at">;
 
+/** An earlier order as it could be ordered today. */
+export interface PastOrder {
+  restaurant_name: string;
+  cuisine: string;
+  placed_at: string;
+  items: { dish_id: string; name: string; quantity: number; price_then: number; price: number | null; problem: string | null }[];
+  /** At today's prices. Null if something in it can't be ordered now. */
+  total: number | null;
+  available: boolean;
+  /** So many of the last `of` delivered orders were this one. */
+  times: number | null;
+  of: number | null;
+}
+
+/** GET /api/me/for-you: what this person's own orders support. A part they don't support is null. */
+export interface ForYou {
+  delivered: number;
+  usual: PastOrder | null;
+  last: PastOrder | null;
+  /** Dishes they have not had lately, of the kind they order most (`cuisine`), for what they usually spend (`spend`). */
+  ideas: { cuisine: string | null; times: number | null; of: number; spend: number | null; dishes: CatalogueDish[] } | null;
+}
+
 /** The limits a person set by saying them. They hold for the cart until an order is placed or they are taken back. */
 export type Limit = "max_total" | "max_eta_minutes" | "max_spice";
 
