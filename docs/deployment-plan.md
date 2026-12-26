@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, ninth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. Every phase marked 🔒 needs its own approval.
+26 December 2026, tenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December); phase 7 is open. The better conversations (Phases 7A.1 to 7A.4) and the calmer web app (7B) exist only in the local `main`: they need a push **and** a Railway deployment, each with its own approval. **The push now changes the web app too.** Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -41,7 +41,7 @@ The text of the finished phases stays as the instructions they were; under each 
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Phases 7A.1 to 7A.4, which change only the backend. No migration, no new variable, no new or changed tool, input or output field. One visible change on `/mcp`: the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
+| Waiting for a push and for Railway | Phases 7A.1 to 7A.4 (backend) and 7B (web app and backend, [report](phase-7b-report.md)). No migration, no new variable, no new or changed tool, input or output field. Two visible changes on `/mcp`: some descriptions say that time and spice limits end with the order, and the closest options of a search without a match no longer repeat one dish in several sizes. **Rolling Railway back to `42e618e` works**, also after people have used the new version: tested on 26 December in both directions ([report](../evals/results/2026-12-26-phase7a3-live.md#rolling-back-to-the-live-version)). Saved conversations open; only the lists shown earlier are forgotten. Change nothing in the database. (This line used to say the opposite, which was wrong.) |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -296,8 +296,7 @@ details.
 
 Still small and not built: a line about invented details on the sign-up page, a CI job for the web app.
 
-**Known and left as it is:** if a session runs out (after 7 days) in the very moment a message is sent, the typed words can be missing after the new log-in. Nothing is sent, ordered or changed.
-The browser test for it failed once in a full run and 2 times in 24 under load. The fix is small: keep the draft until the server has taken the message.
+**Corrected in 7B, not live yet:** if a session runs out in the very moment a message is sent, the typed words could be missing after the new log-in. They now come back for the same account.
 
 The five days end on 25 December.
 

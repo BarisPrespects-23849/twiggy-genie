@@ -4,7 +4,7 @@
 > [the report](../evals/results/2026-12-25-phase7a2-conversation.md). Of item 5, a price limit ends with the order; a time or spice limit
 > still stays until it is released. That is a deliberate rule of the server ([ARCHITECTURE.md](../ARCHITECTURE.md#constraint-releases-and-who-may-weaken-what-4d-hardening)), so changing it needs a decision.
 > Phase 7A.4 (26 December) added dislikes, earlier lists and a stricter reading of interest, also local only, and
-> [recommends](../evals/results/2026-12-26-phase7a4-corrections.md#limits-that-outlive-the-order-recommendation-nothing-changed) to end time and spice limits with the order.
+> [recommends](../evals/results/2026-12-26-phase7a4-corrections.md#limits-that-outlive-the-order-recommendation-nothing-changed) to end time and spice limits with the order; approved, and built in Phase 7B.
 > The text below is the record of 23 December and stays as it was.
 
 What Genie does not yet do well in a conversation, for the phase after the web app's integration. **Nothing here has been

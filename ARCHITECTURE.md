@@ -994,9 +994,9 @@ Credentials, checked separately (tests in `tests/test_constraint_release.py`, `t
 Why agents may drop time and spice limits but not money or safety (team decision, 2026-12-22): a stated limit such as "under ₹300" is a promise to the user, and an agent that can lift it can order at ₹343 without anyone being asked, because the budget and ₹2,000 gates are not reached. A dropped allergy can't be caught later either.
 
 - **How a user raises a limit in chat.** Genie asks, and the user answers. `limit_approved` in `app/chat/runner.py` then checks the question stored before the turn, the amount, the reply's question id and that the message is a plain yes. Only then does the host, which accepts session tokens only, call `approve_spending_limit`. Genie's own MCP token can't. This records a yes sent from a signed-in session; it does not prove who typed it.
-- **When a limit ends.** A successful `place_order` ends the spending limit. Emptying the cart, a refused placement or a replayed one does not.
+- **When a limit ends.** A successful `place_order` ends the spending, delivery-time and spice limits, in the order's own transaction (time and spice since Phase 7B). Emptying the cart, an open approval, a failed or refused placement and a replayed one end nothing, and cancelling the order brings nothing back. Diet, allergies and the profile, with its usual budget, stay. A chat that still remembers an ended limit drops it when it next reads the cart.
 - **Older reset requests** (`reset_limits: true`, a bare `DELETE /api/cart/constraints`) are accepted and mean "what this credential may release". The reply lists what is still in force.
-- **Limits of this design.** The server can't enforce a limit that an agent never passes on. An eval user has no session, so they can't raise a limit until an order is placed. Delivery-time and spice limits don't end with the order.
+- **Limits of this design.** The server can't enforce a limit that an agent never passes on. An eval user has no session, so they can't raise a limit until an order is placed.
 
 ### Bounded context
 

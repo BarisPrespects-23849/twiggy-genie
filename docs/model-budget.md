@@ -51,7 +51,7 @@ Pacing, the circuit breakers, the order of the models and the limit of 4 request
 
 ## What a person sees
 
-> You've used today's messages that need the language model, so I can't work out new requests in your own words until 13:30 IST tomorrow. Nothing was added or
+> You've used today's messages that need AI, so I can't work out new requests in your own words until 13:30 IST tomorrow. Nothing was added or
 > ordered. You can still browse restaurants and change your cart in the app, and 'checkout', 'track my order' and 'cancel my order' work here as usual.
 
 - There are two more versions: the rest is kept for people who have used it less, and the day is used up for everybody. All three also exist in Hinglish.

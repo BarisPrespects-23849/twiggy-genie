@@ -68,6 +68,7 @@ none of them mentions resetting a limit. The default-budget and ₹2,000 gates s
   could empty the cart to get around the limit. An eval user who wants a higher limit before ordering has no way
   to approve it.
 - **Delivery-time and spice limits.** Agents may still release these two, and they do not end with the order.
+  (Changed in Phase 7B, 26 December: they now end with the order, like the spending limit.)
 - **What stays impossible.** The server cannot enforce a limit that an agent never passes on.
 
 ## 3. Backward compatibility of `reset_limits`
