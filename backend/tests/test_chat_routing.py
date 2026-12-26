@@ -162,22 +162,57 @@ async def test_a_browser_that_leaves_during_a_race_changes_nothing(
         assert [i["quantity"] for i in (await u.tool("view_cart"))["items"]] == [1]
 
 
+class Hanging:
+    """The first provider keeps everybody waiting until all of them wait at once, the second one was asked,
+    and the rest of the API answered three times meanwhile. It waits for that state, not for a time: with a
+    fixed 1.4 s the answers came 0.1 s before the deadline, and on a slow machine after it. If people have to
+    queue, or the API stands still, the state is not reached in time and the test fails."""
+
+    def __init__(self, people: int, longest: float = 2.0) -> None:
+        self.people, self.longest = people, longest
+        self.asked, self.second, self.others, self.together = 0, False, 0, False
+        self._changed = threading.Condition()
+
+    def __call__(self, n: int) -> str:
+        with self._changed:
+            self.asked += 1
+            self._changed.notify_all()
+            self.together |= self._changed.wait_for(lambda: self.second and self.others >= 3, self.longest)
+        return "ok"
+
+    def other(self, n: int) -> tuple[float, str]:
+        with self._changed:
+            self.second = True
+            self._changed.notify_all()
+        return 0.1, "ok"
+
+    def answered(self) -> None:
+        """Somebody else's request was answered. Counts once all of them wait."""
+        with self._changed:
+            self.others += self.asked == self.people
+            self._changed.notify_all()
+
+
 async def test_many_users_while_the_first_provider_hangs(chat: SimpleNamespace, engine: Engine) -> None:
     """Bounded threads, bounded waits, and the rest of the API stays quick."""
-    chat.behave(always(1.4, "ok"), always(0.1, "ok"))
+    first = Hanging(12)
+    chat.behave(first, first.other)
     server = chat.server
     tokens = await asyncio.gather(*(asyncio.to_thread(signup, server.base) for _ in range(12)))
     users = [User(server, t) for t in tokens]
     conversations = await asyncio.gather(*(u.new() for u in users))
-    slowest, stop, peak = 0.0, False, 0
+    slowest, until_then, stop, peak = 0.0, 0.0, False, 0
 
     async def watch() -> None:
-        nonlocal slowest, peak
+        nonlocal slowest, until_then, peak
         async with httpx.AsyncClient(base_url=server.base) as http:
             while not stop:
                 t0 = time.perf_counter()
                 assert (await http.get("/health")).status_code == 200
                 slowest = max(slowest, time.perf_counter() - t0)
+                if not first.together:
+                    until_then = slowest
+                first.answered()
                 peak = max(peak, sum(t.name.startswith("genie-model") for t in threading.enumerate()))
                 await asyncio.sleep(0.05)
 
@@ -191,11 +226,16 @@ async def test_many_users_while_the_first_provider_hangs(chat: SimpleNamespace, 
         await u.close()
     assert all(last(ev, "turn.completed")["status"] == "completed" for ev in got)
     adds = [tools(ev).count("add_to_cart") for ev in got]
+    assert first.together  # all twelve were with the first provider in the same moment
     assert max(adds) == 1 and sum(adds) >= 6
     with engine.connect() as conn:
         lines = conn.execute(text("SELECT quantity FROM cart_items")).scalars().all()
     assert lines == [1] * sum(adds)  # one line of one for every user who was answered
     sent = [len(m.bodies) for m in vars(chat.models).values()]
-    assert sum(sent) <= 2 * len(users) and peak <= 32 and slowest < 1.0 and took < 8
+    assert sum(sent) <= 2 * len(users) and peak <= 32 and took < 8
+    # Quick until the provider answers. Then twelve orders are worked on in one instant: a slow machine needs
+    # a second and a half for that.
+    assert until_then < 1.0 and slowest < 3.0
     print(f"\n  12 users in {took:.1f} s, requests {sent}, {peak} model threads")
-    print(f"  slowest /health {slowest * 1000:.0f} ms")
+    until_then, slowest = until_then * 1000, slowest * 1000
+    print(f"  slowest /health {until_then:.0f} ms before the first provider answers, {slowest:.0f} ms in all")
