@@ -5,6 +5,7 @@ Dataset names appear here as test data only."""
 
 import asyncio
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from app.core.clock import ManualClock
 from app.core.config import Settings
 from app.domain.constants import CITY_CENTRES
 from app.genie import weather
-from app.genie.suggest import SUITS_HOUR, Dish
+from app.genie.suggest import SUITS_HOUR, Dish, part_of_day
 from app.genie.weather import Sky
 from tests.genie_state import cart_rows
 from tests.test_chat import (  # noqa: F401 - fixtures
@@ -192,6 +193,15 @@ def sky(server: Server) -> Iterator[Any]:
     runner.weather = None
 
 
+@pytest.fixture
+def in_india(clock: ManualClock, hour: int) -> Iterator[None]:
+    """It is this hour in India, whenever the tests run: what a kitchen is suggested for depends on it."""
+    now = clock.now()
+    clock.set((now + timedelta(hours=5.5)).replace(hour=hour, minute=30) - timedelta(hours=5.5))
+    yield
+    clock.set(now)
+
+
 def first(ev: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
     """The first option: the kitchen it comes from, and the dish."""
     one = last(ev, "results.comparison")["options"][0]["dish"]
@@ -207,6 +217,8 @@ def source(ev: list[dict[str, Any]]) -> Any:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("in_india")
+@pytest.mark.parametrize("hour", [2, 8, 13, 17, 20])  # night, breakfast, lunch, snack, dinner
 @pytest.mark.parametrize(
     ("now", "said"),
     [
@@ -216,13 +228,18 @@ def source(ev: list[dict[str, Any]]) -> Any:
     ],
 )
 async def test_an_open_request_follows_the_weather_and_says_so(
-    server: Server, clock: ManualClock, sky: Any, now: dict[str, Any], said: str
+    server: Server, clock: ManualClock, sky: Any, now: dict[str, Any], said: str, hour: int
 ) -> None:
     s = sky(now)
     async with user(server, default_budget=1000) as u:
         reply, ev = await Chat(u).say("surprise me")
         kitchen, d = first(ev)
         kind = read("Bengaluru", now, NOW).kind  # type: ignore[union-attr]
+        if kind == "cool" and (part := part_of_day(hour)) in ("breakfast", "snack"):
+            # No kitchen of these hours is one for cold weather, and the hour counts for more.
+            assert kitchen in SUITS_HOUR[part] and not {"North Indian", "Biryani"} & set(SUITS_HOUR[part])
+            assert "°C" not in reply and source(ev) is None and len(s.asked) == 1
+            return
         assert said in reply and source(ev) == "open-meteo"
         if kind == "hot":
             assert d["spice"] <= 1
