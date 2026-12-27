@@ -2,6 +2,8 @@
 
 26 December 2026. For the two of us. Everything here is on the local branch `release/7d`: not pushed, not live. Live is `bea19cb` (Phases 1 to 7C.4).
 
+> **Added on 27 December:** all of this is live since that day, with commit `493c3a2` ([what was checked](deployment-plan.md#the-release-of-phase-7d--15-minutes)). The text below is unchanged and describes the day it was written.
+
 - [What was found and corrected](#what-was-found-and-corrected)
 - [What was checked and found in order](#what-was-checked-and-found-in-order)
 - [What stays open](#what-stays-open)
@@ -44,7 +46,7 @@ No migration, no new table, no change to the MCP tools or the required endpoints
 6. **A sentence about an allergy in general** ("I read an article about shellfish allergy") can be taken as the writer's. Genie says so, and it can be removed. The error is on the careful side.
 7. **Little reserve when Gemini is busy:** Groq's free plan reads about two messages a minute for everybody together. After that Genie works by its rules alone and says so.
 8. **The conversation sets show no change** (six sets, 439 scripted messages, same results as before this audit). That says nothing new about a real model.
-9. The known [limits of the conversation](../README.md#known-limitations-of-genie) are unchanged.
+9. The known [limits of the conversation](engineering-log.md#known-limitations-of-genie) are unchanged.
 
 ## Requirements, one by one
 

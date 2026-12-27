@@ -2,6 +2,8 @@
 
 26 December 2026. For the two of us. Everything ran on this Mac. Nothing was pushed or deployed, and nothing touched production except two public pages without database access.
 
+> **Added on 27 December:** all of this is live since that day, with commit `493c3a2` ([what was checked](deployment-plan.md#the-release-of-phase-7d--15-minutes)). The text below is unchanged and describes the day it was written.
+
 ## In short
 
 - **The app under test is commit `f33b0ac`.** Later commits on `release/7d` add only a runner, tests and documents. The real-model run was made at `c06b32a`, with the same app.

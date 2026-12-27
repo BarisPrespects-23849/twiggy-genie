@@ -2,6 +2,8 @@
 
 26 December 2026. For the two of us. Built and tested locally on `release/7d`; not pushed, not live. Group orders were assessed, not built.
 
+> **Added on 27 December:** all of this is live since that day, with commit `493c3a2` ([what was checked](deployment-plan.md#the-release-of-phase-7d--15-minutes)). The text below is unchanged and describes the day it was written.
+
 - [7D.1 Live order tracking over SSE](#7d1-live-order-tracking-over-sse)
 - [7D.2 Voice](#7d2-voice)
 - [7D.3 Weather](#7d3-weather)
