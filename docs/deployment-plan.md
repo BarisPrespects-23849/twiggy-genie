@@ -1,6 +1,6 @@
 # Going live, step by step
 
-26 December 2026, fourteenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and Phases 7A to 7C.4 are live since 26 December; phase 7 is open. **Next: [the release of Phase 7D](#the-release-of-phase-7d--15-minutes)**, both sides. Every phase marked 🔒 needs its own approval.
+27 December 2026, fifteenth version. For the two of us. **Phases 1 to 6 are done** (24 and 25 December), and all features are live since 27 December ([the release of Phase 7D](#the-release-of-phase-7d--15-minutes)). The test accounts of phase 7 exist; **open: the hand-in and the upgrade of Railway.** Every phase marked 🔒 needs its own approval.
 The text of the finished phases stays as the instructions they were; under each stands what really happened.
 
 ## In short
@@ -33,15 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 26 December 2026, after the release of Phase 7C.4 |
+| | 27 December 2026, after the release of Phases 7D to 8B |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `bea19cb` since 26 December (`2b1bc07` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`: `bea19cb` |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `493c3a2` since 27 December, 11:51 IST (`bea19cb` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`. Later commits than `493c3a2` change documents only |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Waiting for a push and for Railway | Branch `release/7d`: Phases 7D.1 to 7D.3, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way), [voice](../ARCHITECTURE.md#voice) and [weather](../ARCHITECTURE.md#weather). One new address, `GET /api/orders/events`. No migration, package or MCP change. One new variable, set by the image: `WEATHER_ENABLED=true` |
+| Newest features | Phases 7D.1 to 7D.3, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way), [voice](../ARCHITECTURE.md#voice) and [weather](../ARCHITECTURE.md#weather). One new address, `GET /api/orders/events`. No migration, package or MCP change. One new variable, set by the image: `WEATHER_ENABLED=true` |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -245,7 +245,23 @@ details.
 
 ## The release of Phase 7D 🔒 (15 minutes)
 
-Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice), 7D.3 (weather) and the corrections of [Phase 8A](phase-8a-report.md) and [8B](phase-8b-report.md). No migration and no new variable. The same steps as for 7C.4 below, and six things of its own:
+Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voice), 7D.3 (weather) and the corrections of [Phase 8A](phase-8a-report.md) and [8B](phase-8b-report.md). No migration and no new variable. The same steps as for 7C.4 below, and six things of its own.
+
+**Done on 27 December** with `493c3a2`: a plain fast-forward of `main` at 01:47 IST after four green CI jobs, Vercel by itself, Railway by hand at 11:51 IST. Checked on the live site with 8 temporary accounts, all deleted afterwards:
+
+| Check | Result |
+|---|---|
+| `/ready`, database role, schema, 13 tools | As expected: `twiggy_app` without extra rights, `d1b8069b199c`, tools identical to the contract |
+| MCP, 3 workflow checks and 15 traps | Python SDK 18 of 18. Inspector 17 of 18 (one connection timed out while this Mac was busy), then 18 of 18; 60 more connections without a fault |
+| `live_checks` | 19 of 19 |
+| Browser: accounts, isolation, cart, two approvals, consent, invalid ids, cancellation, log-out | 15 of 15 in the second run. **The first stopped at the sign-up:** the page stayed on "Creating your account", and no account was made. 18 later tries worked; the cause is unknown |
+| A companion's allergy | An older confirmation became stale, the preview was blocked, button and agent refused the dish, also after the chat was deleted. It ended with the order |
+| Tracking over SSE | One order followed for 18 minutes: each step within about half a second, none twice, caught up after 14 seconds offline. While several checks ran at once Vercel cut some streams early (after 10 to 226 s); the page went on within a second and missed nothing. Later streams lasted the full 240 s |
+| Weather | "It feels like 27°C in Bengaluru right now", with the link to the source |
+| Voice | Buttons and permission present on both screen sizes. The microphone was tried by the team, not by these checks |
+| One conversation with the real model | Seven messages, with a choice, an edit and two approvals, led to one order of ₹682 with its separate budget approval. Between 2 and 8 of 10 approved requests: the exact number can't be seen from outside |
+
+What the plan had asked for:
 
 - **One allergy on three ways in**, without a model: "my son is allergic to peanuts", "yes", then a peanut dish by button and over MCP. Both refuse it, and Preferences shows it under "next order only".
 - **Any order of the two builds is fine.** A new page with the old backend gets a 404 for the stream and asks as before. An old page never uses the stream. A rollback of either side is harmless for the same reason.
@@ -318,6 +334,8 @@ promotes a build. Never go below `06511a4` with the backend.
    preferences, order pretend food and make MCP tokens for that account; not change the password, delete the account or reach anybody else's data.
 3. README: live address, the logins, the call for a test token, "or sign up yourself", and that an account has a daily limit of model requests. The push publishes it, and Vercel deploys it again.
 
+**The accounts were made on 27 December** through the public sign-up: Asha, Jinal and Ravi, all `@example.com`. Asha has three delivered orders, so that "my usual" has something to show. Keep them until judging is over. If somebody spoils a profile, log in and set it back; the README lists what it should be.
+
 **You:** open the page in a private window and on your phone, then hand in. Afterwards Vercel → Settings → Git → **Disconnect**, so that no push changes the page any more. Railway's automatic deployments stay off.
 
 ## If something goes wrong
@@ -361,7 +379,7 @@ promotes a build. Never go below `06511a4` with the backend.
 
 Still small and not built: a line about invented details on the sign-up page, a CI job for the web app.
 
-**Corrected in 7B, not live yet:** if a session runs out in the very moment a message is sent, the typed words could be missing after the new log-in. They now come back for the same account.
+**Corrected in 7B:** if a session runs out in the very moment a message is sent, the typed words could be missing after the new log-in. They now come back for the same account.
 
 The five days end on 25 December.
 
