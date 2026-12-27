@@ -1,6 +1,6 @@
 # Architecture
 
-How Twiggy Genie is built, why, and what the choices cost. It describes the application that is live since 27 December 2026 (commit `493c3a2`). The [README](README.md) says how to use it; the [engineering log](docs/engineering-log.md) holds the results of each phase.
+How Twiggy Genie is built, why, and what the choices cost. It describes the application that is live since 27 December 2026 (commit `08ca2a8`). The [README](README.md) says how to use it; the [engineering log](docs/engineering-log.md) holds the results of each phase.
 
 The first part, down to [Backend layout](#backend-layout), is the whole system in a few minutes. After it, each section goes into the detail of one part and names its phase, because the design grew in phases.
 

@@ -33,15 +33,15 @@ The text of the finished phases stays as the instructions they were; under each 
 
 ## Where we are
 
-| | 27 December 2026, after the release of Phases 7D to 8B |
+| | 27 December 2026, after the release of Phase 9D |
 |---|---|
-| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `493c3a2` since 27 December, 11:51 IST (`bea19cb` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
-| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`. Later commits than `493c3a2` change documents only |
+| API and MCP | <https://twiggy-genie-production-163af0d8.up.railway.app>, Railway, Singapore, commit `08ca2a8` since 27 December, 16:20 IST (`493c3a2` before), 13 tools, healthcheck `/startup`, model **on** (Gemini 3.5 Flash-Lite, then GPT-OSS 120B on Groq, then Gemini 3.1 Flash-Lite) |
+| Web app | <https://twiggy-genie-ruby-omega.vercel.app>, Vercel, always built from the newest commit of GitHub's `main`. Later commits than `08ca2a8` change documents and one test only |
 | Its region | Singapore (`sin1`), since the push of 24 December 17:24 UTC |
 | Database | Neon, Singapore, schema `d1b8069b199c`. The server logs in as `twiggy_app` since 10:10 UTC on 24 December; until then it was the owner, `neondb_owner` |
 | Backup | Neon branch `before-chat`: do not change it |
 | Railway | Trial: $4.85 and 28 days left on 24 December. At most 10 restarts after a failure, old images kept for **24 hours** |
-| Newest features | Phases 7D.1 to 7D.3, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way), [voice](../ARCHITECTURE.md#voice) and [weather](../ARCHITECTURE.md#weather). One new address, `GET /api/orders/events`. No migration, package or MCP change. One new variable, set by the image: `WEATHER_ENABLED=true` |
+| Newest features | Phase 9D, [a row on the start page for the hour and the weather](../ARCHITECTURE.md#on-the-start-page-before-anybody-asks), with one new address, `GET /api/me/right-now`; no migration, package, variable or MCP change. Before it Phases 7D.1 to 7D.3, [order tracking over SSE](../ARCHITECTURE.md#an-order-on-its-way), [voice](../ARCHITECTURE.md#voice) and [weather](../ARCHITECTURE.md#weather): one address, `GET /api/orders/events`, and one variable, set by the image: `WEATHER_ENABLED=true` |
 
 ## Phase 1: prepare Railway 🔒 (10 minutes, no new code)
 
@@ -242,6 +242,15 @@ If streaming fails, the app still works: it reads the stored events again. Then 
 
 The limits per person can't be tried live without using up real requests, so they are tested locally only. Google may use what is sent on the free tier to improve its products: use invented
 details.
+
+## The release of Phase 9D
+
+**Done on 27 December** with `08ca2a8`: a plain fast-forward of `main` at 15:45 IST after four green CI jobs, Vercel by itself, Railway by hand at 16:20 IST. No migration and no new variable. Any order of the two builds is fine: a page without the address shows no row.
+
+Checked on the live site without a model and with 6 temporary accounts, all deleted afterwards; the other data was identical before and after:
+
+- The dishes of all six cities against the raw dataset, and the weather against Open-Meteo asked directly; diet, allergies and budget; access without a token; the 13 MCP tools; the cart, a change of address and another person in the same browser; phone, laptop and desktop. 43 of 43 in the second run.
+- **The first run stopped** because the start page didn't open. Later one of about 230 loads showed "Twiggy can't be reached", which is probably what had happened. The page gives up after one failed request to the API, since 24 December already. Why that request fails is unknown; loading the page again works.
 
 ## The release of Phase 7D 🔒 (15 minutes)
 

@@ -383,7 +383,7 @@ Open <http://localhost:3000>, not `127.0.0.1`. No settings are needed; [`fronten
 
 ```bash
 createdb twiggy_test
-cd backend && uv run pytest                     # 3,123 tests, against real Postgres and a real MCP server
+cd backend && uv run pytest                     # 3,135 tests, against real Postgres and a real MCP server
 uv run python -m scripts.eval_genie --run dry-local       # 40 official intents and 15 of ours, scripted model, 15 seconds
 
 cd ../frontend && npm test && npm run typecheck && npm run lint
@@ -412,7 +412,7 @@ One run on 26 December 2026, frozen by checksum before it started.
 | Outcomes | 17 completed, 17 refused or not available, 6 answered with one clarifying question |
 | Orders | 19, each after an explicit yes; 3 with a separate budget approval, 1 of them also above ₹2,000 |
 
-**Setup.** Commit `c06b32a`, whose application code is the one now live. It ran on a laptop with the production settings: real chat API, real MCP server, local Postgres. Reply times therefore leave out the internet between you and the servers. List prices per million tokens, in and out: Gemini 3.5 Flash-Lite $0.30 and $2.50, GPT-OSS 120B $0.33 and $0.71.
+**Setup.** Commit `c06b32a`. Genie, the MCP server and the ordering rules now live are the same code; only the start page's row for the hour and the weather came later. It ran on a laptop with the production settings: real chat API, real MCP server, local Postgres. Reply times therefore leave out the internet between you and the servers. List prices per million tokens, in and out: Gemini 3.5 Flash-Lite $0.30 and $2.50, GPT-OSS 120B $0.33 and $0.71.
 
 **What counts as success.** Each intent is played as a conversation with its own user profile. The expected result is worked out from the raw dataset by code that shares nothing with the application: a matching order after a yes, an honest "not possible", or exactly one question. The scorer then reads carts, orders and events in the database. A second count, written separately, agreed on all 87 dishes offered and all 19 orders.
 
@@ -441,7 +441,7 @@ One run on 26 December 2026, frozen by checksum before it started.
 |---|---|
 | **Official intents, real models** | The tables above ([result](evals/results/2026-12-26-phase8b-official.md), [run 1](evals/results/2026-12-22-phase4e-run1-analysis.md), [run 2](evals/results/2026-12-22-phase4e-run2-analysis.md)) |
 | **Exploratory conversations, real models** | Small sets of new messages, each used once ([last one](evals/results/2026-12-26-phase7c5-live.md)) |
-| **Scripted tests** | They test our code, not a model: 3,123 backend tests, 154 unit and 176 browser tests of the web app |
+| **Scripted tests** | They test our code, not a model: 3,135 backend tests, 154 unit and 176 browser tests of the web app |
 | **Production checks** | On the live site on 27 December: the MCP workflow and 15 trap scenarios with the Python SDK and the Inspector (18 of 18 each; one Inspector run lost a connection and was repeated), and one real order followed over SSE from start to delivery ([record](docs/deployment-plan.md#the-release-of-phase-7d--15-minutes)) |
 
 ### Reproduce it
@@ -487,6 +487,7 @@ The report appears in `evals/results/`. The run with real models needs keys, an 
 - **One server process.** Rate limits and live updates are kept in memory. A second instance would need a shared store such as Redis.
 - **Suggestions from earlier orders** are for Genie only. There is no MCP tool for them.
 - **A sign-up that hung.** Once in our live checks the page stayed on "Creating your account", and no account was created. 18 further tries worked, and we don't know the cause. Reload the page if you see it.
+- **A page that doesn't open.** One of about 230 loads of the live site on 27 December showed "Twiggy can't be reached", and one more probably did. The page gives up after one failed request to the API. "Try again" opens it; nothing is lost.
 
 **Next, with more time:** group orders with a separate allergy profile for each guest, a new set of unseen conversations judged by somebody else, and voice tests on real phones. The trade-offs behind the design are in [ARCHITECTURE.md](ARCHITECTURE.md#trade-offs-and-decisions).
 
