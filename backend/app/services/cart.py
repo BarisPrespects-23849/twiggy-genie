@@ -480,6 +480,12 @@ def _insert_line(ctx: Ctx, dish_id: str, qty: int, position: int) -> None:
 # ---------------------------------------------------------------- operations
 
 
+def lines_and_limits(db: Session, user_id: uuid.UUID) -> tuple[list[Line], CartConstraints]:
+    """What the cart holds and the limits it carries, for a suggestion that has to fit them. Read-only."""
+    cart = db.scalars(select(Cart).where(Cart.user_id == user_id)).first()
+    return (_load_lines(db, cart.id) if cart else []), _constraints(cart)
+
+
 def get_cart(db: Session, user_id: uuid.UUID, *, enforce_hours: bool = False) -> CartOut:
     """Read-only: never creates a cart and takes no lock."""
     shopper = load_shopper(db, user_id)

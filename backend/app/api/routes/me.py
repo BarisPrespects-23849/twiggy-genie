@@ -3,10 +3,12 @@ writes need a session token (see app/api/deps.py)."""
 
 import uuid
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
+from fastapi.concurrency import run_in_threadpool
 
-from app.api.deps import DB, AppSettings, CurrentPrincipal, Now, SessionPrincipal
+from app.api.deps import DB, AppSettings, CurrentPrincipal, Now, SessionPrincipal, get_principal
 from app.schemas.habits import ForYouOut
+from app.schemas.right_now import RightNowOut
 from app.schemas.user import (
     AddressIn,
     AddressOut,
@@ -20,6 +22,7 @@ from app.schemas.user import (
 from app.services import auth as auth_service
 from app.services import habits as habits_service
 from app.services import profile as profile_service
+from app.services import right_now as right_now_service
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -40,6 +43,26 @@ def for_you(principal: CurrentPrincipal, db: DB, settings: AppSettings, now: Now
     return habits_service.for_you(
         db, principal.user_id, now=now, enforce_hours=settings.enforce_opening_hours
     )
+
+
+@router.get("/right-now", response_model=RightNowOut)
+async def right_now(request: Request, settings: AppSettings, now: Now) -> RightNowOut:
+    """A few dishes for this hour and this weather in the city you order to. Reads only, and asks no model."""
+    state = request.app.state
+
+    def look() -> right_now_service.Found:
+        with state.session_factory() as db:
+            who = get_principal(request, db)
+            return right_now_service.look(
+                db, who.user_id, now=now, enforce_hours=settings.enforce_opening_hours
+            )
+
+    async with state.line.place():
+        found = await run_in_threadpool(look)
+    # The weather may take a moment. By now the place and the connection belong to somebody else.
+    weather = state.runner.weather if state.runner else None
+    sky = await weather.at(found.city) if weather and found.open_choice else None
+    return right_now_service.arrange(found, sky, now)
 
 
 @router.get("/addresses", response_model=list[AddressOut])
