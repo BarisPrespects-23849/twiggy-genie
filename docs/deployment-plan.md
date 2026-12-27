@@ -258,7 +258,7 @@ Branch `release/7d`, on top of the live `bea19cb`, with 7D.1 (stream), 7D.2 (voi
 | A companion's allergy | An older confirmation became stale, the preview was blocked, button and agent refused the dish, also after the chat was deleted. It ended with the order |
 | Tracking over SSE | One order followed for 18 minutes: each step within about half a second, none twice, caught up after 14 seconds offline. While several checks ran at once Vercel cut some streams early (after 10 to 226 s); the page went on within a second and missed nothing. Later streams lasted the full 240 s |
 | Weather | "It feels like 27°C in Bengaluru right now", with the link to the source |
-| Voice | Buttons and permission present on both screen sizes. The microphone was tried by the team, not by these checks |
+| Voice | Buttons and permission present on both screen sizes. The microphone was tried by the developer, not by these checks |
 | One conversation with the real model | Seven messages, with a choice, an edit and two approvals, led to one order of ₹682 with its separate budget approval. Between 2 and 8 of 10 approved requests: the exact number can't be seen from outside |
 
 What the plan had asked for:

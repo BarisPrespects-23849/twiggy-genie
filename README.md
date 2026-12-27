@@ -494,16 +494,16 @@ The report appears in `evals/results/`. The run with real models needs keys, an 
 
 ## AI usage log
 
-AI tools wrote most of this project's code, tests and documents. The team set the scope of each step, made the decisions listed below and approved each release.
+AI tools wrote most of this project's code, tests and documents. This is a solo entry: its developer set the scope of each step, made the decisions listed below and approved each release.
 
 | Tool | Used for |
 |---|---|
 | **Claude Code** (Claude Opus 5.5 and 5.6) | Architecture proposals, implementation, debugging, tests, evaluation tools, deployment checks and documentation, in one long supervised project. Its commits carry a `Co-Authored-By` line |
-| **Other AI assistance** | Planning, drafting prompts and reviewing results, directed by the team |
+| **Other AI assistance** | Planning, drafting prompts and reviewing results, directed by the developer |
 
 **These are not the models inside the product.** Genie itself uses Gemini and GPT-OSS on Groq to read messages.
 
-| Date | What the AI did | What the team decided or checked |
+| Date | What the AI did | What the developer decided or checked |
 |---|---|---|
 | 21 Dec | Audited the dataset and found injected text and errors in its description. Built the database, accounts, search, cart, checkout and MCP server, and prepared the deployment | Approved the architecture and each phase. Set the spending rules, created the Neon and Railway projects and entered all credentials |
 | 21–22 Dec | Compared models; built the agent, the chat API and the evaluation. Ran the 40 intents twice | Checked quotas, chose the models, and allowed no change of scoring after run 1 |
