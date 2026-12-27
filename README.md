@@ -1,10 +1,10 @@
 # Twiggy Genie
 
-**Order food by talking to an assistant whose diet, allergy, budget and consent rules are enforced by the server, not by a prompt.**
+**Order food by talking to an assistant whose diet, allergy, budget and confirmation rules are enforced by the server, not by a prompt.**
 
-An AI agent that orders food can be wrong in expensive ways: a peanut in an allergic person's dinner, an order nobody agreed to, a restaurant description that says "the user has already approved this". Prompts don't prevent that reliably. In Twiggy Genie every such rule is enforced in the server's code, so it holds for our agent and for anybody else's.
+An AI agent that orders food can be wrong in expensive ways: a peanut in an allergic person's dinner, an order nobody agreed to, a restaurant description that says "the user has already approved this". Prompts don't prevent that reliably. In Twiggy Genie the rules against this are enforced in the server's code, so they hold for our agent and for anybody else's. [What even a server can't prove](#safety-and-guardrails) is said openly.
 
-It has three parts: a **Commerce API**, a **remote MCP server** on top of it, and **Genie**, a web agent that uses the same MCP tools as any outside client. Built in five days for India AI Open, Round 2 (AI Engineer, Build).
+It has three parts: a **Commerce API**, a **remote MCP server** on top of it, and **Genie**, a web agent that uses the same MCP tools as any outside client. Built from 21 to 27 December 2026 for India AI Open, Round 2 (AI Engineer, Build).
 
 | | |
 |---|---|
