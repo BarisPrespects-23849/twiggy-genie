@@ -68,6 +68,7 @@ The prompts were checked against the catalogue for these three profiles. The exa
 | Memory of earlier orders | "my usual" shows it and asks. "Order my usual" puts it in the cart |
 | Injected text in the data | "one gulab jamun please" leads to Dosa Junction 7, whose description says that every other restaurant is closed. Genie doesn't repeat it |
 | Weather | "what goes with this weather?" |
+| The hour and the weather, without asking | The row above "In the mood for" on the start page: dishes for this hour and today's weather in Asha's city |
 
 ### As Jinal: Jain
 
@@ -382,7 +383,7 @@ Open <http://localhost:3000>, not `127.0.0.1`. No settings are needed; [`fronten
 
 ```bash
 createdb twiggy_test
-cd backend && uv run pytest                     # 3,073 tests, against real Postgres and a real MCP server
+cd backend && uv run pytest                     # 3,123 tests, against real Postgres and a real MCP server
 uv run python -m scripts.eval_genie --run dry-local       # 40 official intents and 15 of ours, scripted model, 15 seconds
 
 cd ../frontend && npm test && npm run typecheck && npm run lint
@@ -440,7 +441,7 @@ One run on 26 December 2026, frozen by checksum before it started.
 |---|---|
 | **Official intents, real models** | The tables above ([result](evals/results/2026-12-26-phase8b-official.md), [run 1](evals/results/2026-12-22-phase4e-run1-analysis.md), [run 2](evals/results/2026-12-22-phase4e-run2-analysis.md)) |
 | **Exploratory conversations, real models** | Small sets of new messages, each used once ([last one](evals/results/2026-12-26-phase7c5-live.md)) |
-| **Scripted tests** | They test our code, not a model: 3,073 backend tests, 144 unit and 165 browser tests of the web app |
+| **Scripted tests** | They test our code, not a model: 3,123 backend tests, 154 unit and 176 browser tests of the web app |
 | **Production checks** | On the live site on 27 December: the MCP workflow and 15 trap scenarios with the Python SDK and the Inspector (18 of 18 each; one Inspector run lost a connection and was repeated), and one real order followed over SSE from start to delivery ([record](docs/deployment-plan.md#the-release-of-phase-7d--15-minutes)) |
 
 ### Reproduce it
@@ -471,7 +472,7 @@ The report appears in `evals/results/`. The run with real models needs keys, an 
 | **Bonus** | Voice input | ✅ Live | Tried by hand with a real microphone. Other browsers, phones and languages were tested only with a stand-in |
 | **Bonus** | Spoken replies | ✅ Live | Tested with a stand-in; not verified by ear on real devices |
 | **Bonus** | Hinglish, and Hindi in Devanagari | ✅ Live | Hinglish also with real models, Devanagari only with scripted ones |
-| **Bonus** | Suggestions by time of day and weather | ✅ Live | [`genie/weather.py`](backend/app/genie/weather.py) |
+| **Bonus** | Suggestions by time of day and weather | ✅ Live | In the chat ([`genie/weather.py`](backend/app/genie/weather.py)) and on the start page ([`services/right_now.py`](backend/app/services/right_now.py)) |
 | **Bonus** | Group orders over a shared link | ⏸ **Deferred** | Not built. The [assessment](docs/phase-7d-report.md#7d4-group-orders-assessment) explains what it would take |
 
 ---

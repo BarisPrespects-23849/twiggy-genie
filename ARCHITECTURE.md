@@ -1599,6 +1599,23 @@ When somebody asks for nothing in particular ("surprise me"), the weather in the
 - **What leaves our server:** the coordinates of one of six city centres. No address, no person, no text, no name of this project.
 - **Source:** [Open-Meteo](https://open-meteo.com/), without a key, for non-commercial use, 10,000 calls a day, no guarantee. Six cities every half hour are at most 288. Its limits count per address, and our host shares addresses, so it may refuse us; then there is no weather. The licence (CC BY 4.0) asks for a link beside the data: a reply that quotes it carries `source`, and the page draws the link.
 
+### On the start page, before anybody asks
+
+`GET /api/me/right-now` gives the start page up to eight dishes for this hour and this weather in the city of the default address; the page shows four. It is not a second recommendation engine:
+
+| Question | Answered by |
+|---|---|
+| What may be offered at all? | `search_catalogue`: city, open restaurants, diet, allergies, chat restrictions, somebody who eats along |
+| At what price? | The usual budget, or the stricter limit of the cart, less what the cart costs already |
+| What comes first? | `SUITS_HOUR`, then `Sky.suits` within it, both as in the chat; what the last orders held goes last. Within that, the best rated, and never two sizes of one dish |
+
+- **Nothing suitable is an honest answer.** No rule is relaxed, and the row is left out.
+- **A reason only where it holds.** Each dish carries `suits` (`weather`, `hour` or null). No open street food or North Indian kitchen in Chennai means that rain changes nothing there: the page then states the rain and claims nothing about the dishes. The temperature is Open-Meteo's *apparent* one, so it reads "Feels like 24°C".
+- **With something in the cart** only the cart's restaurant is offered, for the money left, and the weather is not looked up.
+- **Nothing is held while the weather is looked up.** The route reads in one step (at most 6 queries), gives its place and connection back, and only then waits, at most 1.5 seconds. Sorting afterwards is pure.
+- **The page doesn't wait for it.** Our web server asks together with the other first answers and gives this one 0.3 seconds more; if it isn't there, the browser asks and the room for it is kept. An error or an older backend means no row and no message.
+- **It can't outlive what it was chosen for.** A new address or new rules clear the row at once, and an answer that was still on its way counts for nothing. It is asked for again when the meal ends or after half an hour, only while the start page is on screen.
+
 ## Genie: a second provider (Phase 4E.3)
 
 Groq sits behind the same `LLMRequest` → `LLMClient` → `Provider` path as Gemini. The app uses Gemini only, unless routing is switched on ([Phase 4E.4](#genie-choosing-between-providers-phase-4e4)).
