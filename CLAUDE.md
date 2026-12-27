@@ -251,9 +251,9 @@ Premium dark consumer app. Near-black surfaces, one warm accent (saffron or chil
 
 ## Submission checklist
 
-- [ ] Public repo, created after the brief unlocked, with commits across all 5 days
-- [ ] No secrets in the repo or its history
-- [ ] Live link works in an incognito window, and the backend is always on
+- [x] Public repo, created after the brief unlocked (21 December, 12:59 IST), with commits on every day
+- [x] No secrets in the repo or its history
+- [x] Live link works in an incognito window, and the backend is always on (Railway's trial: upgrade by 18 January)
 - [x] README.md: setup, `.env.example`, test logins, how to get a test token, MCP client setup (Inspector, Claude custom connector with a Bearer header, Cursor), feature status, AI usage log, eval results table
 - [x] ARCHITECTURE.md: diagram, data model, trade-offs
 - [x] Required endpoints and tool names kept exactly: `/api/eval/token`, `/mcp`, the 8 tools

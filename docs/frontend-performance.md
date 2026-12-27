@@ -19,7 +19,7 @@ The old app just before the push, the new one after it; the same account and the
 The first paint is **later** than before, because the page now waits for its content. On a desktop, about a third of the loads with
 something in the cart still shift by 0.04 to 0.14. Not tested: Safari, Firefox and real phones.
 
-**The shift is corrected in Phase 7B, which is not live yet.** Its cause: the server waits at most 2 s for the first answers. If the cart comes later, it
+**The shift is corrected in Phase 7B, live since 26 December.** Its cause: the server waits at most 2 s for the first answers. If the cart comes later, it
 opened beside a page that was already on the screen. It now waits behind its button. Numbers of both versions: [phase-7b-report.md](phase-7b-report.md#measured).
 
 ## In short

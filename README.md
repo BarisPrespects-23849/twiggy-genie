@@ -29,6 +29,13 @@ These accounts are **public and shared**. Somebody else may be changing the cart
 2. Say **"one bhel puri please"**. It contains peanut: refused, with safe alternatives.
 3. Connect your own MCP client: [get a token](#get-a-test-token) with one request, no sign-up needed.
 
+### Engineering highlights
+
+- **Rules that hold for any agent.** One service layer enforces diet, allergies, budget and confirmation for the web app, for Genie and for every outside MCP client ([map of the guardrails](ARCHITECTURE.md#where-each-guardrail-is-enforced)).
+- **An order needs a receipt.** `place_order` accepts only a single-use confirmation id, bound to one user and one exact cart for ten minutes ([how it works](ARCHITECTURE.md#checkout-and-orders)).
+- **The model reads, code decides.** Genie's model turns a message into a request but cannot place an order, and checkout, tracking and cancelling work without any model ([how it decides](ARCHITECTURE.md#the-state-machine)).
+- **Measured, failures included.** All 40 official intents with real models, next to the runs that went worse and what we changed ([evaluation](#evaluation)).
+
 ### Status
 
 | | | |
@@ -491,7 +498,7 @@ AI tools wrote most of this project's code, tests and documents. The team set th
 | Tool | Used for |
 |---|---|
 | **Claude Code** (Claude Opus 5.5 and 5.6) | Architecture proposals, implementation, debugging, tests, evaluation tools, deployment checks and documentation, in one long supervised project. Its commits carry a `Co-Authored-By` line |
-| **ChatGPT** | Used by the team outside this repository. We kept no record of those conversations here, so this log doesn't attribute any particular part to it |
+| **Other AI assistance** | Planning, drafting prompts and reviewing results, directed by the team |
 
 **These are not the models inside the product.** Genie itself uses Gemini and GPT-OSS on Groq to read messages.
 
@@ -520,6 +527,8 @@ AI tools wrote most of this project's code, tests and documents. The team set th
 | [docs/local-development.md](docs/local-development.md) | The local stack with a scripted model |
 | [docs/deployment-plan.md](docs/deployment-plan.md) | How releases are made, and what was checked |
 | [docs/engineering-log.md](docs/engineering-log.md) | Results and AI usage of every phase |
+
+The other files in [`docs/`](docs) are working papers of single phases, kept as they were written.
 
 - **Weather data** by [Open-Meteo.com](https://open-meteo.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Genie rounds the temperature and turns the values into rain, hot or cool.
 - **Food photos** from Wikimedia Commons and Flickr, under CC BY-SA, CC BY and CC0. Authors, licences and changes: [credits page](https://twiggy-genie-ruby-omega.vercel.app/credits).

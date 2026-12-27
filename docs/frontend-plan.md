@@ -1,6 +1,6 @@
 # Frontend: design system and architecture
 
-`frontend/` holds the Twiggy Genie web app. Since Phase 5B it runs on the real backend, locally. The design prototype of Phase
+`frontend/` holds the Twiggy Genie web app. Since Phase 5B it runs on the real backend, and it has been live since 24 December 2026. The design prototype of Phase
 5A.2 is kept beside it for visual comparison, labelled as simulated and never part of a build.
 
 Start it, messages to try, checks: [local-development.md](local-development.md). Every control:

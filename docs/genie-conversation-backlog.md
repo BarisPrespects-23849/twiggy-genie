@@ -1,5 +1,7 @@
 # Genie: conversation backlog
 
+> **What this note calls local has been live since 26 December.** The rest of it is as it was written.
+>
 > **State on 25 December 2026.** Phases 7A.1 and 7A.2 built items 1 to 4 and 6 to 10, locally and not yet deployed; results are in
 > [the report](../evals/results/2026-12-25-phase7a2-conversation.md). Of item 5, a price limit ends with the order; a time or spice limit
 > still stays until it is released. That is a deliberate rule of the server ([ARCHITECTURE.md](../ARCHITECTURE.md#constraint-releases-and-who-may-weaken-what-4d-hardening)), so changing it needs a decision.

@@ -381,7 +381,7 @@ Still small and not built: a line about invented details on the sign-up page, a 
 
 **Corrected in 7B:** if a session runs out in the very moment a message is sent, the typed words could be missing after the new log-in. They now come back for the same account.
 
-The five days end on 25 December.
+The hand-in closes on 27 December, 23:59 IST.
 
 ## Background: the healthcheck
 
