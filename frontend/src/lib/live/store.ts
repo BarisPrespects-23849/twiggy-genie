@@ -4,11 +4,11 @@
  */
 import { applyCart, applyOrder, emptyChat, syncCart, withdraw, type ChatState } from "../chat/reducer.ts";
 import type { CartSnapshot, OrderStatus } from "../contracts/chat.ts";
-import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, ForYou, Limit, Me, Order, OrderSummary, ProfilePatch } from "../contracts/rest.ts";
+import type { Address, AddressIn, CartOut, CatalogueDish, ChatRestrictions, ConversationSummary, ForYou, Limit, Me, Order, OrderSummary, ProfilePatch, RightNow } from "../contracts/rest.ts";
 import { allergenName } from "../format/index.ts";
 import { reachedNow } from "../order-words.ts";
 import { isBehind, isOver, isWhole, type ListedOrder } from "../orders.ts";
-import { ApiError, createApi, passing, type Api, type Call } from "./api.ts";
+import { ApiError, createApi, NoAnswer, passing, type Api, type Call } from "./api.ts";
 import { ChatLink, isRunning, type LinkOptions, type Sent } from "./chat-link.ts";
 import { toSnapshot, toTimeline } from "./convert.ts";
 import { type Answers, type First, found, PATHS, searches } from "./first.ts";
@@ -35,6 +35,8 @@ export interface LiveState {
   rated: Row;
   /** What the person's own orders support. Null: none, not known yet, or a server that doesn't say. */
   forYou: ForYou | null;
+  /** For this hour and this weather. Null: not known yet. "none": nothing, or it could not be had, which nobody is told. */
+  rightNow: RightNow | "none" | null;
   /** Kinds of food that somebody delivers to this address and that fit this person, from the same search. */
   cuisines: string[] | null | "failed";
   /** The open conversation is complete, and the cart beside it is the one the server has now. */
@@ -77,6 +79,8 @@ const WAIT = "Genie is still working on your last message. Try again in a moment
 const UNREACHABLE = "Twiggy can't be reached right now.";
 /** How long after its time a step may still come through the stream before it is asked for. */
 const LATE = 10_000;
+/** When the row for this hour is asked for again if the last answer did not say. */
+const AGAIN = 5 * 60_000;
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 
 export class LiveStore {
@@ -95,6 +99,10 @@ export class LiveStore {
   private tracker: ReturnType<typeof setTimeout> | null = null;
   private rowsFor = "";
   private pastFor = "";
+  /** For whom, for which cart and until when the row for this hour is right. */
+  private rightFor = { who: "", cart: "", until: 0 };
+  /** What was said in chats and the cart have been read once, so the first request for that row is the right one. */
+  private known = false;
   private running = false;
   private mine = false;
   /** The conversation whose history is there while its cart is still being asked for. */
@@ -118,6 +126,7 @@ export class LiveStore {
       rated: first.rated?.dishes ?? null,
       cuisines: first.quick?.cuisines ?? null,
       forYou: first.forYou ?? null,
+      rightNow: first.rightNow ?? null,
       ready: !hereAt(browser.path())?.talk,
       saving: false,
       wanted: null,
@@ -157,6 +166,7 @@ export class LiveStore {
       this.link.open(here.talk);
       if (here.talk === null && this.cart) this.showCart(this.cart);
     }
+    this.tick();
     if (typeof here.where === "object") {
       this.set({ missingOrder: null });
       void this.readOrder(here.where.order);
@@ -195,6 +205,7 @@ export class LiveStore {
 
   /** The page is looked at again, the network is back, or another tab changed something. */
   wake = (): void => {
+    this.rightFor.until = 0; // the address may be another one by now
     this.link.wake();
     this.orderLink.wake();
     this.refresh();
@@ -216,6 +227,10 @@ export class LiveStore {
       this.set({ restrictions });
       this.readRows();
       this.readPast();
+      void this.cartAsked.then(() => {
+        this.known = true;
+        this.tick();
+      });
     });
   };
 
@@ -309,6 +324,39 @@ export class LiveStore {
     void this.read<ForYou>("forYou", PATHS.forYou, (forYou) => this.set({ forYou })).then((how) => {
       if (how === "failed") this.pastFor = "";
     });
+  }
+
+  /** The start page is on screen and time goes by. Costs nothing until the row is out of date. */
+  tick = (): void => {
+    if (this.known) void this.readRightNow();
+  };
+
+  /**
+   * Asked for only while the start page shows it, and again when the hour, the person's rules, their address or the cart
+   * is another one. It is an extra: whatever goes wrong here is told to nobody and holds up nothing.
+   */
+  private async readRightNow(): Promise<void> {
+    if (!this.running || hereAt(this.browser.path())?.talk !== null || !this.browser.visible()) return;
+    const { me, restrictions } = this.state;
+    const who = JSON.stringify([me.profile, me.default_address, restrictions]);
+    const cart = String(this.cart?.cart_version);
+    const { rightFor } = this;
+    if (who === rightFor.who && cart === rightFor.cart && this.now() < rightFor.until) return;
+    const given = this.first.rightNow;
+    delete this.first.rightNow;
+    const mine = (this.rightFor = { who, cart, until: this.now() + AGAIN });
+    if (!me.default_address) return this.set({ rightNow: "none" });
+    // Dishes for another address or under other rules must not stay on screen while the new ones come.
+    if (rightFor.who && who !== rightFor.who) this.set({ rightNow: null });
+    let rightNow: RightNow | "none" = "none";
+    try {
+      rightNow = given ?? (await this.api.json<RightNow>(PATHS.rightNow));
+    } catch (error) {
+      if (!(error instanceof ApiError || error instanceof NoAnswer)) throw error;
+    }
+    if (this.rightFor !== mine) return; // asked again since: this is for how it was
+    if (rightNow !== "none") mine.until = Math.max(Date.parse(rightNow.until), this.now() + 60_000);
+    this.set({ rightNow });
   }
 
   // ---- Orders ------------------------------------------------------------------------------------------------------
@@ -518,6 +566,7 @@ export class LiveStore {
   private async change(path: string, call: Call, refused?: (error: ApiError) => boolean): Promise<boolean> {
     try {
       this.showCart(toSnapshot(await this.api.change<CartOut>(path, call)), true);
+      this.tick();
       this.browser.tell();
       return true;
     } catch (error) {
@@ -582,7 +631,8 @@ export class LiveStore {
 
   /** What an order is checked against has changed. The server refuses one made before; the screen offers none. */
   private profileChanged(me: Me): void {
-    this.set({ me });
+    this.rightFor = { who: "", cart: "", until: 0 }; // nothing asked under the old one counts any more
+    this.set({ me, rightNow: null });
     this.link.forget(); // the others may hold an order made under the old profile
     this.link.update(withdraw);
     this.refresh();

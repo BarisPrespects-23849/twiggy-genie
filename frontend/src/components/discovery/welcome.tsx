@@ -1,8 +1,8 @@
 "use client";
 
-import { ChevronRight, LoaderCircle, MapPin, Plus, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
+import { ChevronRight, CloudRain, LoaderCircle, MapPin, Plus, ShieldCheck, Thermometer, Wallet, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { useChatActions } from "@/components/chat/actions";
 import { Composer } from "@/components/chat/composer";
@@ -13,11 +13,12 @@ import { Picture, PreloadPicture } from "@/components/food/picture";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import type { DishCard } from "@/lib/contracts/chat";
-import type { CatalogueDish, ChatRestrictions, ForYou, Me } from "@/lib/contracts/rest";
+import type { CatalogueDish, ChatRestrictions, ForYou, Me, RightNow } from "@/lib/contracts/rest";
 import { askFor, cuisinesFor } from "@/lib/food/cuisines";
 import { hero } from "@/lib/food/photos";
 import { allergenName, rupees } from "@/lib/format";
 import { ideasRow, offers, UNTRIED } from "@/lib/past";
+import { rightNowRow, type RightNowRow } from "@/lib/right-now";
 import { greeting, suggestions } from "@/lib/suggestions";
 
 import { PastOrders } from "./past";
@@ -116,7 +117,7 @@ const HERO = "(min-width: 1024px) max(38vw, 700px), 100vw";
 /** `null`: the server has not answered yet. "failed": it did not answer. */
 export type RowDishes = CatalogueDish[] | null | "failed";
 
-function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: string; /** What it rests on, if it is about this person. */ why?: string; dishes: RowDishes; more: string; busy: boolean; adding: string | null; onRetry?: () => void }) {
+function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: string; /** What it rests on, if it is about this person. */ why?: ReactNode; dishes: RowDishes; more: string; busy: boolean; adding: string | null; onRetry?: () => void }) {
   const { send } = useChatActions();
   if (dishes === "failed") {
     return (
@@ -135,6 +136,7 @@ function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: strin
     return (
       <section className="mt-14" role="status" aria-label={`Loading: ${title}`}>
         <h2 className="type-heading flex min-h-11 items-center text-lead">{title}</h2>
+        {why}
         <div className="mt-3 flex gap-4 overflow-hidden md:grid md:grid-cols-3 md:gap-5 @4xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             // As tall as a tile: picture, name, numbers, restaurant, what is in it.
@@ -161,7 +163,7 @@ function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: strin
           <ChevronRight aria-hidden className="size-[18px]" />
         </button>
       </div>
-      {why && <p className="figures max-w-[68ch] text-small text-soft">{why}</p>}
+      {typeof why === "string" ? <p className="figures max-w-[68ch] text-small text-soft">{why}</p> : why}
       {/* A phone scrolls it sideways, with the next dish showing; wider screens fit it in. */}
       <ul className="scroll-quiet -mx-5 mt-3 flex snap-x scroll-px-5 gap-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-3 md:gap-5 md:overflow-visible md:px-0 @4xl:grid-cols-4">
         {dishes.slice(0, 4).map((d, i) => (
@@ -169,6 +171,26 @@ function Row({ title, why, dishes, more, busy, adding, onRetry }: { title: strin
         ))}
       </ul>
     </section>
+  );
+}
+
+/** What was looked up for the row of this hour, and where it comes from. Without a row: the room it will take. */
+function Because({ row }: { row: RightNowRow | null }) {
+  const Icon = row?.weather === "rain" ? CloudRain : Thermometer;
+  return (
+    <p className={cn("figures flex flex-wrap items-center gap-x-4 text-small text-soft", !row && "h-[4.3125rem] sm:h-[1.4375rem]")}>
+      {row && (
+        <span className="flex max-w-[68ch] gap-2">
+          {row.weather && <Icon aria-hidden className="mt-[0.2em] size-[18px] shrink-0 text-faint" />}
+          <span>{row.why}</span>
+        </span>
+      )}
+      {row?.weather && (
+        <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" className="hit inline-block text-faint underline decoration-edge underline-offset-4 hover:text-ink">
+          Weather data by Open-Meteo.com
+        </a>
+      )}
+    </p>
   );
 }
 
@@ -180,6 +202,7 @@ export function Welcome({
   quick,
   rated,
   forYou = null,
+  rightNow = "none",
   onItsWay = false,
   onRetry,
   busy = false,
@@ -197,6 +220,8 @@ export function Welcome({
   rated: RowDishes;
   /** What their own orders support. Null, and everything in it that is null, leaves the page as it is for a new person. */
   forYou?: ForYou | null;
+  /** For this hour and this weather. Null: not known yet. "none" leaves the row out, whatever the reason. */
+  rightNow?: RightNow | "none" | null;
   /** An order is on its way: nobody has to be offered it again. */
   onItsWay?: boolean;
   onRetry?: () => void;
@@ -210,6 +235,9 @@ export function Welcome({
   const half = rupees(Math.max(100, Math.round(me.profile.default_budget / 2 / 50) * 50));
   const again = forYou ? offers(forYou, now, onItsWay) : [];
   const ideas = forYou && ideasRow(forYou);
+  const beside = [quick, ideas ? forYou!.ideas!.dishes : rated].flatMap((r) => (Array.isArray(r) ? r : []));
+  const row = rightNow && rightNow !== "none" && quick !== null ? rightNowRow(rightNow, now, beside) : null;
+  const waiting = rightNow === null || (rightNow !== "none" && quick === null);
   const chips = suggestions(me, now, cuisines, said.allergens);
   if (forYou?.delivered) chips.splice(-1, 1, UNTRIED);
   return (
@@ -244,6 +272,17 @@ export function Welcome({
         <Facts me={me} said={said} only="rules" className="mt-4 -ml-2.5 md:hidden" />
 
         {again.length > 0 && <PastOrders offers={again} busy={busy} />}
+
+        {(waiting || row) && (
+          <Row
+            title={row?.title ?? `Right now in ${me.default_address?.city ?? "your city"}`}
+            why={<Because row={row} />}
+            dishes={row?.dishes ?? null}
+            more={row?.more ?? ""}
+            busy={busy}
+            adding={adding}
+          />
+        )}
 
         <section className="mt-12 md:mt-10">
           <h2 className="type-heading text-lead">In the mood for</h2>

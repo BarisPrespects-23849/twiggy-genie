@@ -244,3 +244,24 @@ test("an open request may lean on the weather, says so, and credits the source b
   await expect(articles(page).last()).toContainText("Added to your cart");
   await expect(articles(page).last().getByRole("link", { name: /Weather data/ })).toHaveCount(0);
 });
+
+test("the start page leans on the hour and the weather of the city it delivers to, and is whole without them", async ({ page }) => {
+  const row = page.locator("section", { has: page.getByRole("link", { name: "Weather data by Open-Meteo.com" }) });
+  await control("/weather?feels=24&rain=2");
+  const p = await start(page, { city: "Delhi" });
+  await expect(row.getByRole("heading", { level: 2 })).toHaveText(/^Rainy (morning|afternoon|evening|night) in Delhi$/);
+  await expect(row).toContainText("Feels like 24°C.");
+  await expect(row).toContainText(/(Street food|North Indian food).* first, for the rain\./);
+  await sound(page, "a rainy start page");
+  await control("/weather?feels=39");
+  await page.reload();
+  await expect(row.getByRole("heading", { level: 2 })).toHaveText(/^Hot (morning|afternoon|evening|night) in Delhi$/);
+  await expect(row).toContainText("Mild dishes first, for the heat.");
+  await expect(row).not.toContainText(/sun|clear|refreshing/i);
+  await control("/weather?off");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 2, name: /^(Breakfast|Lunch|Snack time|Dinner|Late night|Early morning) in Delhi$/ })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText(/°C|rain|weather/i)).toHaveCount(0);
+  expect([turns(p), cart(p).length], "looking at the page starts no turn and fills no cart").toEqual([0, 0]);
+});

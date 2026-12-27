@@ -4,7 +4,7 @@ import { afterEach, test, type TestContext } from "node:test";
 import { streams } from "../../fixtures/screens.ts";
 import { decide } from "../chat/decision.ts";
 import { foldEvents } from "../chat/reducer.ts";
-import type { CartOut, ForYou, Me, Order } from "../contracts/rest.ts";
+import type { CartOut, ForYou, Me, Order, RightNow } from "../contracts/rest.ts";
 import { bringBack, draftKey, dropOthers, rejoin } from "./draft.ts";
 import { found, searches, type First } from "./first.ts";
 import { type Browser, LiveStore } from "./store.ts";
@@ -27,7 +27,7 @@ const cart = (version: number, quantity: number): CartOut => ({
 });
 
 /** A store on a server that answers with `on`, after `ms`. Everything asked is written down. */
-function open(path: string, on: (call: string, body: unknown, init: RequestInit) => unknown, first: Partial<First> = {}, tell: Browser["firstToTell"] = () => Promise.resolve(true)) {
+function open(path: string, on: (call: string, body: unknown, init: RequestInit) => unknown, first: Partial<First> = {}, tell: Browser["firstToTell"] = () => Promise.resolve(true), who = me) {
   const asked: string[] = [];
   let key: string | null = null;
   let told = 0;
@@ -55,7 +55,7 @@ function open(path: string, on: (call: string, body: unknown, init: RequestInit)
   }) as typeof fetch;
   let here = path;
   let seen = true;
-  const store = new LiveStore(me, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => seen, tell: () => told++, draft: (text) => void drafts.push(text), firstToTell: tell }, first);
+  const store = new LiveStore(who, { path: () => here, push: (to) => ((here = to), store.visit(to)), leave: (url) => void left.push(url), online: () => true, visible: () => seen, tell: () => told++, draft: (text) => void drafts.push(text), firstToTell: tell }, first);
   const go = (to: string) => ((here = to), store.visit(to));
   const until = async (what: () => boolean) => {
     for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 5));
@@ -683,4 +683,120 @@ test("a server that does not know earlier orders yet costs one question and show
   await pause(60);
   assert.equal(t.asked.filter((a) => a.includes("for-you")).length, 1);
   assert.deepEqual([t.store.getSnapshot().forYou, t.store.getSnapshot().toast], [null, null]);
+});
+
+const HOME = { ...me, default_address: { id: "h", label: "Home", line1: "1 Road", city: "Pune", is_default: true } } as unknown as Me;
+const row = (city: string, more: Partial<RightNow> = {}): RightNow => ({ city, part: "lunch", weather: null, within: 500, joins: null, dishes: [], until: new Date(Date.now() + 1_800_000).toISOString(), ...more });
+const asksNow = (t: ReturnType<typeof open>) => t.asked.filter((a) => a === "GET me/right-now").length;
+const shownCity = (t: ReturnType<typeof open>) => {
+  const { rightNow } = t.store.getSnapshot();
+  return rightNow && rightNow !== "none" ? rightNow.city : rightNow;
+};
+
+test("the row for this hour: asked for once, on the start page only, and never with a message", async () => {
+  const t = open("/", (call) => (call === "GET me/right-now" ? row("Pune") : undefined), {}, undefined, HOME);
+  t.store.start();
+  await t.until(() => shownCity(t) === "Pune");
+  t.store.tick();
+  t.store.refresh();
+  await pause(60);
+  assert.equal(asksNow(t), 1);
+  assert.ok(!t.asked.some((a) => a.startsWith("POST conversations") || /^(POST|PATCH|DELETE) cart/.test(a)));
+
+  const chat = open(`/c/${A}`, (call) => (call === "GET me/right-now" ? row("Pune") : undefined), {}, undefined, HOME);
+  chat.store.start();
+  await pause(80);
+  assert.equal(asksNow(chat), 0);
+  chat.go("/");
+  await chat.until(() => shownCity(chat) === "Pune");
+
+  const away = open("/preferences", (call) => (call === "GET me/right-now" ? row("Pune") : undefined), {}, undefined, HOME);
+  away.store.start();
+  await pause(60);
+  assert.equal(asksNow(away), 0);
+  away.go("/"); // no conversation was open before, and none is now
+  await away.until(() => shownCity(away) === "Pune");
+});
+
+test("the answer that came with the page saves the first request; the end of its time brings the next", async () => {
+  const first = row("Pune");
+  const t = open("/", (call) => (call === "GET me/right-now" ? row("Pune", { part: "snack" }) : undefined), { rightNow: first }, undefined, HOME);
+  assert.equal(t.store.getSnapshot().rightNow, first, "drawn before anything was asked");
+  t.store.start();
+  await pause(60);
+  assert.equal(asksNow(t), 0);
+  t.store.now = () => Date.now() + 1_860_000;
+  t.store.tick();
+  await t.until(() => (t.store.getSnapshot().rightNow as RightNow).part === "snack");
+  assert.equal(asksNow(t), 1);
+});
+
+test("a new address: the old city goes at once, and its late answer never comes back", async () => {
+  let release = () => {};
+  const slow = new Promise<void>((r) => (release = r));
+  let n = 0;
+  const moved = { ...HOME, default_address: { ...HOME.default_address!, id: "w", city: "Chennai" } };
+  const t = open(
+    "/",
+    async (call) => {
+      if (call === "GET me") return moved;
+      if (call !== "GET me/right-now") return call.startsWith("POST me/addresses") ? { ok: true } : undefined;
+      n++;
+      if (n === 2) {
+        await slow; // asked before the move, answered after it
+        return row("Pune");
+      }
+      return row(n === 1 ? "Pune" : "Chennai");
+    },
+    {},
+    undefined,
+    HOME,
+  );
+  t.store.start();
+  await t.until(() => shownCity(t) === "Pune");
+  t.store.wake();
+  await t.until(() => n === 2);
+  const cities = new Set<unknown>();
+  t.store.subscribe(() => t.store.getSnapshot().me.default_address?.id === "w" && cities.add(shownCity(t)));
+  await t.store.chooseAddress("w");
+  await t.until(() => shownCity(t) === "Chennai");
+  release();
+  await pause(40);
+  assert.equal(shownCity(t), "Chennai");
+  assert.deepEqual([...cities], [null, "Chennai"], "nothing stands there while the new one is on its way");
+});
+
+test("a server without it, a broken one and a person without an address: no row, no message, no more questions", async () => {
+  for (const status of [404, 409, 500]) {
+    const t = open("/", (call) => (call === "GET me/right-now" ? Response.json({ detail: "x" }, { status }) : undefined), {}, undefined, HOME);
+    t.store.start();
+    await t.until(() => t.store.getSnapshot().rightNow === "none");
+    t.store.refresh();
+    t.store.tick();
+    await pause(60);
+    assert.deepEqual([asksNow(t), t.store.getSnapshot().toast], [1, null], String(status));
+  }
+  const nowhere = open("/", () => undefined);
+  nowhere.store.start();
+  await nowhere.until(() => nowhere.store.getSnapshot().rightNow === "none");
+  assert.equal(asksNow(nowhere), 0);
+});
+
+test("a change of the cart brings the row that fits it, and the old one stays until then", async () => {
+  let version = 1;
+  const t = open(
+    "/",
+    (call) => (call === "GET me/right-now" ? row("Pune", version > 1 ? { joins: "Cafe" } : {}) : call.startsWith("GET cart") ? cart(version, version - 1) : call.startsWith("POST cart/items") ? cart(++version, 1) : undefined),
+    {},
+    undefined,
+    HOME,
+  );
+  t.store.start();
+  await t.until(() => shownCity(t) === "Pune");
+  const seen: unknown[] = [];
+  t.store.subscribe(() => seen.push(t.store.getSnapshot().rightNow));
+  await t.store.addDish({ dish_id: "D", name: "Idli" });
+  await t.until(() => (t.store.getSnapshot().rightNow as RightNow).joins === "Cafe");
+  assert.ok(!seen.includes(null));
+  assert.equal(asksNow(t), 2);
 });

@@ -58,6 +58,8 @@ test("an address counts only if the host wrote exactly one", () => {
 
 test("the paths the app needs are passed on", () => {
   assert.equal(to("GET", "/bff/me"), "/api/me");
+  assert.equal(to("GET", "/bff/me/right-now"), "/api/me/right-now");
+  assert.equal(to("GET", "/bff/me/right-now?city=Pune"), null); // only the server knows whose city it is
   assert.equal(to("GET", "/bff/orders/events"), "/api/orders/events");
   assert.equal(to("GET", `/bff/orders/events?user=${ID}`), null);
   assert.equal(to("POST", "/bff/orders/events"), null);

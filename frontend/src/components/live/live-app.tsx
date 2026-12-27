@@ -68,7 +68,10 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
   // Every tick draws the whole page again. Seconds matter only while a price is held.
   const timed = link.chat.pending !== null && !link.chat.pending.void;
   useEffect(() => {
-    const tick = () => setNow(store.now());
+    const tick = () => {
+      setNow(store.now());
+      store.tick();
+    };
     const [soon, timer] = [setTimeout(tick), setInterval(tick, timed ? 1000 : 30_000)];
     return () => {
       clearTimeout(soon);
@@ -126,6 +129,7 @@ export function LiveApp({ me, cities, start, first }: { me: Me; cities: string[]
         quick={state.quick}
         rated={state.rated}
         forYou={state.forYou}
+        rightNow={state.rightNow}
         cuisines={state.cuisines}
         onRetryRows={store.retryRows}
         orders={state.orders}

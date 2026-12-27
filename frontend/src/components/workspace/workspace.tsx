@@ -21,7 +21,7 @@ import { step, type Decision } from "@/lib/chat/decision";
 import { announcement } from "@/lib/chat/notes";
 import type { ChatState } from "@/lib/chat/reducer";
 import { cn } from "@/lib/cn";
-import type { ChatRestrictions, ForYou, Limit, ProfilePatch } from "@/lib/contracts/rest";
+import type { ChatRestrictions, ForYou, Limit, ProfilePatch, RightNow } from "@/lib/contracts/rest";
 import { clock, items, rupees } from "@/lib/format";
 import { bringBack } from "@/lib/live/draft";
 import { STEP } from "@/lib/order-words";
@@ -47,6 +47,8 @@ export interface WorkspaceProps {
   onRetryRows?: () => void;
   /** What the person's own orders support, for the welcome page. */
   forYou?: ForYou | null;
+  /** For this hour and this weather. Null: not known yet. */
+  rightNow?: RightNow | "none" | null;
   /** Null: not known yet. */
   orders: ListedOrder[] | null;
   onMoreOrders?: () => void;
@@ -120,6 +122,7 @@ export function Workspace({
   cuisines,
   onRetryRows,
   forYou,
+  rightNow,
   orders,
   onMoreOrders,
   order,
@@ -285,7 +288,7 @@ export function Workspace({
       {inChat && history === "missing" && <Missing title="This conversation is gone" text="It was deleted, or it belongs to another account." action="Start a new one" onAction={() => go("new")} />}
       {inChat && history === "outdated" && <Missing title="Twiggy Genie was updated" text="This page is older than the server. Your conversation is kept." action="Load the new version" onAction={() => window.location.reload()} />}
       {inChat && turn && (!history || history === "checking") && <Conversation key={conversationId} chat={chat} />}
-      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} forYou={forYou} onItsWay={onTheWay.length > 0} onRetry={onRetryRows} busy={saving || offline} adding={adding} composer={composer} />}
+      {inChat && fresh && <Welcome me={sidebar.me} said={restrictions} cuisines={cuisines} now={now} quick={quick} rated={rated} forYou={forYou} rightNow={rightNow} onItsWay={onTheWay.length > 0} onRetry={onRetryRows} busy={saving || offline} adding={adding} composer={composer} />}
 
       <p className="sr-only" role="status">
         {inChat && announcement(turn)}

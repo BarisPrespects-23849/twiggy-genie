@@ -29,19 +29,23 @@ export async function whoIsHere(): Promise<Me | null> {
 /** The page waits no longer than this for them. The browser asks for what is missing. */
 const PATIENCE = 2_000;
 
+/** And this much longer for the row that depends on the weather, which is not worth waiting for. */
+const A_MOMENT = 300;
+
 /** What the app of this person shows first, asked for together with the profile. */
 export async function firstAnswers(me: Promise<Me | null>): Promise<Partial<First>> {
   const session = readSession((await cookies()).get(cookieName(readConfig().secure))?.value);
   if (!session) return {};
   const signal = AbortSignal.timeout(PATIENCE);
-  const ask = async <T>(path: string, body?: object): Promise<T | null> => {
+  /** `refused`: what it means if the backend says no, because it is an older one, say. */
+  const ask = async <T>(path: string, body?: object, refused: T | null = null): Promise<T | null> => {
     try {
       const answer = await callBackend(`/api/${path}`, {
         token: session.token,
         signal,
         ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       });
-      return answer.ok ? ((await answer.json()) as T) : null;
+      return answer.ok ? ((await answer.json()) as T) : refused;
     } catch {
       return null;
     }
@@ -54,6 +58,8 @@ export async function firstAnswers(me: Promise<Me | null>): Promise<Partial<Firs
   };
   const ordered = ask<Answers["orders"]>(PATHS.orders);
   const past = async () => ((await ordered)?.orders.length ? ask<Answers["forYou"]>(PATHS.forYou) : null);
+  const hasAddress = me.then((who) => Boolean(who?.default_address), () => false);
+  const soon = hasAddress.then((yes) => (yes ? ask<Answers["rightNow"]>(PATHS.rightNow, undefined, "none") : ("none" as const)));
   const [cart, conversations, orders, restrictions, quick, rated, forYou] = await Promise.all([
     ask<Answers["cart"]>(PATHS.cart),
     ask<Answers["conversations"]>(PATHS.conversations),
@@ -63,7 +69,8 @@ export async function firstAnswers(me: Promise<Me | null>): Promise<Partial<Firs
     row("rated"),
     past(),
   ]);
-  return { cart, conversations, orders, restrictions, quick, rated, forYou };
+  const rightNow = await Promise.race([soon, new Promise<null>((done) => setTimeout(done, A_MOMENT, null))]);
+  return { cart, conversations, orders, restrictions, quick, rated, forYou, rightNow };
 }
 
 let cities: { names: string[]; until: number } | null = null;

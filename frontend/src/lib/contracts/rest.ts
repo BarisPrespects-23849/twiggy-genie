@@ -153,6 +153,27 @@ export interface ForYou {
   ideas: { cuisine: string | null; times: number | null; of: number; spend: number | null; dishes: CatalogueDish[] } | null;
 }
 
+export interface RightNowDish extends CatalogueDish {
+  kitchen: string;
+  /** What put it where it stands. Null: nothing about the hour or the weather. */
+  suits: "weather" | "hour" | null;
+}
+
+/** GET /api/me/right-now: what suits this hour and this weather in the city they order to, best first. */
+export interface RightNow {
+  city: string;
+  part: "breakfast" | "lunch" | "snack" | "dinner" | "night";
+  /** `feels` is the apparent temperature. `kind` null: nothing worth mentioning. Null: not known. */
+  weather: { kind: "rain" | "hot" | "cool" | null; feels: number; source: "open-meteo" } | null;
+  /** No dish costs more. */
+  within: number;
+  /** The restaurant of the cart, if the dishes are to join it. */
+  joins: string | null;
+  dishes: RightNowDish[];
+  /** When it is worth asking again. */
+  until: string;
+}
+
 /** The limits a person set by saying them. They hold for the cart until an order is placed or they are taken back. */
 export type Limit = "max_total" | "max_eta_minutes" | "max_spice";
 
