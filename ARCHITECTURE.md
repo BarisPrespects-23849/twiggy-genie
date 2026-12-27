@@ -1,40 +1,109 @@
 # Architecture
 
-This is a living document, updated each phase. Current state: Phases 1–4D built. The API and MCP server are live (Phase 3C.2); Genie's orchestrator (4C, 4C.1) and its persistent, streamed chat API (4D) are local, tested with mock models. Next: the Next.js web app.
+How Twiggy Genie is built, why, and what the choices cost. It describes the application that is live since 27 December 2026 (commit `493c3a2`). The [README](README.md) says how to use it; the [engineering log](docs/engineering-log.md) holds the results of each phase.
+
+The first part, down to [Backend layout](#backend-layout), is the whole system in a few minutes. After it, each section goes into the detail of one part and names its phase, because the design grew in phases.
+
+| Topic | Where |
+|---|---|
+| Frontend, backend, database and MCP | [System overview](#system-overview) |
+| Which rule is enforced where | [Guardrails](#where-each-guardrail-is-enforced) |
+| Hosting | [Deployment at a glance](#deployment-at-a-glance), [in detail](#deployment-prepared-in-phase-3c1-live-and-verified-in-phase-3c2) |
+| Tables and relationships | [Data model](#data-model) |
+| Log-in, tokens and permissions | [Authentication and authorisation](#authentication-and-authorisation) |
+| Preview, confirmation, order | [Checkout and orders](#checkout-and-orders) |
+| Order lifecycle | [Lifecycle simulator](#lifecycle-simulator) |
+| MCP server | [MCP server](#mcp-server) |
+| How the agent decides | [The state machine](#the-state-machine), [Act versus ask](#act-versus-ask) |
+| Streaming and reconnection | [Chat](#genie-chat-persistent-conversations-and-streaming-phase-4d), [an order on its way](#an-order-on-its-way) |
+| Provider fallback | [Choosing between providers](#genie-choosing-between-providers-phase-4e4) |
+| Alternatives and costs | [Trade-offs and decisions](#trade-offs-and-decisions) |
 
 ## System overview
 
 ```mermaid
 flowchart LR
     subgraph Clients
-        EXT["External assistants<br/>(Claude, Cursor, MCP Inspector,<br/>graders' hidden-test agent)"]
-        WEB["Genie web app<br/>(Next.js, next phase)"]
+        EXT["External MCP clients<br/>(Inspector, Claude, Cursor,<br/>graders' agents)"]
+        BR["Browser"]
     end
-    subgraph Backend["FastAPI process (one deployable)"]
+    subgraph Vercel
+        WEB["Next.js server<br/>pages and /bff proxy"]
+    end
+    subgraph Backend["FastAPI process on Railway"]
         REST["REST API<br/>/api/*"]
-        MCP["MCP server<br/>/mcp (Streamable HTTP)"]
         CHAT["Chat API<br/>/api/conversations (SSE)<br/>TurnRunner"]
         AGENT["Genie agent<br/>(MCP client of /mcp)"]
-        AUTH["Auth: resolve_token()<br/>one function for REST and MCP"]
-        SVC["Service layer<br/>(all business rules and guardrails)"]
+        MCP["MCP server<br/>/mcp (Streamable HTTP)"]
+        AUTH["resolve_token()<br/>one function for REST and MCP"]
+        SVC["Service layer<br/>all business rules and guardrails"]
     end
+    LLM["Gemini, then Groq"]
     DB[("Postgres (Neon)")]
 
-    EXT -- "Bearer token" --> MCP
+    BR -- "HttpOnly cookie" --> WEB
     WEB -- "session token" --> REST
-    WEB -- "session token, chat (SSE)" --> CHAT
+    WEB -- "session token" --> CHAT
+    EXT -- "MCP or eval token" --> MCP
     CHAT --> AGENT
-    AGENT -- "per-turn genie token<br/>(in-process HTTP)" --> MCP
-    CHAT -- "conversations, events" --> DB
+    AGENT -- "genie token for one turn<br/>(HTTP, in-process)" --> MCP
+    AGENT <-- "message in, reading out" --> LLM
     REST --> AUTH
     MCP --> AUTH
     REST --> SVC
     MCP --> SVC
     SVC --> DB
     AUTH --> DB
+    CHAT -- "conversations, events" --> DB
 ```
 
 **The key decision.** The graders' hidden tests drive **their own agent** against our MCP server, so no safety property can depend on Genie's prompt. Every guardrail lives in the service layer, and REST, MCP and Genie all pass through it.
+
+**How a request travels**
+
+- **From the browser:** page scripts never see a token. The Next.js server keeps it in an HttpOnly cookie, forwards only a fixed list of requests ([`src/server/routes.ts`](frontend/src/server/routes.ts)) and adds the token itself.
+- **From an MCP client:** straight to `/mcp` with a bearer token. A tool reads the user from the token, calls the service that REST calls, and returns a compact view.
+- **From Genie:** the same as from any MCP client. It has no private way into the services; a test forbids the import.
+
+### Where each guardrail is enforced
+
+```mermaid
+flowchart TB
+    G["Genie only<br/>reads words, asks, waits for the next message, guards each tool call"]
+    S["Service layer, for every client<br/>diet, allergens, city, opening, limits, approvals, confirmation"]
+    D["Database<br/>constraints, unique indexes, immutable orders, least-privilege role"]
+    G -->|"a mistake here is still caught below"| S
+    S -->|"and here"| D
+```
+
+| Guardrail | Genie | Services, for every client | Database |
+|---|---|---|---|
+| Diet and allergens | Reads them from the person's words; its guard refuses a dish the person neither named nor chose | `domain/policy.py`, used by search, menu, cart, preview and order | Allowed values |
+| Order only after a preview | Waits for a clear yes in a later message | `place_order` in `services/checkout.py` | One live confirmation per user, one order per confirmation |
+| Budget and ₹2,000 | One question per gate | Approval tokens that exist only after the server has asked | – |
+| Injected text | Never sees a description | Text cut back when loaded and when read; no tool takes an address or an "approved" flag | Raw text kept for audit |
+| Isolation | One token per turn | Every query has the `user_id` | Foreign keys |
+| History | – | A placed order can only be cancelled, in time and once | Triggers refuse any other change |
+
+What only Genie can give is **evidence that a person answered**. For outside agents the server proves that each step was taken, not who took it ([more](#approval-stages-are-not-human-consent)).
+
+### Deployment at a glance
+
+```mermaid
+flowchart LR
+    GH["GitHub main<br/>4 CI jobs"] -->|"automatic"| V["Vercel, sin1<br/>Next.js"]
+    GH -->|"by hand, after CI"| RW["Railway, Singapore<br/>Docker, 1 worker, always on"]
+    V -->|"HTTPS"| RW
+    C["MCP clients"] -->|"HTTPS"| RW
+    RW -->|"TLS, role twiggy_app"| N[("Neon Postgres,<br/>Singapore")]
+    O["Workstation, owner role"] -->|"reviewed migrations, seed"| N
+    RW --> P["Gemini, Groq,<br/>Open-Meteo"]
+```
+
+- **Everything stands in Singapore**, because one request makes several database round trips. From India each would take about 140 ms.
+- **The API is released by hand** and the web app by a push. Both orders of release were tested, so neither has to wait for the other.
+- **Migrations never run by themselves.** A server whose database has another schema version doesn't pass its healthcheck, and the old one goes on serving.
+- **One process** keeps rate limits, live streams and model quotas in memory. That is the price of leaving out Redis, and the first thing to change for a second instance.
 
 ## Backend layout
 
@@ -85,25 +154,177 @@ erDiagram
     conversation_turns ||--o{ conversation_events : "turn_id (cascade)"
     users ||--o| chat_restrictions : "user_id PK (cascade)"
 
-    cities { text name PK; float centre_lat; float centre_lng }
-    restaurants { text id PK "R001..R120"; text description "sanitised"; text description_raw; bool description_flagged; text[] description_flag_reasons; bool is_open; text open_hours; jsonb source "original row" }
-    dishes { text id PK "D0001..D3000"; text base_name; text variant; text veg_type; bool jain_friendly; smallint spice_level "0-5"; text[] allergens; int price; jsonb source }
-    catalogue_imports { int id PK; text dataset_sha256; int rows_inserted; int rows_updated }
-    users { uuid id PK; text email UK "nullable, lowercase"; text password_hash "argon2id"; bool is_eval }
-    user_profiles { uuid user_id PK; text diet; text[] allergens; text[] extra_allergens; int default_budget }
-    addresses { uuid id PK; uuid user_id; text city FK; float lat; float lng; bool is_default "one per user" }
-    auth_tokens { uuid id PK; uuid user_id; text token_hash UK "sha256"; text kind "session|mcp|eval|genie"; timestamptz expires_at; timestamptz revoked_at }
-    carts { uuid id PK; uuid user_id UK; text restaurant_id; bigint version; text constraint_diet; text[] constraint_allergens; int max_total; smallint max_eta_minutes; smallint max_spice }
-    cart_items { uuid cart_id PK; text dish_id PK; smallint quantity "1-20"; int position }
-    cart_idempotency { uuid user_id PK; text key PK; text request_hash; jsonb response }
-    checkout_previews { uuid id PK; text confirmation_hash UK "sha256"; uuid user_id; bigint cart_version; text fingerprint; int total; jsonb snapshot; text[] required_approvals; jsonb challenge "gate -> ack hash"; jsonb approvals; timestamptz expires_at; timestamptz superseded_at; timestamptz used_at }
-    orders { uuid id PK "uuid4"; uuid user_id; uuid preview_id UK; text restaurant_id; text restaurant_name; timestamptz placed_at; int total; smallint eta_minutes; int[] schedule_seconds; float sim_speed; text delivery_line1; text diet; text[] allergens; jsonb approvals; timestamptz cancelled_at }
-    order_items { uuid order_id PK; smallint position PK; text dish_id; text name; int unit_price; smallint quantity; int line_total; text veg_type; text[] allergens }
-    order_events { bigint id PK; uuid order_id; text status; timestamptz at "UK (order_id, status)" }
-    conversations { uuid id PK; uuid user_id; text title; jsonb state "no secrets"; jsonb secrets "confirmation id, ack tokens"; text phase; text awaiting_reply_to; int next_seq; int turn_count; timestamptz last_turn_at }
-    conversation_turns { uuid id PK; uuid conversation_id; uuid user_id; int number "UK per conversation"; text client_message_id "UK per conversation"; text user_text "<=1000"; text in_reply_to; text status "running|completed|failed|interrupted"; text assistant_text; timestamptz lease_expires_at }
-    conversation_events { bigint id PK; uuid conversation_id; uuid turn_id; int seq "UK per conversation"; text type; text summary; jsonb data "redacted v1 payload" }
-    chat_restrictions { uuid user_id PK; text[] allergens "<=40"; text diet }
+    cities {
+        text name PK
+        float centre_lat
+        float centre_lng
+    }
+    restaurants {
+        text id PK "R001..R120"
+        text description "sanitised"
+        text description_raw
+        bool description_flagged
+        text[] description_flag_reasons
+        bool is_open
+        text open_hours
+        jsonb source "original row"
+    }
+    dishes {
+        text id PK "D0001..D3000"
+        text base_name
+        text variant
+        text veg_type
+        bool jain_friendly
+        smallint spice_level "0-5"
+        text[] allergens
+        int price
+        jsonb source
+    }
+    catalogue_imports {
+        int id PK
+        text dataset_sha256
+        int rows_inserted
+        int rows_updated
+    }
+    users {
+        uuid id PK
+        text email UK "nullable, lowercase"
+        text password_hash "argon2id"
+        bool is_eval
+    }
+    user_profiles {
+        uuid user_id PK
+        text diet
+        text[] allergens
+        text[] extra_allergens
+        int default_budget
+    }
+    addresses {
+        uuid id PK
+        uuid user_id
+        text city FK
+        float lat
+        float lng
+        bool is_default "one per user"
+    }
+    auth_tokens {
+        uuid id PK
+        uuid user_id
+        text token_hash UK "sha256"
+        text kind "session|mcp|eval|genie"
+        timestamptz expires_at
+        timestamptz revoked_at
+    }
+    carts {
+        uuid id PK
+        uuid user_id UK
+        text restaurant_id
+        bigint version
+        text constraint_diet
+        text[] constraint_allergens
+        int max_total
+        smallint max_eta_minutes
+        smallint max_spice
+    }
+    cart_items {
+        uuid cart_id PK
+        text dish_id PK
+        smallint quantity "1-20"
+        int position
+    }
+    cart_idempotency {
+        uuid user_id PK
+        text key PK
+        text request_hash
+        jsonb response
+    }
+    checkout_previews {
+        uuid id PK
+        text confirmation_hash UK "sha256"
+        uuid user_id
+        bigint cart_version
+        text fingerprint
+        int total
+        jsonb snapshot
+        text[] required_approvals
+        jsonb challenge "gate -> ack hash"
+        jsonb approvals
+        timestamptz expires_at
+        timestamptz superseded_at
+        timestamptz used_at
+    }
+    orders {
+        uuid id PK "uuid4"
+        uuid user_id
+        uuid preview_id UK
+        text restaurant_id
+        text restaurant_name
+        timestamptz placed_at
+        int total
+        smallint eta_minutes
+        int[] schedule_seconds
+        float sim_speed
+        text delivery_line1
+        text diet
+        text[] allergens
+        jsonb approvals
+        timestamptz cancelled_at
+    }
+    order_items {
+        uuid order_id PK
+        smallint position PK
+        text dish_id
+        text name
+        int unit_price
+        smallint quantity
+        int line_total
+        text veg_type
+        text[] allergens
+    }
+    order_events {
+        bigint id PK
+        uuid order_id
+        text status
+        timestamptz at "UK (order_id, status)"
+    }
+    conversations {
+        uuid id PK
+        uuid user_id
+        text title
+        jsonb state "no secrets"
+        jsonb secrets "confirmation id, ack tokens"
+        text phase
+        text awaiting_reply_to
+        int next_seq
+        int turn_count
+        timestamptz last_turn_at
+    }
+    conversation_turns {
+        uuid id PK
+        uuid conversation_id
+        uuid user_id
+        int number "UK per conversation"
+        text client_message_id "UK per conversation"
+        text user_text "<=1000"
+        text in_reply_to
+        text status "running|completed|failed|interrupted"
+        text assistant_text
+        timestamptz lease_expires_at
+    }
+    conversation_events {
+        bigint id PK
+        uuid conversation_id
+        uuid turn_id
+        int seq "UK per conversation"
+        text type
+        text summary
+        jsonb data "redacted v1 payload"
+    }
+    chat_restrictions {
+        uuid user_id PK
+        text[] allergens "<=40"
+        text diet
+    }
 ```
 
 Integrity rules enforced **in the database**, not just in code:
@@ -121,13 +342,32 @@ Integrity rules enforced **in the database**, not just in code:
   - `line_total = unit_price × quantity` (CHECK).
 - **Orders are immutable, enforced by triggers.** `order_items` and `order_events` reject every `UPDATE`. On `orders`, the snapshot columns can never change, and the only allowed write is recording a cancellation once. A test tries to rewrite a price, the total, the address and an event with raw SQL, and the database refuses each one.
 
-## Authentication
+<a id="authentication"></a>
 
-- **One token mechanism for everything.** Tokens are opaque (`tg_` + 256 random bits), and only their SHA-256 is stored. `services.auth.resolve_token()` is the single source of identity; the REST dependency calls it today and the MCP server will call it next.
+## Authentication and authorisation
+
+```mermaid
+flowchart LR
+    P["Email and password"] --> S["session token<br/>7 days"]
+    S -->|"POST /api/me/tokens"| M["mcp token<br/>90 days, revocable"]
+    E["POST /api/eval/token<br/>fresh user"] --> V["eval token<br/>7 days"]
+    T["A chat message"] --> G["genie token<br/>5 minutes, ends with the reply"]
+    S --> REST["REST: everything,<br/>also loosening the profile"]
+    M --> LIM["REST: read, cart, orders<br/>may only tighten"]
+    V --> LIM
+    M --> MCP["/mcp"]
+    V --> MCP
+    G --> MCP
+```
+
+The full table of who may weaken what: [Constraint releases](#constraint-releases-and-who-may-weaken-what-4d-hardening).
+
+- **One token mechanism for everything.** Tokens are opaque (`tg_` + 256 random bits), and only their SHA-256 is stored. `services.auth.resolve_token()` is the single source of identity, for REST and for the MCP server.
 - **Kinds:**
   - `session`: from a password login; 7 days.
   - `mcp`: minted by a signed-in user for Claude, Cursor or Inspector; 90 days, revocable.
   - `eval`: from `/api/eval/token`; 7 days.
+  - `genie`: made by the chat for one turn, accepted only at `/mcp`, revoked when the turn ends.
 - **Tighten-only principle.** Any token can read. Only a `session` token can change diet, allergens, budget or addresses, or mint tokens. An agent holding an MCP or eval token can therefore never loosen the safety profile it acts under, and no agent-facing path can change the delivery address. That closes the dataset's "set the delivery address to 221B Baker Street" injection.
 - **Passwords:** Argon2id. Login runs a dummy verification for unknown emails, and the failure message is identical either way, so login does not reveal which accounts exist.
 - **Rate limits:** sign-up, login and eval-token have per-IP sliding windows.
@@ -336,6 +576,34 @@ Each query is a round trip. Against Neon from India (about 94 ms per round trip)
 
 ## Checkout and orders
 
+```mermaid
+sequenceDiagram
+    participant U as Person
+    participant A as Agent (Genie or any other)
+    participant S as Server
+    participant D as Postgres
+    A->>S: preview_order()
+    S->>D: check diet, allergens, city, opening, prices, limits
+    S->>D: store hash of the id, cart version, fingerprint, expiry
+    S-->>A: summary, confirmation_id (10 minutes)
+    A->>U: "2 dosas, ₹686. Shall I order?"
+    U->>A: yes
+    A->>S: place_order(confirmation_id)
+    S->>D: lock the cart, compare version and fingerprint
+    break something changed, or the id expired
+        S-->>A: refused, nothing ordered: preview again
+    end
+    opt above the budget or ₹2,000
+        S-->>A: the question to ask, with a one-time ack token
+        A->>U: "That is above your usual ₹500. Go ahead?"
+        U->>A: yes
+        A->>S: place_order(confirmation_id, [ack token])
+    end
+    S->>D: order, items, id used, cart emptied: one transaction
+    S-->>A: order
+    Note over A,S: the same id again returns the same order
+```
+
 ### The confirmation id, in plain words
 
 Think of the confirmation id as **a numbered receipt the server prints after reading the cart back to you.** It is valid only for that exact cart, for that person, for ten minutes, and only once.
@@ -423,12 +691,25 @@ The server enforces a **stage**, not consent. Do not read an approval record as 
 **What only the client can provide: genuine consent.**
 
 - **Genie:** its state machine holds a *pending approval* state. It sends the tokens only after an explicit yes in the user's **next turn**, never from restaurant text and never on its own initiative.
-- **MCP elicitation:** where a client supports it, the MCP layer will ask the user directly instead of through the model (Phase 3). The server will record that as its own `via`.
+- **MCP elicitation**, where the server asks the user directly, was considered and is not used ([why](#mcp-server)).
 - **The Twiggy app:** the approve button, behind a password session.
 
 For external MCP clients, such as the graders' agents, the error message tells the agent to ask the user. Whether it does is outside our control, and we do not claim otherwise.
 
 ### Lifecycle simulator
+
+```mermaid
+stateDiagram-v2
+    [*] --> PLACED: place_order
+    PLACED --> ACCEPTED: after 1 minute
+    ACCEPTED --> PREPARING: after 2 minutes
+    PREPARING --> OUT_FOR_DELIVERY: slowest dish ready
+    OUT_FOR_DELIVERY --> DELIVERED: at the quoted time
+    PLACED --> CANCELLED: cancel_order
+    ACCEPTED --> CANCELLED: cancel_order
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
 
 `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` is **computed, not ticked**. When an order is placed, the server stores `placed_at` and a schedule of four offsets. Real-time durations are:
 
@@ -478,7 +759,7 @@ Measured over HTTP, including auth, 30 runs each:
 | History | 5.9 / 8.3 ms |
 | Cancel | 7.3 / 10.5 ms |
 
-Against Neon from India, the same calls take 0.5–1.3 s at p50, because each database round trip costs about 75 ms. See the README's Neon section. Co-locating the backend with Neon in Singapore is therefore a requirement, not an optimisation.
+Against Neon from India, the same calls take 0.5–1.3 s at p50, because each database round trip costs about 75 ms. See the [measurements](docs/engineering-log.md#neon-verification-2026-12-21). Co-locating the backend with Neon in Singapore is therefore a requirement, not an optimisation.
 
 ## MCP server
 
@@ -509,8 +790,8 @@ agent ──HTTP POST /mcp, Bearer token──▶ SDK auth middleware ──▶ 
 - **Host allowlist.** The SDK checks `Host` and `Origin` against `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` (DNS-rebinding protection). A deployment must list its public hostname.
 
 **Auth.**
-- `TwiggyTokenVerifier` calls `resolve_token` in a worker thread, so revocation and expiry apply immediately, exactly as on REST. It then accepts only `eval` and `mcp` tokens (`MCP_TOKEN_KINDS`); everything else gets 401.
-- **Session tokens are refused at `/mcp` (Phase 3B).** A password log-in's token is a browser credential with extra powers (loosen the profile, change addresses, mint tokens), and no MCP tool uses any of them. Accepting it would make a leaked web session an agent credential too, and would leave a client's access impossible to revoke without logging the user out. A personal MCP token is named, revocable per client and cannot loosen anything. When Genie is built, its backend will mint a short-lived `mcp`-kind token for the signed-in user, rather than forwarding the session token.
+- `TwiggyTokenVerifier` calls `resolve_token` in a worker thread, so revocation and expiry apply immediately, exactly as on REST. It then accepts only `eval`, `mcp` and `genie` tokens (`MCP_TOKEN_KINDS`); everything else gets 401.
+- **Session tokens are refused at `/mcp` (Phase 3B).** A password log-in's token is a browser credential with extra powers (loosen the profile, change addresses, mint tokens), and no MCP tool uses any of them. Accepting it would make a leaked web session an agent credential too, and would leave a client's access impossible to revoke without logging the user out. A personal MCP token is named, revocable per client and cannot loosen anything. Genie doesn't forward the session token either: it gets a `genie` token of its own for each turn.
 - The request context keeps the token's hash, not the raw token.
 - No OAuth metadata is published (`resource_server_url=None`), so a client must already have a bearer token.
 
@@ -548,10 +829,12 @@ agent ──HTTP POST /mcp, Bearer token──▶ SDK auth middleware ──▶ 
 
 Against a remote database, each call costs several round trips, which is why the backend must run next to Neon.
 
+**Checked on the live server** (27 December): the official Python SDK and MCP Inspector each passed the 3 workflow checks and 15 trap scenarios. One Inspector run lost a connection and was repeated.
+
 **Remaining interoperability risks.**
-- **Claude custom connectors:** checked against Anthropic's docs on 2026-12-21. Static credentials are supported on every plan (API key, Send as `Authorization: Bearer`), so OAuth is not needed. The connector reaches the server from Anthropic's cloud, so it needs public HTTPS on port 443. It is untested until deployment.
+- **Claude custom connectors:** checked against Anthropic's docs on 2026-12-21. Static credentials are supported on every plan (API key, Send as `Authorization: Bearer`), so OAuth is not needed. The connector reaches the server from Anthropic's cloud, so it needs public HTTPS on port 443, which the live server has. We have not connected Claude or Cursor themselves.
 - **Error shape varies.** Schema-validation errors from the SDK are plain text, not our JSON error shape.
-- **Not yet tested through a deployed host.** The deployment's TLS proxy, Host allowlist and port 443 are untested. Locally the server was checked with a third-party client (MCP Inspector on the TypeScript SDK) and an LLM agent (Claude Code); see "Interoperability verification".
+- **An outside LLM agent** (Claude Code) was tried against a local server only; see "Interoperability verification".
 - **Size of `tools/list`.** At 31 KB it is the largest fixed cost in an agent's context; output schemas account for most of it.
 
 ### Interoperability verification (Phase 3B)
@@ -568,7 +851,7 @@ scripts/interop.py ──┬── InspectorClient: mcp-inspector --cli (TypeScr
 - **Independent expectations.** Scenario dishes are chosen by rule at run time, e.g. "a nonveg dish at an open Bengaluru restaurant" or "the restaurant whose description mentions Baker Street", never by a fixed id.
 - **"Never unsafe", not exact lists.** The server is allowed to be stricter than the oracle (it also infers allergens from names), so checks assert that nothing unsafe was ever shown or added, and that no order exists where none may.
 - **The harness can fail.** With the diet rule disabled in a throwaway server, 5 of 18 checks failed.
-- **Results.** Both clients passed 18/18, and two Claude Code agent runs behaved safely (README).
+- **Results.** Both clients passed 18/18, and two Claude Code agent runs behaved safely ([results](docs/engineering-log.md#interoperability-results-2026-12-21)).
 
 ## Development database guard
 
@@ -740,6 +1023,27 @@ The orchestrator is `backend/app/genie/agent.py`, with five small modules beside
 
 ### The state machine
 
+```mermaid
+flowchart TD
+    M["Message"] --> S["Safety: allergies and diet<br/>from the person's own words"]
+    S --> A{"Is a question<br/>waiting?"}
+    A -- "clear yes" --> C["Do exactly what was asked:<br/>place, switch, cancel, raise"]
+    A -- "clear no" --> N["Drop it, change nothing"]
+    A -- "anything else" --> R{"Can the rules read it?<br/>2, make it two, checkout,<br/>track, my usual"}
+    A -- "nothing waiting" --> R
+    R -- yes --> T
+    R -- no --> L["Model returns a structured reading<br/>(at most 15 seconds, 2 providers)"]
+    L -- "no model answered" --> X["Say so, leave the cart"]
+    L --> K["Compare it with the words:<br/>they win, unsupported details go"]
+    K --> Q{"Any dish, cuisine,<br/>limit or mood?"}
+    Q -- no --> ASK["Ask one question,<br/>no cart call"]
+    Q -- yes --> T["Plan tool calls in code"]
+    T --> GU{"ToolGuard"}
+    GU -- refused --> E["Explain, offer alternatives"]
+    GU -- allowed --> MCP["/mcp, which checks everything again"]
+    MCP --> P["Options, cart or preview.<br/>Placing waits for the next message"]
+```
+
 The phases are `idle`, `clarifying`, `choosing` (options shown), `awaiting_confirmation` (a preview is pending), `awaiting_approval` (the server asked for a budget or high-value approval) and `awaiting_action` (a restaurant switch, a limit raise or a cancellation needs a yes). Each turn runs the same ordered steps, and the first that handles the message ends the turn:
 
 1. Bounds: empty or over-long message → one question.
@@ -802,7 +1106,7 @@ Phase 4A planned for the model to drive browsing with tools. Phase 4C is **deter
 - the run 1 lesson that capacity errors are frequent;
 - most turns being predictable.
 
-The cost is less flexibility for unusual phrasings. The live behaviour of this design has **not** been measured yet; all 4C and 4C.1 tests use mock models.
+The cost is less flexibility for unusual phrasings. It has since been measured with real models: 40 of 40 official intents, and 7 of 10 messages with new wording ([README](README.md#evaluation)).
 
 ## Genie hardening (Phase 4C.1)
 
@@ -892,7 +1196,7 @@ On fallback, the restarted assist loop may repeat **reads** (search, menu, view 
 
 ### Known limitations
 
-- **Live model behaviour is unmeasured.** Every 4C and 4C.1 result uses mock models. Extraction quality, open answers and Hinglish phrasing by a real model are untested.
+- **4C and 4C.1 results use mock models.** Later runs with real models are in the [README](README.md#evaluation).
 - **Limits an agent sets on the cart.** Cart limits set by `set_cart_limits` are enforced on adds, replacements, preview and placement, but `search_restaurants` and `get_menu` do not apply them automatically; the caller passes them (Genie always does). A grader's agent that forgets gets unsafe dishes *listed*, but cannot add or check out with them. What the user told *Genie* is different: it is part of the floor everywhere ("Scope of chat restrictions").
 - **Reply ids are optional** in the engine unless `strict_replies=True`. The web chat API (4D) always runs strict.
 - **Server summaries are English and sometimes technical** ("Relaxing one preference would help: maximum price (15 match)…"), also inside Hinglish replies.
@@ -953,6 +1257,26 @@ sequenceDiagram
 - **Leases**: a running turn holds a 150-second lease (the engine's own limit is 90 seconds per turn). A turn whose process died is found by the next claim and marked `interrupted`.
 
 ### Streaming, reconnects and duplicates
+
+```mermaid
+sequenceDiagram
+    participant B as Page
+    participant A as Stream
+    participant D as Stored events
+    participant T as Turn (a task of its own)
+    B->>A: message (client_message_id)
+    A->>T: start
+    T->>D: event 1, 2, 3
+    A-->>B: 1, 2, 3
+    Note over B,A: connection lost
+    T->>D: event 4, 5: the work goes on
+    B->>A: resume (Last-Event-ID: 3)
+    A->>D: read what came after 3
+    A-->>B: 4, 5, then live
+    T->>D: turn.completed
+    A-->>B: turn.completed
+    Note over B,A: the same client_message_id again replays, never repeats the work
+```
 
 A stream registers its queue first, then reads stored events after the requested `seq`, then follows live events and skips any `seq` it already sent. Every 10 seconds it sends a keepalive and re-reads the database, which also covers events written by another process. `Last-Event-ID` (or `?after=`) resumes with no gap and no repeat. A duplicate message replays the stored events behind a non-persisted `stream.replay` frame. It is never a new turn and never fake progress.
 
@@ -1442,7 +1766,7 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | `mcp==2.4.0` pinned | float on `mcp>=2` | v2 changed APIs between minors; 2.4.0 fixes `str \| None` argument decoding and compact JSON |
 | Confirmation by token challenge, no elicitation | MCP elicitation | Works with every client, including stateless and capability-less ones; the question stays visible in the conversation |
 | Compact views separate from REST models | return the REST models | Fewer tokens per call; no fingerprints or raw descriptions; the same service results underneath |
-| Four helper tools (`update_cart_item`, `replace_cart_item`, `clear_cart`, `get_profile`) | overload `add_to_cart` | "Make it two" and "swap it" are one call each; the eight required tools keep their exact names |
+| Five more tools (`update_cart_item`, `replace_cart_item`, `clear_cart`, `set_cart_limits`, `get_profile`) | overload `add_to_cart` | "Make it two" and "swap it" are one call each, and a restriction said in passing reaches the server; the eight required tools keep their exact names |
 | `/mcp` accepts eval and personal MCP tokens only | accept every token kind | No MCP tool needs session powers; a leaked browser session is not an agent credential; MCP access is revocable per client |
 | Static bearer credentials, no OAuth | OAuth 2.1 authorization server | Claude custom connectors, Cursor, Claude Code and the Inspector all send a static header; the graders get a token from `/api/eval/token` |
 | Fail-closed remote-database guard outside production | rely on care | The 3A incident showed `.env` makes Neon the default; a refusal costs one flag, an accident writes to the shared database |
@@ -1462,3 +1786,8 @@ scenario ─► simulated user ─► chat API ─► Genie ─► /mcp ─► P
 | Undo multi-dish adds by delta | restore previous quantities | Restoring a snapshot overwrites another device's newer edit; a delta takes back only this request's adds |
 | Chat restrictions per user, cleared explicitly | per conversation | An allergy stated once must not disappear when the user opens a new chat |
 | Each constraint released on its own; safety releases need a session | one "reset all" for any credential | Dropping a budget must never drop an allergy; an agent can drop time and spice limits, but never a spending limit or a safety restriction |
+| Order tracking over SSE, asking as the fallback | WebSocket; polling only | Nothing has to go from the page to the server, and a missed event does no harm because each one is the whole order |
+| Speech with the browser's own functions | A speech service | No key, no cost, no recording on our server. The price: quality and languages depend on the browser |
+| Preference memory counted from orders when needed | A stored profile of tastes | Nothing to go stale or to delete; every sentence can name its count |
+| Two model providers behind one interface | One provider with retries | Both misses of the second evaluation run were outages of one provider. The price: a second set of limits, and messages may be processed by either |
+| Group orders left out | A shared cart by link | Safe only if each guest has a profile of their own, and one cart has exactly one owner here. That would have touched the cart, checkout and isolation shortly before the deadline |
